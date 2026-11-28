@@ -40,7 +40,6 @@ def _encode_multipart_formdata(
     fields: Dict[str, str],
     files: List[Tuple[str, str, bytes]],
 ) -> Tuple[bytes, str]:
-    """Build a multipart/form-data payload using Python standard library only."""
     boundary = f"----qbot{uuid.uuid4().hex}"
     chunks: List[bytes] = []
 
@@ -68,15 +67,11 @@ def _encode_multipart_formdata(
         chunks.append(b"\r\n")
 
     chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
-    body = b"".join(chunks)
-    content_header = f"multipart/form-data; boundary={boundary}"
-    return body, content_header
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
 def _join_hashes(hashes: str | Iterable[str]) -> str:
-    if isinstance(hashes, str):
-        return hashes
-    return "|".join(hashes)
+    return hashes if isinstance(hashes, str) else "|".join(hashes)
 
 
 class QBittorrentClient:
@@ -93,26 +88,74 @@ class QBittorrentClient:
         self._base_url = base_url.rstrip("/")
         self._username = username
         self._password = password
+        self._verify_ssl = verify_ssl
         self._timeout = timeout
         self._logger = logging.getLogger("qbot.api")
 
         self._lock = threading.RLock()
         self._cookie_jar = http.cookiejar.CookieJar()
         self._webapi_version: Optional[Tuple[int, ...]] = None
+        self._opener = self._build_opener(self._base_url, self._cookie_jar, self._verify_ssl)
 
+    @staticmethod
+    def _build_opener(
+        base_url: str, cookie_jar: http.cookiejar.CookieJar, verify_ssl: bool
+    ) -> urllib.request.OpenerDirector:
         handlers: List[urllib.request.BaseHandler] = [
-            urllib.request.HTTPCookieProcessor(self._cookie_jar)
+            urllib.request.HTTPCookieProcessor(cookie_jar)
         ]
-        # RAM optimizasyonu: SSL sertifika paketini yalnizca HTTPS adreslerinde yukle
-        if self._base_url.lower().startswith("https://"):
+        if base_url.lower().startswith("https://"):
             ssl_context = (
                 ssl.create_default_context()
                 if verify_ssl
                 else ssl._create_unverified_context()
             )
             handlers.append(urllib.request.HTTPSHandler(context=ssl_context))
+        return urllib.request.build_opener(*handlers)
 
-        self._opener = urllib.request.build_opener(*handlers)
+    def get_connection_info(self) -> Dict[str, Any]:
+        """Return non-sensitive connection summary for settings display."""
+        with self._lock:
+            return {
+                "url": self._base_url,
+                "username": self._username,
+                "has_password": bool(self._password),
+            }
+
+    def test_and_update_credentials(
+        self,
+        base_url: Optional[str] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
+    ) -> str:
+        """Verify new WebUI credentials live; swap active session only if login succeeds."""
+        with self._lock:
+            new_url = (base_url if base_url is not None else self._base_url).strip().rstrip("/")
+            new_user = username if username is not None else self._username
+            new_pass = password if password is not None else self._password
+            verify_ssl = self._verify_ssl
+            timeout = self._timeout
+
+        probe = QBittorrentClient(
+            base_url=new_url,
+            username=new_user,
+            password=new_pass,
+            verify_ssl=verify_ssl,
+            timeout=timeout,
+        )
+        probe.login()
+        app_ver = probe.get_app_version()
+
+        with self._lock:
+            self._base_url = probe._base_url
+            self._username = probe._username
+            self._password = probe._password
+            self._cookie_jar = probe._cookie_jar
+            self._opener = probe._opener
+            self._webapi_version = probe._webapi_version
+
+        self._logger.info("Updated qBittorrent connection credentials live (%s).", self._base_url)
+        return app_ver
 
     @property
     def is_v5(self) -> bool:
@@ -134,41 +177,38 @@ class QBittorrentClient:
         files: Optional[List[Tuple[str, str, bytes]]] = None,
         allow_relogin: bool = True,
     ) -> bytes:
-        url = f"{self._base_url}{endpoint}"
-        if params:
-            clean_params = {k: v for k, v in params.items() if v is not None}
-            if clean_params:
-                url = f"{url}?{urllib.parse.urlencode(clean_params)}"
-
-        headers = {
-            "Origin": self._base_url,
-            "Referer": f"{self._base_url}/",
-            "User-Agent": "qbot/2.2",
-        }
-        body: Optional[bytes] = None
-
-        if method.upper() == "POST":
-            if files:
-                str_fields = {
-                    k: str(v) for k, v in (data or {}).items() if v is not None
-                }
-                body, content_type = _encode_multipart_formdata(str_fields, files)
-                headers["Content-Type"] = content_type
-            else:
-                clean_data = {
-                    k: v for k, v in (data or {}).items() if v is not None
-                }
-                body = urllib.parse.urlencode(clean_data).encode("utf-8")
-                headers["Content-Type"] = "application/x-www-form-urlencoded"
-
-        req = urllib.request.Request(
-            url=url,
-            data=body,
-            headers=headers,
-            method=method.upper(),
-        )
-
         with self._lock:
+            url = f"{self._base_url}{endpoint}"
+            if params:
+                clean_params = {k: v for k, v in params.items() if v is not None}
+                if clean_params:
+                    url = f"{url}?{urllib.parse.urlencode(clean_params)}"
+
+            headers = {
+                "Origin": self._base_url,
+                "Referer": f"{self._base_url}/",
+                "User-Agent": "qbot/2.4",
+            }
+            body: Optional[bytes] = None
+
+            if method.upper() == "POST":
+                if files:
+                    str_fields = {
+                        k: str(v) for k, v in (data or {}).items() if v is not None
+                    }
+                    body, content_type = _encode_multipart_formdata(str_fields, files)
+                    headers["Content-Type"] = content_type
+                else:
+                    clean_data = {
+                        k: v for k, v in (data or {}).items() if v is not None
+                    }
+                    body = urllib.parse.urlencode(clean_data).encode("utf-8")
+                    headers["Content-Type"] = "application/x-www-form-urlencoded"
+
+            req = urllib.request.Request(
+                url=url, data=body, headers=headers, method=method.upper()
+            )
+
             try:
                 with self._opener.open(req, timeout=self._timeout) as resp:
                     return resp.read()
@@ -249,7 +289,6 @@ class QBittorrentClient:
         critical: bool = True,
         last_known_id: int = -1,
     ) -> List[Dict[str, Any]]:
-        """Fetch recent qBittorrent internal log entries."""
         params = {
             "normal": "true" if normal else "false",
             "info": "true" if info else "false",
@@ -266,7 +305,6 @@ class QBittorrentClient:
         return self._get_json("/api/v2/transfer/info")
 
     def get_speed_limits_mode(self) -> bool:
-        """Returns True if alternative speed limits (Turtle mode) are active."""
         return self._get_text("/api/v2/transfer/speedLimitsMode") == "1"
 
     def toggle_speed_limits_mode(self) -> None:
@@ -309,11 +347,9 @@ class QBittorrentClient:
         }
         if hashes is not None:
             params["hashes"] = _join_hashes(hashes)
-
         return self._get_json("/api/v2/torrents/info", params=params) or []
 
     def get_torrent(self, torrent_hash: str) -> Optional[Dict[str, Any]]:
-        """Fetch a single torrent by full info-hash (fast ?hashes= lookup)."""
         cleaned = str(torrent_hash or "").strip()
         if not cleaned:
             return None
@@ -321,25 +357,18 @@ class QBittorrentClient:
         return items[0] if items else None
 
     def get_torrent_properties(self, torrent_hash: str) -> Dict[str, Any]:
-        return self._get_json(
-            "/api/v2/torrents/properties", params={"hash": torrent_hash}
-        )
+        return self._get_json("/api/v2/torrents/properties", params={"hash": torrent_hash})
 
     def get_torrent_trackers(self, torrent_hash: str) -> List[Dict[str, Any]]:
-        return (
-            self._get_json("/api/v2/torrents/trackers", params={"hash": torrent_hash})
-            or []
-        )
+        return self._get_json("/api/v2/torrents/trackers", params={"hash": torrent_hash}) or []
 
     def get_torrent_files(self, torrent_hash: str) -> List[Dict[str, Any]]:
-        return (
-            self._get_json("/api/v2/torrents/files", params={"hash": torrent_hash}) or []
-        )
+        return self._get_json("/api/v2/torrents/files", params={"hash": torrent_hash}) or []
 
     def get_categories(self) -> Dict[str, Any]:
         return self._get_json("/api/v2/torrents/categories") or {}
 
-    # ---- Torrent Ekleme (Magnet / URL / .torrent Dosyasi) ----
+    # ---- Torrent Ekleme ----
 
     def _build_add_fields(
         self,
@@ -430,14 +459,10 @@ class QBittorrentClient:
         )
 
     def recheck_torrents(self, hashes: str | Iterable[str]) -> None:
-        self._request(
-            "POST", "/api/v2/torrents/recheck", data={"hashes": _join_hashes(hashes)}
-        )
+        self._request("POST", "/api/v2/torrents/recheck", data={"hashes": _join_hashes(hashes)})
 
     def reannounce_torrents(self, hashes: str | Iterable[str]) -> None:
-        self._request(
-            "POST", "/api/v2/torrents/reannounce", data={"hashes": _join_hashes(hashes)}
-        )
+        self._request("POST", "/api/v2/torrents/reannounce", data={"hashes": _join_hashes(hashes)})
 
     def force_start_torrents(
         self, hashes: str | Iterable[str], value: bool = True
@@ -451,7 +476,6 @@ class QBittorrentClient:
     def set_file_priority(
         self, torrent_hash: str, file_ids: Iterable[int], priority: int
     ) -> None:
-        """Priority: 0=Do not download, 1=Normal, 6=High, 7=Maximal."""
         joined_ids = "|".join(str(fid) for fid in file_ids)
         self._request(
             "POST",
@@ -465,10 +489,7 @@ class QBittorrentClient:
         self._request(
             "POST",
             "/api/v2/torrents/setDownloadLimit",
-            data={
-                "hashes": _join_hashes(hashes),
-                "limit": max(0, int(limit_bytes_per_sec)),
-            },
+            data={"hashes": _join_hashes(hashes), "limit": max(0, int(limit_bytes_per_sec))},
         )
 
     def set_torrent_upload_limit(
@@ -477,10 +498,7 @@ class QBittorrentClient:
         self._request(
             "POST",
             "/api/v2/torrents/setUploadLimit",
-            data={
-                "hashes": _join_hashes(hashes),
-                "limit": max(0, int(limit_bytes_per_sec)),
-            },
+            data={"hashes": _join_hashes(hashes), "limit": max(0, int(limit_bytes_per_sec))},
         )
 
     # ---- RSS Yonetimi ----

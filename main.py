@@ -30,7 +30,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -53,6 +53,7 @@ def _register_commands(tg: TelegramClient, tr: Translator) -> None:
             {"command": "export", "description": tr.t("cmd_export")},
             {"command": "logs", "description": tr.t("cmd_logs")},
             {"command": "cleanup", "description": tr.t("cmd_cleanup")},
+            {"command": "settings", "description": tr.t("cmd_settings")},
             {"command": "lang", "description": tr.t("cmd_lang")},
             {"command": "update", "description": tr.t("cmd_update")},
             {"command": "rss", "description": tr.t("cmd_rss")},
@@ -67,7 +68,6 @@ def _connect_qbt_with_retry(
     stop_event: threading.Event,
     logger: logging.Logger,
 ) -> Optional[str]:
-    """Retry qBittorrent connection on boot until ready (fails fast on bad password)."""
     delay = 5
     while not stop_event.is_set():
         try:
@@ -77,9 +77,7 @@ def _connect_qbt_with_retry(
             logger.error("qBittorrent authentication failed: %s", exc)
             return None
         except QBittorrentError as exc:
-            logger.warning(
-                "qBittorrent not ready yet (%s); retrying in %ss...", exc, delay
-            )
+            logger.warning("qBittorrent not ready yet (%s); retrying in %ss...", exc, delay)
             stop_event.wait(delay)
             delay = min(30, delay + 5)
     return None
@@ -91,7 +89,6 @@ def _connect_tg_with_retry(
     stop_event: threading.Event,
     logger: logging.Logger,
 ) -> Optional[Dict[str, Any]]:
-    """Retry Telegram connection on boot until WAN/DSL is up (fails fast on invalid token)."""
     delay = 5
     while not stop_event.is_set():
         try:
@@ -103,15 +100,11 @@ def _connect_tg_with_retry(
                 logger.error("Telegram token rejected (%s): %s", exc.error_code, exc)
                 return None
             wait_s = exc.retry_after or delay
-            logger.warning(
-                "Telegram API error on startup (%s); retrying in %ss...", exc, wait_s
-            )
+            logger.warning("Telegram API error on startup (%s); retrying in %ss...", exc, wait_s)
             stop_event.wait(wait_s)
             delay = min(30, delay + 5)
         except TelegramError as exc:
-            logger.warning(
-                "Telegram not reachable yet (%s); retrying in %ss...", exc, delay
-            )
+            logger.warning("Telegram not reachable yet (%s); retrying in %ss...", exc, delay)
             stop_event.wait(delay)
             delay = min(30, delay + 5)
     return None
@@ -216,6 +209,25 @@ def main() -> int:
     wd_cfg = dict(cfg.get("watchdog", {}))
     seed_target_hours = float(bot_cfg.get("seed_target_hours", 150))
 
+    notifier: Optional[CompletionNotifier] = None
+    notify_complete = bool(bot_cfg.get("notify_on_complete", True))
+    notify_seed = bool(bot_cfg.get("notify_on_seed_target", True)) and seed_target_hours > 0
+    wd_enabled = bool(wd_cfg.get("enabled", True))
+    if notify_complete or notify_seed or wd_enabled:
+        notifier = CompletionNotifier(
+            qbt=qbt,
+            tg=tg,
+            translator=tr,
+            notify_chat_ids=cfg["telegram"]["admin_ids"],
+            stop_event=stop_event,
+            interval_sec=bot_cfg.get("notify_interval", 30),
+            notify_on_complete=notify_complete,
+            notify_on_seed_target=notify_seed,
+            seed_target_hours=seed_target_hours,
+            state=state,
+            watchdog_cfg=wd_cfg,
+        )
+
     def _on_language_changed() -> None:
         try:
             _register_commands(tg, tr)
@@ -241,31 +253,15 @@ def main() -> int:
         app_version=APP_VERSION,
         github_repo=GITHUB_REPO,
         on_language_change=_on_language_changed,
+        config_path=config_path,
+        notifier=notifier,
     )
 
-    # Ilk kurulumda henuz dil secilmediyse yoneticilere dil secim kartini gonder
+    if notifier is not None:
+        notifier.start()
+
     if not state.get_bool("language_selected", False):
         router.send_initial_language_prompt(cfg["telegram"]["admin_ids"])
-
-    notifier: Optional[CompletionNotifier] = None
-    notify_complete = bool(bot_cfg.get("notify_on_complete", True))
-    notify_seed = bool(bot_cfg.get("notify_on_seed_target", True)) and seed_target_hours > 0
-    wd_enabled = bool(wd_cfg.get("enabled", True))
-    if notify_complete or notify_seed or wd_enabled:
-        notifier = CompletionNotifier(
-            qbt=qbt,
-            tg=tg,
-            translator=tr,
-            notify_chat_ids=cfg["telegram"]["admin_ids"],
-            stop_event=stop_event,
-            interval_sec=bot_cfg.get("notify_interval", 30),
-            notify_on_complete=notify_complete,
-            notify_on_seed_target=notify_seed,
-            seed_target_hours=seed_target_hours,
-            state=state,
-            watchdog_cfg=wd_cfg,
-        )
-        notifier.start()
 
     logger.info(
         tr.t(

@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import os
 import stat
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+
+_CONFIG_WRITE_LOCK = threading.RLock()
 
 
 class ConfigError(Exception):
@@ -93,6 +96,50 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "restart_command": "",
     },
 }
+
+
+def update_config_values(
+    config_path: Path, updates: Dict[Tuple[str, str], Any]
+) -> None:
+    """Thread-safely update selected section/key fields in config.json with chmod 600."""
+    cfg_path = Path(config_path)
+    with _CONFIG_WRITE_LOCK:
+        data: Dict[str, Any] = {}
+        if cfg_path.exists():
+            try:
+                raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    data = raw
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ConfigError(f"Could not read '{cfg_path}': {exc}") from exc
+        else:
+            data = _deep_merge(DEFAULT_CONFIG, {})
+
+        for (section, field), value in updates.items():
+            sec_obj = data.get(section)
+            if not isinstance(sec_obj, dict):
+                sec_obj = {}
+                data[section] = sec_obj
+            sec_obj[field] = value
+
+        tmp_path = cfg_path.with_name(cfg_path.name + ".tmp")
+        payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        try:
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            with tmp_path.open("w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            if os.name == "posix":
+                os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, cfg_path)
+        except OSError as exc:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            raise ConfigError(f"Failed to save '{cfg_path}': {exc}") from exc
 
 
 def load_config(config_path: Path) -> Tuple[Dict[str, Any], List[str]]:

@@ -37,9 +37,7 @@ def _format_hours_duration(seconds: Any) -> str:
         return f"{total_hours}h {mins}m ({days}d {rem_h}h)"
     if total_hours > 0:
         return f"{total_hours}h {mins}m"
-    if mins > 0:
-        return f"{mins}m"
-    return f"{secs}s"
+    return f"{mins}m" if mins > 0 else f"{secs}s"
 
 
 class CompletionNotifier:
@@ -65,6 +63,7 @@ class CompletionNotifier:
         self._chat_ids = list(notify_chat_ids)
         self._stop_event = stop_event
         self._interval = max(10, int(interval_sec))
+        self._lock = threading.RLock()
         self._notify_on_complete = bool(notify_on_complete)
         self._seed_target_hours = max(0.0, float(seed_target_hours or 0.0))
         self._seed_target_sec = int(round(self._seed_target_hours * 3600))
@@ -104,6 +103,16 @@ class CompletionNotifier:
         if self._thread.is_alive():
             self._thread.join(timeout=timeout)
 
+    def set_seed_target_hours(self, hours: float) -> None:
+        with self._lock:
+            self._seed_target_hours = max(0.0, float(hours or 0.0))
+            self._seed_target_sec = int(round(self._seed_target_hours * 3600))
+            self._notify_on_seed_target = self._seed_target_sec > 0
+
+    def set_watchdog_restart_cmd(self, cmd: str) -> None:
+        with self._lock:
+            self._wd_restart_cmd = str(cmd or "").strip()
+
     @staticmethod
     def _is_completed(torrent: dict) -> bool:
         size = int(torrent.get("size", 0) or 0)
@@ -126,6 +135,12 @@ class CompletionNotifier:
         seed_dirty = False
         sent_seed_count = 0
 
+        with self._lock:
+            notify_complete = self._notify_on_complete
+            notify_seed = self._notify_on_seed_target
+            seed_target_sec = self._seed_target_sec
+            seed_target_hours = self._seed_target_hours
+
         for item in torrents:
             t_hash = str(item.get("hash", ""))
             if not t_hash:
@@ -135,26 +150,23 @@ class CompletionNotifier:
             if not self._is_completed(item):
                 continue
 
-            # 1. Normal indirme tamamlanma bildirimi (acilista mevcutlar sessizce kaydedilir)
-            if self._notify_on_complete:
+            if notify_complete:
                 if not self._initialized:
                     self._notified.add(t_hash)
                 elif t_hash not in self._notified:
                     self._notified.add(t_hash)
                     self._send_completion_notification(item)
 
-            # 2. Seed hedefi (orn. 150 saat) bildirimi (ilk acilista da bildirir, state.json'da saklar)
-            if self._notify_on_seed_target and t_hash not in self._seed_notified:
+            if notify_seed and t_hash not in self._seed_notified:
                 seeding_time = int(item.get("seeding_time", 0) or 0)
-                if seeding_time >= self._seed_target_sec:
+                if seeding_time >= seed_target_sec:
                     if sent_seed_count > 0:
                         time.sleep(0.35)
-                    self._send_seed_target_notification(item)
+                    self._send_seed_target_notification(item, seed_target_hours)
                     self._seed_notified.add(t_hash)
                     seed_dirty = True
                     sent_seed_count += 1
 
-        # Silinen torrentleri bellekten ve kalici durumdan temizle
         self._notified.intersection_update(current_hashes)
         before_seed_len = len(self._seed_notified)
         self._seed_notified.intersection_update(current_hashes)
@@ -175,16 +187,14 @@ class CompletionNotifier:
         )
         self._broadcast(text)
 
-    def _send_seed_target_notification(self, torrent: dict) -> None:
+    def _send_seed_target_notification(self, torrent: dict, target_hours: float) -> None:
         t_hash = str(torrent.get("hash", ""))
         short_hash = t_hash[:12]
         time_active = int(torrent.get("time_active", 0) or 0)
         seeding_time = int(torrent.get("seeding_time", 0) or 0)
         leech_time = max(0, time_active - seeding_time)
         hours_lbl = (
-            str(int(self._seed_target_hours))
-            if self._seed_target_hours.is_integer()
-            else f"{self._seed_target_hours:.1f}"
+            str(int(target_hours)) if target_hours.is_integer() else f"{target_hours:.1f}"
         )
 
         text = self._tr.t(
@@ -244,8 +254,10 @@ class CompletionNotifier:
             fails=self._wd_fail_count,
             error=escape_html(str(exc)[:180]),
         )
+        with self._lock:
+            has_cmd = bool(self._wd_restart_cmd)
         markup: Optional[Dict[str, Any]] = None
-        if self._wd_restart_cmd:
+        if has_cmd:
             markup = {
                 "inline_keyboard": [
                     [
