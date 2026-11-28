@@ -15,6 +15,7 @@ from core.logger import setup_logger
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
 from handlers.router import BotRouter
+from monitor.health_watcher import HealthWatcher
 from telegram.client import (
     TelegramAPIError,
     TelegramClient,
@@ -124,6 +125,16 @@ def main() -> int:
     scheduler.start()
 
     mon_cfg = cfg.get("monitor", {})
+    watcher = HealthWatcher(
+        tg=tg,
+        translator=tr,
+        notify_chat_ids=cfg["telegram"]["admin_ids"],
+        stop_event=stop_event,
+        cfg=mon_cfg,
+        preferred_save_path=qbt_cfg.get("default_save_path", ""),
+    )
+    watcher.start()
+
     router = BotRouter(
         tg=tg,
         qbt=qbt,
@@ -134,6 +145,7 @@ def main() -> int:
         scheduler=scheduler,
         disk_paths=mon_cfg.get("disk_paths", []),
         smart_devices=mon_cfg.get("smart_devices", ["auto"]),
+        watcher=watcher,
     )
 
     notifier: Optional[CompletionNotifier] = None
@@ -197,6 +209,7 @@ def main() -> int:
 
     if notifier is not None:
         notifier.join(timeout=5.0)
+    watcher.join(timeout=5.0)
     scheduler.join(timeout=5.0)
     logger.info("qbot stopped cleanly.")
     return 0

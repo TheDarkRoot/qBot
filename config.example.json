@@ -34,7 +34,12 @@
     "notify_on_switch": false
   },
   "monitor": {
+    "enabled": false,
+    "check_interval": 300,
     "disk_paths": [],
-    "smart_devices": ["auto"]
+    "smart_devices": ["auto"],
+    "disk_warn_percent": 90,
+    "temp_warn_celsius": 50,
+    "alert_cooldown_min": 60
   }
 }

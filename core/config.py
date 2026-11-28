@@ -77,10 +77,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "monitor": {
         "enabled": False,
+        "check_interval": 300,
         "disk_paths": [],
         "smart_devices": ["auto"],
         "disk_warn_percent": 90,
         "temp_warn_celsius": 50,
+        "alert_cooldown_min": 60,
     },
 }
 
@@ -91,7 +93,6 @@ def load_config(config_path: Path) -> Tuple[Dict[str, Any], List[str]]:
     file_data: Dict[str, Any] = {}
 
     if config_path.exists():
-        # POSIX sistemlerde (Entware, OpenWrt, Linux, RPi) dosya izni denetimi
         if os.name == "posix":
             file_mode = stat.S_IMODE(config_path.stat().st_mode)
             if file_mode & 0o077:
@@ -112,7 +113,6 @@ def load_config(config_path: Path) -> Tuple[Dict[str, Any], List[str]]:
 
     cfg = _deep_merge(DEFAULT_CONFIG, file_data)
 
-    # Docker ve systemd icin ortam degiskeni (ENV) gecersiz kilmalari
     env_map = [
         ("QBOT_BOT_TOKEN", ("telegram", "bot_token"), str),
         ("QBOT_ADMIN_IDS", ("telegram", "admin_ids"), _parse_int_list),

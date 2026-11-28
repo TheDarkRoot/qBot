@@ -55,6 +55,36 @@ def _read_meminfo() -> Dict[str, int]:
     return info
 
 
+def _read_process_rss(keyword: str) -> int:
+    """Find a running process matching keyword in /proc and return its VmRSS in bytes."""
+    proc_dir = Path("/proc")
+    if not proc_dir.exists():
+        return 0
+    needle = keyword.lower()
+    my_pid = str(os.getpid())
+    try:
+        for entry in proc_dir.iterdir():
+            name = entry.name
+            if not name.isdigit() or name == my_pid:
+                continue
+            comm = _read_text(entry / "comm").lower()
+            matched = needle in comm
+            if not matched:
+                cmdline = _read_text(entry / "cmdline").replace("\x00", " ").lower()
+                matched = needle in cmdline
+            if not matched:
+                continue
+            status_txt = _read_text(entry / "status")
+            for line in status_txt.splitlines():
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        return int(parts[1]) * 1024
+    except OSError:
+        pass
+    return 0
+
+
 def _read_swaps() -> List[Dict[str, Any]]:
     """Read active swap partitions and zRAM devices from /proc/swaps."""
     swaps: List[Dict[str, Any]] = []
@@ -145,6 +175,41 @@ def _parent_block_device(dev_path: str) -> Optional[str]:
     return None
 
 
+def _get_partition_label(dev_path: str) -> str:
+    """Resolve real filesystem volume label (e.g. Keeneticloud) via by-label or blkid."""
+    if not dev_path or not dev_path.startswith("/dev/"):
+        return ""
+    by_label = Path("/dev/disk/by-label")
+    if by_label.exists():
+        try:
+            target = os.path.realpath(dev_path)
+            for item in by_label.iterdir():
+                if os.path.realpath(str(item)) == target:
+                    return item.name.replace("\\x20", " ")
+        except OSError:
+            pass
+
+    blkid_bin = shutil.which("blkid") or next(
+        (p for p in ("/opt/sbin/blkid", "/sbin/blkid", "/usr/sbin/blkid") if Path(p).exists()),
+        None,
+    )
+    if blkid_bin:
+        try:
+            proc = subprocess.run(
+                [blkid_bin, "-s", "LABEL", "-o", "value", dev_path],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            lbl = (proc.stdout or "").strip()
+            if lbl:
+                return lbl
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return ""
+
+
 def _mount_priority(mount_path: str, preferred_path: str = "") -> int:
     if preferred_path:
         try:
@@ -164,24 +229,34 @@ def _mount_priority(mount_path: str, preferred_path: str = "") -> int:
     return 5
 
 
-def _friendly_mount_label(mount_path: str, fstype: str, device: str, preferred_path: str = "") -> str:
+def _classify_mount(
+    mount_path: str, fstype: str, device: str, preferred_path: str = ""
+) -> Dict[str, str]:
+    vol_label = _get_partition_label(device)
     if mount_path == "/opt":
-        return "Entware"
-    if mount_path == "/storage" or fstype in ("ubifs", "jffs2", "yaffs2") or "ubi" in device or "mtd" in device:
-        return "Dahili Depolama"
+        return {"label": "Entware", "label_key": "", "vol_label": vol_label}
+    if (
+        mount_path == "/storage"
+        or fstype in ("ubifs", "jffs2", "yaffs2")
+        or "ubi" in device
+        or "mtd" in device
+    ):
+        return {"label": "", "label_key": "sysinfo_label_internal", "vol_label": vol_label}
+    if vol_label:
+        return {"label": vol_label, "label_key": "", "vol_label": vol_label}
     if preferred_path:
         try:
             pref_real = os.path.realpath(preferred_path)
             if pref_real == mount_path or pref_real.startswith(mount_path.rstrip("/") + "/"):
                 leaf = Path(pref_real).name
-                return f"Depolama ({leaf})" if leaf else "Torrent Diski"
+                return {"label": leaf or "Storage", "label_key": "", "vol_label": ""}
         except OSError:
             pass
     if mount_path == "/":
-        return "Sistem Kökü"
+        return {"label": "", "label_key": "sysinfo_label_root", "vol_label": ""}
     if mount_path.startswith("/tmp/mnt/"):
-        return "Harici Depolama"
-    return Path(mount_path).name or mount_path
+        return {"label": "", "label_key": "sysinfo_label_external", "vol_label": ""}
+    return {"label": Path(mount_path).name or mount_path, "label_key": "", "vol_label": ""}
 
 
 def _stat_path_usage(path_str: str) -> Optional[Dict[str, Any]]:
@@ -213,6 +288,15 @@ def _stat_path_usage(path_str: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _compact_mount_path(mount_path: str) -> str:
+    # Uzun Keenetic UUID baglama yollarini (/tmp/mnt/bfee1e76-...) kisa tut
+    m = re.match(r"^(/tmp/mnt/)([0-9a-fA-F-]{16,})(.*)$", mount_path)
+    if m:
+        prefix, uuid_part, rest = m.groups()
+        return f"{prefix}{uuid_part[:8]}…{rest}"
+    return mount_path
+
+
 def discover_storage_mounts(
     explicit_paths: Optional[List[str]] = None,
     preferred_path: str = "",
@@ -220,7 +304,6 @@ def discover_storage_mounts(
     """Discover all real mounted storage filesystems (internal flash, Entware, external HDD/USB)."""
     mounts_file = Path("/proc/mounts")
     if not mounts_file.exists():
-        # Windows / non-Linux fallback
         fallback_paths = list(explicit_paths or [])
         if preferred_path and preferred_path not in fallback_paths:
             fallback_paths.append(preferred_path)
@@ -233,7 +316,9 @@ def discover_storage_mounts(
                 results.append(
                     {
                         "label": Path(raw).name or raw,
+                        "label_key": "",
                         "path": raw,
+                        "display_path": raw,
                         "device": "",
                         "parent_device": None,
                         "fstype": "",
@@ -242,7 +327,7 @@ def discover_storage_mounts(
                     }
                 )
             else:
-                results.append({"label": raw, "path": raw, "exists": False})
+                results.append({"label": raw, "label_key": "", "path": raw, "display_path": raw, "exists": False})
         return results
 
     raw_mounts: List[Dict[str, str]] = []
@@ -267,9 +352,12 @@ def discover_storage_mounts(
             return
 
         prio = _mount_priority(mnt, preferred_path)
+        meta = _classify_mount(mnt, fstype, dev, preferred_path)
         candidate = {
-            "label": _friendly_mount_label(mnt, fstype, dev, preferred_path),
+            "label": meta["label"],
+            "label_key": meta["label_key"],
             "path": mnt,
+            "display_path": _compact_mount_path(mnt),
             "device": dev,
             "parent_device": _parent_block_device(dev),
             "fstype": fstype,
@@ -281,19 +369,16 @@ def discover_storage_mounts(
         if existing is None or (prio, len(mnt)) < (existing["_prio"], len(existing["path"])):
             by_st_dev[st_dev] = candidate
 
-    # 1. Otomatik gercek depolama baglamalarini tara
     for entry in raw_mounts:
         fstype = entry["fstype"]
         mnt = entry["mount"]
         dev = entry["device"]
         is_special = mnt in ("/opt", "/storage")
         if fstype in _REAL_FS_TYPES or is_special:
-            # Sadece salt-okunur sistem ROM (squashfs) baglamalarini atla
             if fstype == "squashfs":
                 continue
             _consider_mount(dev, mnt, fstype)
 
-    # 2. Kullanici tarafindan ozel olarak belirtilen yollar varsa ekle
     for raw in list(explicit_paths or []):
         cleaned = str(raw or "").strip()
         if not cleaned or not Path(cleaned).exists():
@@ -332,7 +417,7 @@ def _format_usb_speed(raw_speed: str) -> str:
 
 
 def _read_sysfs_block_info(device_path: str) -> Dict[str, Any]:
-    """Read hardware vendor, model, USB serial, link speed, and physical size from /sys/block."""
+    """Read hardware vendor, model, USB serial, removable flag, link speed, and physical size."""
     dev_name = Path(device_path).name
     block_dir = Path("/sys/block") / dev_name
     info: Dict[str, Any] = {
@@ -342,6 +427,7 @@ def _read_sysfs_block_info(device_path: str) -> Dict[str, Any]:
         "serial": "",
         "firmware": "",
         "usb_speed": "",
+        "removable": False,
         "media_type": "",
         "physical_bytes": 0,
     }
@@ -352,18 +438,22 @@ def _read_sysfs_block_info(device_path: str) -> Dict[str, Any]:
     if size_sectors.isdigit():
         info["physical_bytes"] = int(size_sectors) * 512
 
+    removable = _read_text(block_dir / "removable") == "1"
+    info["removable"] = removable
+
     rot = _read_text(block_dir / "queue" / "rotational")
-    if rot == "1":
+    if removable:
+        info["media_type"] = "USB_FLASH"
+    elif rot == "1":
         info["media_type"] = "HDD"
     elif rot == "0":
-        info["media_type"] = "Flash/SSD"
+        info["media_type"] = "SSD"
 
     dev_dir = block_dir / "device"
     info["vendor"] = _read_text(dev_dir / "vendor")
     info["model"] = _read_text(dev_dir / "model")
     info["firmware"] = _read_text(dev_dir / "rev")
 
-    # USB cihaz kokune (idVendor + idProduct) kadar yukari cik
     try:
         cur = dev_dir.resolve()
         for _ in range(8):
@@ -390,10 +480,17 @@ def _read_sysfs_block_info(device_path: str) -> Dict[str, Any]:
     return info
 
 
-def _run_smartctl_json(smartctl_bin: str, device: str, sat_mode: bool = False) -> Dict[str, Any]:
+def _run_smartctl_json(
+    smartctl_bin: str,
+    device: str,
+    sat_mode: bool = False,
+    skip_standby: bool = False,
+) -> Dict[str, Any]:
     cmd = [smartctl_bin]
     if sat_mode:
         cmd.extend(["-d", "sat"])
+    if skip_standby:
+        cmd.extend(["-n", "standby"])
     cmd.extend(["-i", "-H", "-A", "-j", device])
     proc = subprocess.run(
         cmd,
@@ -402,7 +499,10 @@ def _run_smartctl_json(smartctl_bin: str, device: str, sat_mode: bool = False) -
         timeout=6,
         check=False,
     )
-    return json.loads(proc.stdout) if proc.stdout else {}
+    data = json.loads(proc.stdout) if proc.stdout else {}
+    if isinstance(data, dict):
+        data["_returncode"] = proc.returncode
+    return data
 
 
 def _extract_attr_raw(attrs_by_id: Dict[int, Dict[str, Any]], attr_id: int) -> Optional[int]:
@@ -442,7 +542,20 @@ def _extract_temperature(data: Dict[str, Any], attrs_by_id: Dict[int, Dict[str, 
     return None
 
 
-def collect_block_devices_info(devices: List[str]) -> List[Dict[str, Any]]:
+def _is_standby_response(data: Dict[str, Any]) -> bool:
+    power_mode = str(data.get("power_mode") or "").upper()
+    if "STANDBY" in power_mode or "SLEEP" in power_mode:
+        return True
+    for msg in (data.get("smartctl") or {}).get("messages") or []:
+        txt = str(msg.get("string") or "").upper()
+        if "STANDBY" in txt or "SLEEP" in txt:
+            return True
+    return False
+
+
+def collect_block_devices_info(
+    devices: List[str], skip_standby: bool = False
+) -> List[Dict[str, Any]]:
     """Collect /sys hardware details + full S.M.A.R.T. metrics for all physical disks."""
     smartctl_bin = shutil.which("smartctl") or next(
         (
@@ -470,9 +583,11 @@ def collect_block_devices_info(devices: List[str]) -> List[Dict[str, Any]]:
             "serial": sys_info["serial"],
             "firmware": sys_info["firmware"],
             "usb_speed": sys_info["usb_speed"],
+            "removable": sys_info["removable"],
             "media_type": sys_info["media_type"],
             "physical_bytes": sys_info["physical_bytes"],
             "rpm": None,
+            "power_state": "",
             "smart_supported": False,
             "passed": None,
             "temp_c": None,
@@ -486,7 +601,10 @@ def collect_block_devices_info(devices: List[str]) -> List[Dict[str, Any]]:
 
         if smartctl_bin:
             try:
-                data = _run_smartctl_json(smartctl_bin, cleaned, sat_mode=False)
+                data = _run_smartctl_json(
+                    smartctl_bin, cleaned, sat_mode=False, skip_standby=skip_standby
+                )
+                standby = _is_standby_response(data)
                 attrs_list = (data.get("ata_smart_attributes") or {}).get("table") or []
                 attrs_by_id = {int(a["id"]): a for a in attrs_list if "id" in a}
                 has_status = (
@@ -495,8 +613,11 @@ def collect_block_devices_info(devices: List[str]) -> List[Dict[str, Any]]:
                 )
                 temp_c = _extract_temperature(data, attrs_by_id)
 
-                if not has_status and temp_c is None:
-                    data = _run_smartctl_json(smartctl_bin, cleaned, sat_mode=True)
+                if not standby and not has_status and temp_c is None:
+                    data = _run_smartctl_json(
+                        smartctl_bin, cleaned, sat_mode=True, skip_standby=skip_standby
+                    )
+                    standby = _is_standby_response(data)
                     attrs_list = (data.get("ata_smart_attributes") or {}).get("table") or []
                     attrs_by_id = {int(a["id"]): a for a in attrs_list if "id" in a}
                     has_status = (
@@ -505,8 +626,12 @@ def collect_block_devices_info(devices: List[str]) -> List[Dict[str, Any]]:
                     )
                     temp_c = _extract_temperature(data, attrs_by_id)
 
-                if has_status or temp_c is not None or data.get("serial_number"):
+                if standby:
                     record["smart_supported"] = True
+                    record["power_state"] = "standby"
+                elif has_status or temp_c is not None or data.get("serial_number"):
+                    record["smart_supported"] = True
+                    record["power_state"] = "active"
                     if data.get("model_name"):
                         record["model"] = str(data["model_name"]).strip()
                     if data.get("serial_number"):
@@ -548,6 +673,11 @@ def collect_block_devices_info(devices: List[str]) -> List[Dict[str, Any]]:
             except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError):
                 pass
 
+        # Cikarilabilir USB bellekleri yanlislikla HDD olarak isaretleme
+        if not record["smart_supported"] and (record["removable"] or record["usb_speed"]):
+            if record["rpm"] is None and record["physical_bytes"] <= 128 * 1024**3:
+                record["media_type"] = "USB_FLASH"
+
         output.append(record)
 
     return output
@@ -555,8 +685,6 @@ def collect_block_devices_info(devices: List[str]) -> List[Dict[str, Any]]:
 
 def _discover_physical_block_devices(mounts: List[Dict[str, Any]]) -> List[str]:
     found: List[str] = []
-
-    # 1. /sys/block uzerindeki tum fiziksel diskler (sd*, nvme*, mmcblk*)
     sys_block = Path("/sys/block")
     if sys_block.exists():
         try:
@@ -569,7 +697,6 @@ def _discover_physical_block_devices(mounts: List[Dict[str, Any]]) -> List[str]:
         except OSError:
             pass
 
-    # 2. Bagli dosya sistemlerinden cozulen ust diskler
     for m in mounts:
         parent = m.get("parent_device")
         if parent and parent not in found:
@@ -582,6 +709,7 @@ def collect_system_snapshot(
     disk_paths: Optional[List[str]] = None,
     smart_devices: Optional[List[str]] = None,
     preferred_save_path: str = "",
+    skip_standby: bool = False,
 ) -> Dict[str, Any]:
     mem = _read_meminfo()
     ul = _read_uptime_and_load()
@@ -602,6 +730,8 @@ def collect_system_snapshot(
         )
     except (OSError, ValueError, IndexError, AttributeError):
         bot_rss = 0
+
+    qbt_rss = _read_process_rss("qbittorrent")
 
     mounts = discover_storage_mounts(
         explicit_paths=disk_paths,
@@ -634,6 +764,7 @@ def collect_system_snapshot(
         "swap_used": swap_used,
         "swaps": _read_swaps(),
         "bot_rss": bot_rss,
+        "qbt_rss": qbt_rss,
         "disks": mounts,
-        "smart": collect_block_devices_info(resolved_devices),
+        "smart": collect_block_devices_info(resolved_devices, skip_standby=skip_standby),
     }

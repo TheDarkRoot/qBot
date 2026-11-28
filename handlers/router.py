@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import base64
 import logging
 import math
 import re
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from urllib.parse import unquote_plus
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core.auth import AuthManager, Role
+from core.bencode import BencodeError, parse_torrent_bytes
 from core.formatters import (
     format_eta,
     format_limit,
@@ -17,17 +21,18 @@ from core.formatters import (
     format_state,
     format_tracker_status,
     is_paused_state,
-    progress_bar,
     safe_category,
     safe_tracker_host,
     truncate,
 )
 from core.i18n import Translator
 from core.scheduler import SpeedScheduler
+from monitor.health_watcher import HealthWatcher
 from monitor.system_info import collect_system_snapshot
 from telegram.client import TelegramClient, TelegramError, escape_html
 
 _MAGNET_RE = re.compile(r"magnet:\?xt=urn:[^\s]+", re.IGNORECASE)
+_BTIH_RE = re.compile(r"xt=urn:btih:([A-Za-z0-9]{32,40})", re.IGNORECASE)
 _TORRENT_URL_RE = re.compile(r"https?://[^\s]+\.torrent(?:\?[^\s]*)?", re.IGNORECASE)
 
 _FILTERS: Dict[str, Tuple[Optional[str], str]] = {
@@ -39,7 +44,6 @@ _FILTERS: Dict[str, Tuple[Optional[str], str]] = {
     "er": ("errored", "filter_er"),
 }
 
-# Global ve torrent bazli hiz limit on ayarlari (KB/s cinsinden, 0 = sinirsiz)
 _GLOBAL_DL_PRESETS_KB = [0, 1024, 2048, 5120, 10240]
 _GLOBAL_UL_PRESETS_KB = [0, 256, 512, 1024, 2048]
 _TORRENT_PRESETS_KB = [0, 512, 1024, 3072, 5120]
@@ -47,6 +51,106 @@ _TORRENT_PRESETS_KB = [0, 512, 1024, 3072, 5120]
 _FILES_PER_PAGE = 6
 _PENDING_TTL_SEC = 600
 _MAX_PENDING_ADDS = 10
+
+
+def _is_forced_state(torrent: Dict[str, Any]) -> bool:
+    if bool(torrent.get("force_start")):
+        return True
+    return str(torrent.get("state", "")).startswith("forced")
+
+
+def _colored_torrent_bar(progress: float, state: str, width: int = 8) -> str:
+    """Render state-colored progress bar (active, seeding, paused/stalled, errored/unstarted)."""
+    pct = max(0.0, min(1.0, float(progress or 0.0)))
+    filled = int(round(pct * width))
+    st = str(state or "")
+
+    # 1. Hata veren torrentler
+    if st in ("error", "missingFiles"):
+        red_cnt = max(1, filled)
+        return "🟥" * red_cnt + "⬛" * (width - red_cnt)
+
+    # 2. Hic baslamamis (0% ve aktif indirmede degil)
+    active_dl_states = ("downloading", "forcedDL", "metaDL", "checkingDL", "allocating")
+    if pct <= 0.0 and st not in active_dl_states:
+        return "⬛" * width
+
+    # 3. Duran / duraklatilmis / bekleyen
+    if is_paused_state(st) or st in ("stalledDL", "queuedDL", "checkingResumeData"):
+        return "🟨" * filled + "⬜" * (width - filled)
+
+    # 4. Tamamlanan / aktif seed
+    if pct >= 1.0 or st in ("uploading", "forcedUP", "stalledUP", "queuedUP", "checkingUP"):
+        return "🟦" * filled + "⬜" * (width - filled)
+
+    # 5. Aktif devam eden indirme
+    return "🟩" * filled + "⬜" * (width - filled)
+
+
+def _storage_usage_bar(used_pct: float, width: int = 8) -> str:
+    pct = max(0.0, min(100.0, float(used_pct or 0.0)))
+    filled = int(round((pct / 100.0) * width))
+    if pct >= 90.0:
+        ch = "🟥"
+    elif pct >= 75.0:
+        ch = "🟨"
+    else:
+        ch = "🟩"
+    return ch * filled + "⬜" * (width - filled)
+
+
+def _temp_indicator(temp_c: Optional[int]) -> str:
+    if temp_c is None:
+        return "⚪"
+    if temp_c >= 49:
+        return "🔴"
+    if temp_c >= 40:
+        return "🟡"
+    return "🟢"
+
+
+def _format_timestamp(ts: Any) -> str:
+    try:
+        val = int(ts or 0)
+        if val <= 0:
+            return "—"
+        return datetime.fromtimestamp(val).strftime("%d.%m.%Y %H:%M")
+    except (ValueError, OSError, OverflowError):
+        return "—"
+
+
+def _format_duration(seconds: Any) -> str:
+    try:
+        sec = int(seconds or 0)
+    except (TypeError, ValueError):
+        return "—"
+    if sec <= 0:
+        return "—"
+    days, rem = divmod(sec, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, secs = divmod(rem, 60)
+    if days > 0:
+        return f"{days}d {hours}h"
+    if hours > 0:
+        return f"{hours}h {mins}m"
+    if mins > 0:
+        return f"{mins}m"
+    return f"{secs}s"
+
+
+def _extract_magnet_hash(link: str) -> str:
+    m = _BTIH_RE.search(link or "")
+    if not m:
+        return ""
+    raw = m.group(1).strip()
+    if len(raw) == 40:
+        return raw.lower()
+    if len(raw) == 32:
+        try:
+            return base64.b32decode(raw.upper()).hex().lower()
+        except Exception:
+            return ""
+    return ""
 
 
 class BotRouter:
@@ -63,6 +167,7 @@ class BotRouter:
         scheduler: Optional[SpeedScheduler] = None,
         disk_paths: Optional[List[str]] = None,
         smart_devices: Optional[List[str]] = None,
+        watcher: Optional[HealthWatcher] = None,
     ) -> None:
         self._tg = tg
         self._qbt = qbt
@@ -75,8 +180,76 @@ class BotRouter:
         self._smart_devices = (
             list(smart_devices) if smart_devices is not None else ["auto"]
         )
+        self._watcher = watcher
         self._logger = logging.getLogger("qbot.router")
         self._pending_adds: Dict[str, Dict[str, Any]] = {}
+        self._last_msg_id: Dict[int, int] = {}
+        self._current_cb_msg: Optional[Tuple[int, int, str]] = None
+
+    def _track_msg(self, chat_id: int, msg_id: Any) -> None:
+        try:
+            mid = int(msg_id)
+        except (TypeError, ValueError):
+            return
+        if mid > self._last_msg_id.get(chat_id, 0):
+            self._last_msg_id[chat_id] = mid
+
+    def _send_msg(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        res = self._tg.send_message(chat_id, text, reply_markup=reply_markup)
+        if isinstance(res, dict) and res.get("message_id"):
+            mid = int(res["message_id"])
+            self._track_msg(chat_id, mid)
+            return mid
+        return 0
+
+    def _clear_old_buttons(self, chat_id: int, msg_id: int) -> None:
+        """Remove inline buttons from an older menu after moving it to the bottom."""
+        try:
+            if hasattr(self._tg, "edit_message_reply_markup"):
+                self._tg.edit_message_reply_markup(
+                    chat_id, msg_id, reply_markup={"inline_keyboard": []}
+                )
+                return
+
+            if (
+                self._current_cb_msg
+                and self._current_cb_msg[0] == chat_id
+                and self._current_cb_msg[1] == msg_id
+                and self._current_cb_msg[2]
+            ):
+                old_text = escape_html(self._current_cb_msg[2])[:4090]
+                self._tg.edit_message_text(
+                    chat_id, msg_id, old_text, reply_markup={"inline_keyboard": []}
+                )
+        except TelegramError:
+            pass
+
+    def _update_msg(
+        self,
+        chat_id: int,
+        msg_id: int,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        # Altinda yeni mesaj varsa menuyu en altta ac ve eski mesajin butonlarini temizle
+        last_id = self._last_msg_id.get(chat_id, 0)
+        if last_id > msg_id:
+            new_id = self._send_msg(chat_id, text, reply_markup=reply_markup)
+            self._clear_old_buttons(chat_id, msg_id)
+            return new_id or msg_id
+
+        self._track_msg(chat_id, msg_id)
+        try:
+            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=reply_markup)
+        except TelegramError as exc:
+            if "message is not modified" not in str(exc).lower():
+                raise
+        return msg_id
 
     def handle_update(self, update: Dict[str, Any]) -> None:
         if "message" in update:
@@ -99,10 +272,12 @@ class BotRouter:
         if role is Role.UNAUTHORIZED:
             if self._auth.should_notify_unauthorized(user_id):
                 self._logger.warning("Unauthorized message blocked from user_id=%s", user_id)
-                self._tg.send_message(
+                self._send_msg(
                     chat_id, self._tr.t("unauthorized", user_id=user_id)
                 )
             return
+
+        self._track_msg(chat_id, msg.get("message_id"))
 
         document = msg.get("document")
         if isinstance(document, dict):
@@ -137,7 +312,7 @@ class BotRouter:
                     else self._tr.t("role_user")
                 )
                 torrents = self._qbt.get_torrents()
-                self._tg.send_message(
+                self._send_msg(
                     chat_id,
                     self._tr.t(
                         "welcome_msg",
@@ -148,10 +323,10 @@ class BotRouter:
                     ),
                 )
             elif cmd == "/help":
-                self._tg.send_message(chat_id, self._tr.t("help_msg"))
+                self._send_msg(chat_id, self._tr.t("help_msg"))
             elif cmd == "/status":
                 text, markup = self._render_status(is_admin=(role is Role.ADMIN))
-                self._tg.send_message(chat_id, text, reply_markup=markup)
+                self._send_msg(chat_id, text, reply_markup=markup)
             elif cmd in ("/list", "/all"):
                 self._send_list(chat_id, "all", 0)
             elif cmd in ("/downloading", "/dl"):
@@ -166,63 +341,65 @@ class BotRouter:
                 self._send_list(chat_id, "er", 0)
             elif cmd == "/add":
                 if not arg:
-                    self._tg.send_message(chat_id, self._tr.t("help_msg"))
+                    self._send_msg(chat_id, self._tr.t("help_msg"))
                     return
                 self._open_preadd_for_links(chat_id, user_id, [arg])
             elif cmd == "/sysinfo":
                 if role is not Role.ADMIN:
-                    self._tg.send_message(chat_id, self._tr.t("admin_only"))
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
-                self._send_sysinfo(chat_id)
+                tab = "dsk" if arg.strip().lower() in ("disk", "disks", "smart") else "sum"
+                text, markup = self._render_sysinfo(tab=tab)
+                self._send_msg(chat_id, text, reply_markup=markup)
             elif cmd == "/rss":
                 if role is not Role.ADMIN:
-                    self._tg.send_message(chat_id, self._tr.t("admin_only"))
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 self._handle_rss_command(chat_id, arg)
             elif cmd == "/schedule":
                 if role is not Role.ADMIN:
-                    self._tg.send_message(chat_id, self._tr.t("admin_only"))
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 self._handle_schedule_command(chat_id, arg)
             elif cmd == "/speed":
                 if role is not Role.ADMIN:
-                    self._tg.send_message(chat_id, self._tr.t("admin_only"))
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 self._handle_speed_command(chat_id, arg)
             elif cmd == "/turtle":
                 if role is not Role.ADMIN:
-                    self._tg.send_message(chat_id, self._tr.t("admin_only"))
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 self._qbt.toggle_speed_limits_mode()
                 active = self._qbt.get_speed_limits_mode()
                 key = "turtle_toggled_on" if active else "turtle_toggled_off"
-                self._tg.send_message(chat_id, self._tr.t(key))
+                self._send_msg(chat_id, self._tr.t(key))
             elif cmd == "/pauseall":
                 if role is not Role.ADMIN:
-                    self._tg.send_message(chat_id, self._tr.t("admin_only"))
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 self._qbt.pause_torrents("all")
-                self._tg.send_message(chat_id, self._tr.t("action_paused_all"))
+                self._send_msg(chat_id, self._tr.t("action_paused_all"))
             elif cmd == "/resumeall":
                 if role is not Role.ADMIN:
-                    self._tg.send_message(chat_id, self._tr.t("admin_only"))
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 self._qbt.resume_torrents("all")
-                self._tg.send_message(chat_id, self._tr.t("action_resumed_all"))
+                self._send_msg(chat_id, self._tr.t("action_resumed_all"))
         except QBittorrentError as exc:
-            self._tg.send_message(
+            self._send_msg(
                 chat_id, self._tr.t("api_error", error=escape_html(str(exc)))
             )
 
     def _handle_speed_command(self, chat_id: int, arg: str) -> None:
         if not arg:
             text, markup = self._render_speed_panel()
-            self._tg.send_message(chat_id, text, reply_markup=markup)
+            self._send_msg(chat_id, text, reply_markup=markup)
             return
 
         tokens = arg.split()
         if len(tokens) != 2 or tokens[0].lower() not in ("dl", "ul"):
-            self._tg.send_message(chat_id, self._tr.t("speed_usage"))
+            self._send_msg(chat_id, self._tr.t("speed_usage"))
             return
 
         direction = tokens[0].lower()
@@ -231,7 +408,7 @@ class BotRouter:
             if mb_val < 0:
                 raise ValueError
         except ValueError:
-            self._tg.send_message(chat_id, self._tr.t("speed_usage"))
+            self._send_msg(chat_id, self._tr.t("speed_usage"))
             return
 
         limit_bytes = int(round(mb_val * 1_048_576))
@@ -241,10 +418,10 @@ class BotRouter:
             self._qbt.set_global_upload_limit(limit_bytes)
 
         text, markup = self._render_speed_panel()
-        self._tg.send_message(chat_id, text, reply_markup=markup)
+        self._send_msg(chat_id, text, reply_markup=markup)
 
     # =========================================================================
-    # EKLEME ONCESI HAZIRLIK (Kategori, Sirali Indirme, Duraklatilmis Basla)
+    # EKLEME ONCESI SIHIRBAZ + KLASOR & DOSYA SECICI (v2.1)
     # =========================================================================
 
     def _prune_pending(self) -> None:
@@ -277,6 +454,26 @@ class BotRouter:
             cats = sorted(self._qbt.get_categories().keys())
         except QBittorrentError:
             cats = []
+
+        info_hash = ""
+        files: List[Dict[str, Any]] = []
+        folders: List[str] = []
+        selected: Set[int] = set()
+
+        if kind == "file" and content:
+            try:
+                parsed = parse_torrent_bytes(content)
+                info_hash = parsed["info_hash"]
+                files = parsed["files"]
+                folders = parsed["folders"]
+                selected = {int(f["index"]) for f in files}
+                if parsed.get("name"):
+                    label = truncate(str(parsed["name"]), 54)
+            except BencodeError as exc:
+                self._logger.debug("Pre-add bencode parse skipped: %s", exc)
+        elif kind == "links" and links and len(links) == 1:
+            info_hash = _extract_magnet_hash(links[0])
+
         self._pending_adds[pid] = {
             "user_id": user_id,
             "kind": kind,
@@ -284,6 +481,11 @@ class BotRouter:
             "links": links or [],
             "filename": filename,
             "content": content,
+            "info_hash": info_hash,
+            "already_added_hash": "",
+            "files": files,
+            "folders": folders,
+            "selected": selected,
             "category": "",
             "categories": cats[:16],
             "sequential": False,
@@ -303,14 +505,12 @@ class BotRouter:
             user_id=user_id, kind="links", label=label, links=links
         )
         text, markup = self._render_preadd(pid)
-        self._tg.send_message(chat_id, text, reply_markup=markup)
+        self._send_msg(chat_id, text, reply_markup=markup)
 
     @staticmethod
     def _extract_magnet_name(link: str) -> str:
         match = re.search(r"[?&]dn=([^&]+)", link)
         if match:
-            from urllib.parse import unquote_plus
-
             return truncate(unquote_plus(match.group(1)), 54)
         return truncate(link, 54)
 
@@ -328,14 +528,14 @@ class BotRouter:
             return
 
         if file_size > 2_097_152:
-            self._tg.send_message(chat_id, self._tr.t("file_too_large"))
+            self._send_msg(chat_id, self._tr.t("file_too_large"))
             return
 
         try:
             file_info = self._tg.get_file(str(document["file_id"]))
             file_path = str(file_info.get("file_path") or "")
             if not file_path:
-                self._tg.send_message(chat_id, self._tr.t("add_failed"))
+                self._send_msg(chat_id, self._tr.t("add_failed"))
                 return
 
             content = self._tg.download_file(file_path, max_size_bytes=2_097_152)
@@ -347,9 +547,9 @@ class BotRouter:
                 content=content,
             )
             text, markup = self._render_preadd(pid)
-            self._tg.send_message(chat_id, text, reply_markup=markup)
+            self._send_msg(chat_id, text, reply_markup=markup)
         except TelegramError as exc:
-            self._tg.send_message(
+            self._send_msg(
                 chat_id, self._tr.t("api_error", error=escape_html(str(exc)))
             )
 
@@ -377,13 +577,52 @@ class BotRouter:
             save_path=save_lbl,
         )
 
+        files: List[Dict[str, Any]] = item["files"]
+        selected: Set[int] = item["selected"]
+        if files:
+            sel_bytes = sum(int(f["size"]) for f in files if f["index"] in selected)
+            tot_bytes = sum(int(f["size"]) for f in files)
+            folder_cnt = len(item["folders"])
+            folder_info = f" • {folder_cnt} 📁" if folder_cnt else ""
+            text += (
+                f"\n📂 <b>{len(selected)}/{len(files)}</b>"
+                f"{folder_info} (<b>{format_size(sel_bytes)}</b> / {format_size(tot_bytes)})"
+            )
+
         rows: List[List[Dict[str, str]]] = [
             [
                 {
                     "text": f"🏷 {self._tr.t('btn_category')}: {item['category'] or '—'}",
                     "callback_data": f"pa:{pid}:cm",
                 }
-            ],
+            ]
+        ]
+
+        if len(files) > 1:
+            rows.append(
+                [
+                    {
+                        "text": f"📂 {self._tr.t('btn_preadd_files')} ({len(selected)}/{len(files)})",
+                        "callback_data": f"pa:{pid}:fm:0",
+                    }
+                ]
+            )
+        elif (
+            item["kind"] == "links"
+            and len(item["links"]) == 1
+            and item["info_hash"]
+            and not item["already_added_hash"]
+        ):
+            rows.append(
+                [
+                    {
+                        "text": f"📂 {self._tr.t('btn_preadd_magnet_files')}",
+                        "callback_data": f"pa:{pid}:mg",
+                    }
+                ]
+            )
+
+        rows.append(
             [
                 {
                     "text": f"{'✅' if item['sequential'] else '⬜'} {self._tr.t('btn_sequential')}",
@@ -393,7 +632,9 @@ class BotRouter:
                     "text": f"{'✅' if item['paused'] else '⬜'} {self._tr.t('btn_start_paused')}",
                     "callback_data": f"pa:{pid}:ps",
                 },
-            ],
+            ]
+        )
+        rows.append(
             [
                 {
                     "text": f"🚀 {self._tr.t('btn_confirm_add')}",
@@ -403,9 +644,132 @@ class BotRouter:
                     "text": f"❌ {self._tr.t('btn_cancel')}",
                     "callback_data": f"pa:{pid}:no",
                 },
-            ],
-        ]
+            ]
+        )
         return text, {"inline_keyboard": rows}
+
+    def _render_preadd_files(self, pid: str, fpage: int) -> Tuple[str, Dict[str, Any]]:
+        item = self._pending_adds[pid]
+        files: List[Dict[str, Any]] = item["files"]
+        folders: List[str] = item["folders"]
+        selected: Set[int] = item["selected"]
+
+        total = len(files)
+        total_pages = max(1, math.ceil(total / _FILES_PER_PAGE))
+        fpage = max(0, min(fpage, total_pages - 1))
+        start = fpage * _FILES_PER_PAGE
+        chunk = files[start : start + _FILES_PER_PAGE]
+
+        sel_bytes = sum(int(f["size"]) for f in files if f["index"] in selected)
+        tot_bytes = sum(int(f["size"]) for f in files)
+
+        lines = [
+            self._tr.t(
+                "preadd_files_header",
+                name=escape_html(truncate(item["label"], 46)),
+                selected=len(selected),
+                total=total,
+                sel_size=format_size(sel_bytes),
+                tot_size=format_size(tot_bytes),
+                page=fpage + 1,
+                pages=total_pages,
+            ),
+            "",
+        ]
+
+        rows: List[List[Dict[str, str]]] = []
+
+        if folders:
+            folder_row: List[Dict[str, str]] = []
+            for fidx, folder_name in enumerate(folders[:8]):
+                in_folder = [f["index"] for f in files if f["folder"] == folder_name]
+                sel_in = sum(1 for i in in_folder if i in selected)
+                if sel_in == len(in_folder):
+                    f_icon = "✅"
+                elif sel_in == 0:
+                    f_icon = "⬜"
+                else:
+                    f_icon = "◐"
+                short_dir = folder_name.split("/")[-1]
+                folder_row.append(
+                    {
+                        "text": f"{f_icon} 📁 {truncate(short_dir, 14)} ({sel_in}/{len(in_folder)})",
+                        "callback_data": f"pa:{pid}:fd:{fpage}:{fidx}",
+                    }
+                )
+                if len(folder_row) == 2:
+                    rows.append(folder_row)
+                    folder_row = []
+            if folder_row:
+                rows.append(folder_row)
+
+        for pos, f in enumerate(chunk, start=start):
+            idx = int(f["index"])
+            is_sel = idx in selected
+            icon = "✅" if is_sel else "⬜"
+            size_lbl = format_size(f["size"])
+            dir_prefix = f"{f['folder'].split('/')[-1]}/" if f["folder"] else ""
+            lines.append(
+                f"{icon} <b>{pos + 1}.</b> {escape_html(truncate(dir_prefix + f['name'], 42))} ({size_lbl})"
+            )
+            rows.append(
+                [
+                    {
+                        "text": f"{icon} {pos + 1}. {truncate(f['name'], 24)} ({size_lbl})",
+                        "callback_data": f"pa:{pid}:ft:{fpage}:{idx}",
+                    }
+                ]
+            )
+
+        rows.append(
+            [
+                {
+                    "text": f"✅ {self._tr.t('btn_select_all')}",
+                    "callback_data": f"pa:{pid}:fa:1:{fpage}",
+                },
+                {
+                    "text": f"⬜ {self._tr.t('btn_deselect_all')}",
+                    "callback_data": f"pa:{pid}:fa:0:{fpage}",
+                },
+            ]
+        )
+
+        nav_row: List[Dict[str, str]] = []
+        if fpage > 0:
+            nav_row.append(
+                {
+                    "text": f"⬅️ {self._tr.t('btn_prev')}",
+                    "callback_data": f"pa:{pid}:fm:{fpage - 1}",
+                }
+            )
+        nav_row.append(
+            {
+                "text": f"⬅️ {self._tr.t('btn_back')}",
+                "callback_data": f"pa:{pid}:bk",
+            }
+        )
+        if fpage + 1 < total_pages:
+            nav_row.append(
+                {
+                    "text": f"{self._tr.t('btn_next')} ➡️",
+                    "callback_data": f"pa:{pid}:fm:{fpage + 1}",
+                }
+            )
+        rows.append(nav_row)
+
+        rows.append(
+            [
+                {
+                    "text": f"🚀 {self._tr.t('btn_confirm_add')}",
+                    "callback_data": f"pa:{pid}:ok",
+                },
+                {
+                    "text": f"❌ {self._tr.t('btn_cancel')}",
+                    "callback_data": f"pa:{pid}:no",
+                },
+            ]
+        )
+        return "\n".join(lines), {"inline_keyboard": rows}
 
     def _render_preadd_categories(self, pid: str) -> Tuple[str, Dict[str, Any]]:
         item = self._pending_adds[pid]
@@ -439,6 +803,126 @@ class BotRouter:
         )
         return self._tr.t("preadd_cat_msg"), {"inline_keyboard": rows}
 
+    def _wait_for_torrent_files(
+        self, info_hash: str, timeout_sec: float = 4.0
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        deadline = time.monotonic() + timeout_sec
+        target = info_hash.lower()
+        while time.monotonic() < deadline:
+            for t in self._qbt.get_torrents():
+                h = str(t.get("hash", ""))
+                if target and h.lower().startswith(target):
+                    files = self._qbt.get_torrent_files(h)
+                    if files:
+                        return h, files
+            time.sleep(0.4)
+        return "", []
+
+    def _apply_preadd_selection_to_qbt(
+        self, full_hash: str, qbt_files: List[Dict[str, Any]], item: Dict[str, Any]
+    ) -> None:
+        selected_indices: Set[int] = item["selected"]
+        parsed_files: List[Dict[str, Any]] = item["files"]
+        deselected_rel = {
+            f["rel_path"].replace("\\", "/").lstrip("/")
+            for f in parsed_files
+            if f["index"] not in selected_indices
+        }
+        selected_rel = {
+            f["rel_path"].replace("\\", "/").lstrip("/")
+            for f in parsed_files
+            if f["index"] in selected_indices
+        }
+
+        off_ids: List[int] = []
+        on_ids: List[int] = []
+
+        for pos, qf in enumerate(qbt_files):
+            qidx = int(qf.get("index", pos))
+            qname = str(qf.get("name", "")).replace("\\", "/").lstrip("/")
+            matched_off = any(
+                qname == rp or qname.endswith("/" + rp) for rp in deselected_rel
+            )
+            matched_on = any(
+                qname == rp or qname.endswith("/" + rp) for rp in selected_rel
+            )
+            if matched_off and not matched_on:
+                off_ids.append(qidx)
+            elif matched_on and not matched_off:
+                on_ids.append(qidx)
+            elif len(qbt_files) == len(parsed_files):
+                if pos in selected_indices:
+                    on_ids.append(qidx)
+                else:
+                    off_ids.append(qidx)
+
+        if off_ids:
+            self._qbt.set_file_priority(full_hash, off_ids, 0)
+        if on_ids:
+            self._qbt.set_file_priority(full_hash, on_ids, 1)
+
+    def _fetch_magnet_metadata_for_picker(
+        self, cb_id: str, chat_id: int, msg_id: int, pid: str
+    ) -> None:
+        item = self._pending_adds[pid]
+        info_hash = item["info_hash"]
+        self._tg.answer_callback_query(cb_id)
+        msg_id = self._update_msg(chat_id, msg_id, self._tr.t("preadd_fetching_meta"))
+
+        save_path = "" if item["category"] else self._default_save_path
+        ok = self._qbt.add_magnet(
+            urls="\n".join(item["links"]),
+            save_path=save_path,
+            category=item["category"],
+            paused=False,
+            sequential=item["sequential"],
+            first_last_piece_prio=item["sequential"],
+        )
+        if not ok:
+            del self._pending_adds[pid]
+            self._update_msg(chat_id, msg_id, self._tr.t("add_failed"))
+            return
+
+        full_hash, qbt_files = self._wait_for_torrent_files(info_hash, timeout_sec=15.0)
+        if not full_hash or not qbt_files:
+            t = self._find_by_short_hash(info_hash[:12]) if info_hash else None
+            if t:
+                self._qbt.pause_torrents(str(t["hash"]))
+            del self._pending_adds[pid]
+            self._update_msg(chat_id, msg_id, self._tr.t("preadd_meta_timeout"))
+            return
+
+        self._qbt.pause_torrents(full_hash)
+        item["already_added_hash"] = full_hash
+
+        parsed_files: List[Dict[str, Any]] = []
+        folders: List[str] = []
+        seen_folders = set()
+        for pos, qf in enumerate(qbt_files):
+            qidx = int(qf.get("index", pos))
+            raw_path = str(qf.get("name", f"file_{qidx}")).replace("\\", "/").lstrip("/")
+            parts = [p for p in raw_path.split("/") if p]
+            rel_parts = parts[1:] if len(parts) > 1 else parts
+            folder = "/".join(rel_parts[:-1]) if len(rel_parts) > 1 else ""
+            if folder and folder not in seen_folders:
+                seen_folders.add(folder)
+                folders.append(folder)
+            parsed_files.append(
+                {
+                    "index": qidx,
+                    "name": parts[-1] if parts else raw_path,
+                    "rel_path": raw_path,
+                    "folder": folder,
+                    "size": int(qf.get("size", 0) or 0),
+                }
+            )
+
+        item["files"] = parsed_files
+        item["folders"] = folders
+        item["selected"] = {int(f["index"]) for f in parsed_files}
+        text, markup = self._render_preadd_files(pid, 0)
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+
     def _handle_preadd_callback(
         self,
         cb_id: str,
@@ -467,16 +951,16 @@ class BotRouter:
         if act == "sq":
             item["sequential"] = not item["sequential"]
             text, markup = self._render_preadd(pid)
-            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
         elif act == "ps":
             item["paused"] = not item["paused"]
             text, markup = self._render_preadd(pid)
-            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
         elif act == "cm":
             text, markup = self._render_preadd_categories(pid)
-            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
         elif act == "cs" and len(parts) >= 4:
             val = parts[3]
@@ -485,19 +969,93 @@ class BotRouter:
             elif val.isdigit() and int(val) < len(item["categories"]):
                 item["category"] = item["categories"][int(val)]
             text, markup = self._render_preadd(pid)
-            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
+        elif act == "fm" and len(parts) >= 4:
+            fpage = int(parts[3]) if parts[3].isdigit() else 0
+            text, markup = self._render_preadd_files(pid, fpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "ft" and len(parts) >= 5:
+            fpage = int(parts[3]) if parts[3].isdigit() else 0
+            fidx = int(parts[4]) if parts[4].isdigit() else -1
+            if fidx in item["selected"]:
+                item["selected"].discard(fidx)
+            else:
+                item["selected"].add(fidx)
+            text, markup = self._render_preadd_files(pid, fpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "fd" and len(parts) >= 5:
+            fpage = int(parts[3]) if parts[3].isdigit() else 0
+            didx = int(parts[4]) if parts[4].isdigit() else -1
+            if 0 <= didx < len(item["folders"]):
+                target_dir = item["folders"][didx]
+                dir_ids = [
+                    int(f["index"]) for f in item["files"] if f["folder"] == target_dir
+                ]
+                all_on = all(i in item["selected"] for i in dir_ids)
+                if all_on:
+                    for i in dir_ids:
+                        item["selected"].discard(i)
+                else:
+                    for i in dir_ids:
+                        item["selected"].add(i)
+            text, markup = self._render_preadd_files(pid, fpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "fa" and len(parts) >= 5:
+            enable = parts[3] == "1"
+            fpage = int(parts[4]) if parts[4].isdigit() else 0
+            if enable:
+                item["selected"] = {int(f["index"]) for f in item["files"]}
+            else:
+                item["selected"] = set()
+            text, markup = self._render_preadd_files(pid, fpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "mg":
+            self._fetch_magnet_metadata_for_picker(cb_id, chat_id, msg_id, pid)
         elif act == "bk":
             text, markup = self._render_preadd(pid)
-            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
         elif act == "no":
+            already_hash = item.get("already_added_hash", "")
             del self._pending_adds[pid]
-            self._tg.edit_message_text(chat_id, msg_id, self._tr.t("preadd_cancelled"))
+            if already_hash:
+                try:
+                    self._qbt.delete_torrents(already_hash, delete_files=True)
+                except QBittorrentError:
+                    pass
+            self._update_msg(chat_id, msg_id, self._tr.t("preadd_cancelled"))
             self._tg.answer_callback_query(cb_id)
         elif act == "ok":
+            files = item["files"]
+            selected = item["selected"]
+            if files and not selected:
+                self._tg.answer_callback_query(
+                    cb_id, text=self._tr.t("preadd_select_one"), show_alert=True
+                )
+                return
+
             del self._pending_adds[pid]
+            already_hash = item.get("already_added_hash", "")
+            if already_hash:
+                qbt_files = self._qbt.get_torrent_files(already_hash)
+                self._apply_preadd_selection_to_qbt(already_hash, qbt_files, item)
+                if not item["paused"]:
+                    self._qbt.resume_torrents(already_hash)
+                done_msg = self._tr.t(
+                    "preadd_added_selective", selected=len(selected), total=len(files)
+                )
+                self._update_msg(chat_id, msg_id, done_msg)
+                self._tg.answer_callback_query(cb_id)
+                return
+
             save_path = "" if item["category"] else self._default_save_path
+            partial = bool(files) and (len(selected) < len(files))
+
             if item["kind"] == "links":
                 ok = self._qbt.add_magnet(
                     urls="\n".join(item["links"]),
@@ -518,16 +1076,35 @@ class BotRouter:
                     content=item["content"],
                     save_path=save_path,
                     category=item["category"],
-                    paused=item["paused"],
+                    paused=True if partial else item["paused"],
                     sequential=item["sequential"],
                     first_last_piece_prio=item["sequential"],
                 )
-                done_msg = (
-                    self._tr.t("added_file", filename=escape_html(item["filename"]))
-                    if ok
-                    else self._tr.t("add_failed")
-                )
-            self._tg.edit_message_text(chat_id, msg_id, done_msg)
+                if ok and partial and item["info_hash"]:
+                    full_hash, qbt_files = self._wait_for_torrent_files(
+                        item["info_hash"], timeout_sec=5.0
+                    )
+                    if full_hash and qbt_files:
+                        self._apply_preadd_selection_to_qbt(full_hash, qbt_files, item)
+                        if not item["paused"]:
+                            self._qbt.resume_torrents(full_hash)
+                        done_msg = self._tr.t(
+                            "preadd_added_selective",
+                            selected=len(selected),
+                            total=len(files),
+                        )
+                    else:
+                        done_msg = self._tr.t(
+                            "added_file", filename=escape_html(item["filename"])
+                        )
+                else:
+                    done_msg = (
+                        self._tr.t("added_file", filename=escape_html(item["filename"]))
+                        if ok
+                        else self._tr.t("add_failed")
+                    )
+
+            self._update_msg(chat_id, msg_id, done_msg)
             self._tg.answer_callback_query(cb_id)
 
     # =========================================================================
@@ -552,6 +1129,7 @@ class BotRouter:
 
         parts = data.split(":")
         kind = parts[0] if parts else ""
+        self._current_cb_msg = (chat_id, int(msg_id), str(cb_msg.get("text") or ""))
 
         try:
             if kind == "pa" and len(parts) >= 3:
@@ -559,9 +1137,17 @@ class BotRouter:
                     cb_id, chat_id, msg_id, int(user_id), role, parts
                 )
 
+            elif kind == "sy" and len(parts) >= 2:
+                if role is not Role.ADMIN:
+                    self._tg.answer_callback_query(
+                        cb_id, text=self._tr.t("admin_only"), show_alert=True
+                    )
+                    return
+                self._handle_sysinfo_callback(cb_id, chat_id, msg_id, parts)
+
             elif kind == "st":
                 text, markup = self._render_status(is_admin=(role is Role.ADMIN))
-                self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
                 self._tg.answer_callback_query(cb_id, text=self._tr.t("callback_refreshed"))
 
             elif kind == "gl" and len(parts) >= 2:
@@ -572,9 +1158,11 @@ class BotRouter:
                     return
                 if parts[1] == "pa":
                     self._qbt.pause_torrents("all")
+                    time.sleep(0.4)
                     notice = self._tr.t("action_paused_all")
                 elif parts[1] == "ra":
                     self._qbt.resume_torrents("all")
+                    time.sleep(0.4)
                     notice = self._tr.t("action_resumed_all")
                 elif parts[1] == "tu":
                     self._qbt.toggle_speed_limits_mode()
@@ -585,7 +1173,7 @@ class BotRouter:
                 else:
                     notice = ""
                 text, markup = self._render_status(is_admin=True)
-                self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
                 self._tg.answer_callback_query(cb_id, text=notice)
 
             elif kind == "sp" and len(parts) >= 2:
@@ -608,7 +1196,7 @@ class BotRouter:
                 flt = parts[1] if parts[1] in _FILTERS else "all"
                 page = max(0, int(parts[2])) if parts[2].isdigit() else 0
                 text, markup = self._render_list(flt, page)
-                self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
                 self._tg.answer_callback_query(cb_id)
 
             elif kind == "dt" and len(parts) >= 4:
@@ -715,6 +1303,8 @@ class BotRouter:
             self._tg.answer_callback_query(
                 cb_id, text=str(exc)[:180], show_alert=True
             )
+        finally:
+            self._current_cb_msg = None
 
     # =========================================================================
     # DURUM VE GLOBAL HIZ LIMITI PANELLERI
@@ -839,16 +1429,16 @@ class BotRouter:
             toast = self._tr.t("turtle_toggled_on" if active else "turtle_toggled_off")
 
         text, markup = self._render_speed_panel()
-        self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._tg.answer_callback_query(cb_id, text=toast)
 
     # =========================================================================
-    # LISTE VE DETAY GORUNUMLERI
+    # LISTE VE DETAY GORUNUMLERI (RENKLI CUBUKLAR + ZAMAN CIZELGESI)
     # =========================================================================
 
     def _send_list(self, chat_id: int, flt: str, page: int) -> None:
         text, markup = self._render_list(flt, page)
-        self._tg.send_message(chat_id, text, reply_markup=markup)
+        self._send_msg(chat_id, text, reply_markup=markup)
 
     def _render_list(self, flt: str, page: int) -> Tuple[str, Dict[str, Any]]:
         api_filter, title_key = _FILTERS.get(flt, (None, "filter_all"))
@@ -891,15 +1481,17 @@ class BotRouter:
 
         for idx, t in enumerate(chunk, start=start + 1):
             name = escape_html(truncate(str(t.get("name", "Unknown")), 48))
-            pct = float(t.get("progress", 0.0)) * 100.0
-            bar = progress_bar(float(t.get("progress", 0.0)), width=8)
-            state_lbl = format_state(str(t.get("state", "")))
+            progress = float(t.get("progress", 0.0))
+            pct = progress * 100.0
+            state_raw = str(t.get("state", ""))
+            bar = _colored_torrent_bar(progress, state_raw, width=8)
+            state_lbl = format_state(state_raw)
             dl_spd = format_speed(t.get("dlspeed", 0))
             ul_spd = format_speed(t.get("upspeed", 0))
             size_lbl = format_size(t.get("size", 0))
 
             lines.append(f"<b>{idx}.</b> {name}")
-            lines.append(f"   {state_lbl} | <code>{bar}</code> <b>{pct:.1f}%</b> ({size_lbl})")
+            lines.append(f"   {state_lbl} | {bar} <b>{pct:.1f}%</b> ({size_lbl})")
             lines.append(f"   ⬇️ {dl_spd}  ⬆️ {ul_spd}")
             lines.append("")
 
@@ -931,6 +1523,22 @@ class BotRouter:
                 return t
         return None
 
+    def _wait_torrent_state(
+        self,
+        short_hash: str,
+        predicate: Callable[[Dict[str, Any]], bool],
+        timeout_sec: float = 2.0,
+    ) -> Optional[Dict[str, Any]]:
+        """Wait briefly for qBittorrent's async state transition so buttons refresh accurately."""
+        deadline = time.monotonic() + timeout_sec
+        latest: Optional[Dict[str, Any]] = None
+        while time.monotonic() < deadline:
+            time.sleep(0.25)
+            latest = self._find_by_short_hash(short_hash)
+            if latest is None or predicate(latest):
+                return latest
+        return latest
+
     def _show_detail(
         self,
         cb_id: str,
@@ -941,11 +1549,13 @@ class BotRouter:
         page: int,
         is_admin: bool,
         toast: Optional[str] = None,
+        torrent: Optional[Dict[str, Any]] = None,
     ) -> None:
-        torrent = self._find_by_short_hash(short_hash)
+        if torrent is None:
+            torrent = self._find_by_short_hash(short_hash)
         if not torrent:
             text, markup = self._render_list(flt, page)
-            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(
                 cb_id, text=self._tr.t("torrent_not_found"), show_alert=True
             )
@@ -953,11 +1563,12 @@ class BotRouter:
 
         state = str(torrent.get("state", ""))
         progress = float(torrent.get("progress", 0.0))
+        bar = _colored_torrent_bar(progress, state, width=10)
         text = self._tr.t(
             "detail_msg",
             name=escape_html(str(torrent.get("name", "Unknown"))),
             state=format_state(state),
-            bar=progress_bar(progress, width=12),
+            bar=bar,
             progress=f"{progress * 100.0:.1f}",
             downloaded=format_size(torrent.get("completed", 0)),
             size=format_size(torrent.get("size", 0)),
@@ -970,6 +1581,19 @@ class BotRouter:
             category=safe_category(torrent.get("category")),
             save_path=escape_html(str(torrent.get("save_path", ""))),
         )
+
+        time_lines = [
+            "",
+            self._tr.t("detail_time_added", val=_format_timestamp(torrent.get("added_on"))),
+            self._tr.t("detail_time_completed", val=_format_timestamp(torrent.get("completion_on"))),
+            self._tr.t(
+                "detail_time_durations",
+                active=_format_duration(torrent.get("time_active")),
+                seeding=_format_duration(torrent.get("seeding_time")),
+            ),
+            self._tr.t("detail_time_last", val=_format_timestamp(torrent.get("last_activity"))),
+        ]
+        text = text + "\n" + "\n".join(time_lines)
 
         rows: List[List[Dict[str, str]]] = [
             [
@@ -996,15 +1620,18 @@ class BotRouter:
                     "callback_data": f"ac:ps:{short_hash}:{flt}:{page}",
                 }
 
-            rows.append(
-                [
-                    primary_btn,
-                    {
-                        "text": f"⚡ {self._tr.t('btn_force')}",
-                        "callback_data": f"ac:fs:{short_hash}:{flt}:{page}",
-                    },
-                ]
-            )
+            if _is_forced_state(torrent):
+                force_btn = {
+                    "text": f"🔄 {self._tr.t('btn_normal_mode')}",
+                    "callback_data": f"ac:nf:{short_hash}:{flt}:{page}",
+                }
+            else:
+                force_btn = {
+                    "text": f"⚡ {self._tr.t('btn_force')}",
+                    "callback_data": f"ac:fs:{short_hash}:{flt}:{page}",
+                }
+
+            rows.append([primary_btn, force_btn])
             rows.append(
                 [
                     {
@@ -1039,7 +1666,7 @@ class BotRouter:
             ]
         )
 
-        self._tg.edit_message_text(
+        self._update_msg(
             chat_id, msg_id, text, reply_markup={"inline_keyboard": rows}
         )
         self._tg.answer_callback_query(cb_id, text=toast)
@@ -1085,7 +1712,7 @@ class BotRouter:
                     ]
                 ]
             }
-            self._tg.edit_message_text(
+            self._update_msg(
                 chat_id, msg_id, self._tr.t("files_empty", name=t_name), reply_markup=markup
             )
             self._tg.answer_callback_query(cb_id, text=toast)
@@ -1170,7 +1797,7 @@ class BotRouter:
             )
         rows.append(nav_row)
 
-        self._tg.edit_message_text(
+        self._update_msg(
             chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows}
         )
         self._tg.answer_callback_query(cb_id, text=toast)
@@ -1301,7 +1928,7 @@ class BotRouter:
             ]
         )
 
-        self._tg.edit_message_text(
+        self._update_msg(
             chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows}
         )
         self._tg.answer_callback_query(cb_id)
@@ -1359,7 +1986,7 @@ class BotRouter:
                 }
             ],
         ]
-        self._tg.edit_message_text(
+        self._update_msg(
             chat_id, msg_id, text, reply_markup={"inline_keyboard": rows}
         )
         self._tg.answer_callback_query(cb_id, text=toast)
@@ -1448,29 +2075,54 @@ class BotRouter:
                     ],
                 ]
             }
-            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
             return
 
         toast = ""
+        updated_torrent: Optional[Dict[str, Any]] = None
         if action == "ps":
             self._qbt.pause_torrents(full_hash)
             toast = self._tr.t("action_paused")
+            updated_torrent = self._wait_torrent_state(
+                short_hash, lambda t: is_paused_state(str(t.get("state", "")))
+            )
         elif action == "rs":
             self._qbt.resume_torrents(full_hash)
             toast = self._tr.t("action_resumed")
+            updated_torrent = self._wait_torrent_state(
+                short_hash, lambda t: not is_paused_state(str(t.get("state", "")))
+            )
         elif action == "fs":
             self._qbt.force_start_torrents(full_hash, value=True)
             toast = self._tr.t("action_force_started")
+            updated_torrent = self._wait_torrent_state(
+                short_hash, _is_forced_state
+            )
+        elif action == "nf":
+            self._qbt.force_start_torrents(full_hash, value=False)
+            toast = self._tr.t("action_normal_mode")
+            updated_torrent = self._wait_torrent_state(
+                short_hash, lambda t: not _is_forced_state(t)
+            )
         elif action == "rc":
             self._qbt.recheck_torrents(full_hash)
             toast = self._tr.t("action_rechecked")
+            time.sleep(0.3)
         elif action == "ra":
             self._qbt.reannounce_torrents(full_hash)
             toast = self._tr.t("action_reannounced")
 
         self._show_detail(
-            cb_id, chat_id, msg_id, short_hash, flt, page, is_admin=True, toast=toast
+            cb_id,
+            chat_id,
+            msg_id,
+            short_hash,
+            flt,
+            page,
+            is_admin=True,
+            toast=toast,
+            torrent=updated_torrent,
         )
 
     def _run_delete_confirmed(
@@ -1495,171 +2147,283 @@ class BotRouter:
         toast = (
             self._tr.t("deleted_files") if delete_files else self._tr.t("deleted_keep")
         )
+        time.sleep(0.3)
         text, markup = self._render_list(flt, page)
-        self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._tg.answer_callback_query(cb_id, text=toast)
 
     # =========================================================================
-    # SISTEM / DISK / S.M.A.R.T. VE RSS YONETIMI (v2.0)
+    # INTERAKTIF SISTEM / DEPOLAMA / S.M.A.R.T. MONITORU VE RSS (v2.1)
     # =========================================================================
 
-    def _send_sysinfo(self, chat_id: int) -> None:
+    def _render_sysinfo(self, tab: str = "sum") -> Tuple[str, Dict[str, Any]]:
         snap = collect_system_snapshot(
             disk_paths=self._disk_paths,
             smart_devices=self._smart_devices,
             preferred_save_path=self._default_save_path,
+            skip_standby=False,
         )
-        lines = [
-            self._tr.t(
-                "sysinfo_header",
-                os_name=escape_html(snap["os_name"]),
-                uptime=format_eta(snap["uptime_sec"]),
-                load=escape_html(snap["load"]),
-            ),
-            "",
+
+        lines: List[str] = []
+        if tab == "dsk":
+            lines.append(self._tr.t("sysinfo_disks_title"))
+            smart_list = snap.get("smart") or []
+            if not smart_list:
+                lines.append("")
+                lines.append(self._tr.t("sysinfo_no_disks"))
+            else:
+                for s in smart_list:
+                    mtype = s.get("media_type") or ""
+                    if mtype == "HDD":
+                        icon = "💿"
+                        mtype_lbl = "HDD"
+                    elif mtype == "SSD":
+                        icon = "💽"
+                        mtype_lbl = "SSD"
+                    elif mtype == "USB_FLASH":
+                        icon = "🔌"
+                        mtype_lbl = self._tr.t("sysinfo_media_usb")
+                    else:
+                        icon = "🔌"
+                        mtype_lbl = ""
+
+                    title_parts = [
+                        p
+                        for p in (s.get("vendor", "").strip(), s.get("model", "").strip())
+                        if p
+                        and (
+                            not s.get("model")
+                            or p.lower() not in s["model"].lower()
+                            or p == s["model"].strip()
+                        )
+                    ]
+                    model_lbl = " ".join(title_parts) if title_parts else "Disk"
+                    media_bits = [b for b in (mtype_lbl, f"{s['rpm']} RPM" if s.get("rpm") else "") if b]
+                    media_str = f" ({' • '.join(media_bits)})" if media_bits else ""
+
+                    lines.append(
+                        f"\n{icon} <code>{escape_html(s['device'])}</code> — "
+                        f"<b>{escape_html(truncate(model_lbl, 28))}</b>{escape_html(media_str)}"
+                    )
+
+                    serial_str = escape_html(s["serial"]) if s.get("serial") else "—"
+                    fw_part = f" | FW: <code>{escape_html(s['firmware'])}</code>" if s.get("firmware") else ""
+                    lines.append(
+                        f"   • {self._tr.t('sysinfo_serial')}: <code>{serial_str}</code>{fw_part}"
+                    )
+
+                    meta_bits: List[str] = []
+                    if s.get("usb_speed"):
+                        meta_bits.append(f"{self._tr.t('sysinfo_conn')}: {escape_html(s['usb_speed'])}")
+                    if s.get("physical_bytes", 0) > 0:
+                        meta_bits.append(
+                            f"{self._tr.t('sysinfo_cap')}: <b>{format_size(s['physical_bytes'])}</b>"
+                        )
+                    if meta_bits:
+                        lines.append("   • " + " | ".join(meta_bits))
+
+                    if s.get("smart_supported"):
+                        health = (
+                            "🟢 OK"
+                            if s.get("passed") is True
+                            else ("🔴 FAIL" if s.get("passed") is False else "⚪ —")
+                        )
+                        temp_c = s.get("temp_c")
+                        temp_dot = _temp_indicator(temp_c)
+                        temp_str = f"{temp_c}°C" if temp_c is not None else "—"
+                        pwr = s.get("power_state")
+                        pwr_str = ""
+                        if pwr == "active":
+                            pwr_str = f" | ⚡ {self._tr.t('sysinfo_power_active')}"
+                        elif pwr == "standby":
+                            pwr_str = f" | 💤 {self._tr.t('sysinfo_power_standby')}"
+                        lines.append(
+                            f"   • {self._tr.t('sysinfo_health')}: {health} | "
+                            f"{temp_dot} <b>{temp_str}</b>{pwr_str}"
+                        )
+
+                        usage_bits: List[str] = []
+                        if s.get("power_on_hours") is not None:
+                            hrs = int(s["power_on_hours"])
+                            usage_bits.append(
+                                self._tr.t("sysinfo_poh", hours=f"{hrs:,}", days=hrs // 24)
+                            )
+                        if s.get("power_cycles") is not None:
+                            usage_bits.append(
+                                self._tr.t("sysinfo_cycles", cycles=f"{int(s['power_cycles']):,}")
+                            )
+                        if usage_bits:
+                            lines.append("   • " + " | ".join(usage_bits))
+
+                        if any(
+                            s.get(k) is not None
+                            for k in ("reallocated", "pending", "uncorrectable", "crc_errors")
+                        ):
+                            lines.append(
+                                "   • "
+                                + self._tr.t(
+                                    "sysinfo_sectors",
+                                    reall=s.get("reallocated", 0),
+                                    pend=s.get("pending", 0),
+                                    uncorr=s.get("uncorrectable", 0),
+                                    crc=s.get("crc_errors", 0),
+                                )
+                            )
+                    else:
+                        lines.append(f"   • {self._tr.t('sysinfo_smart_unsupported')}")
+        else:
+            lines.append(
+                self._tr.t(
+                    "sysinfo_header",
+                    os_name=escape_html(snap["os_name"]),
+                    uptime=_format_duration(snap["uptime_sec"]),
+                    load=escape_html(snap["load"]),
+                )
+            )
+            lines.append("")
+
+            thermals = snap.get("thermals") or []
+            if thermals:
+                t_parts = [
+                    f"{escape_html(z['name'])}: <b>{z['temp_c']:.1f}°C</b>"
+                    for z in thermals[:3]
+                ]
+                lines.append(self._tr.t("sysinfo_soc_temp", temps=" | ".join(t_parts)))
+
+            if snap["mem_total"] > 0:
+                mem_pct = snap["mem_used"] / snap["mem_total"] * 100.0
+                lines.append(
+                    self._tr.t(
+                        "sysinfo_mem",
+                        used=format_size(snap["mem_used"]),
+                        total=format_size(snap["mem_total"]),
+                        pct=f"{mem_pct:.1f}",
+                    )
+                )
+            if snap["swap_total"] > 0:
+                swap_pct = snap["swap_used"] / snap["swap_total"] * 100.0
+                lines.append(
+                    self._tr.t(
+                        "sysinfo_swap",
+                        used=format_size(snap["swap_used"]),
+                        total=format_size(snap["swap_total"]),
+                        pct=f"{swap_pct:.1f}",
+                    )
+                )
+                for sw in snap.get("swaps") or []:
+                    lines.append(
+                        f"   • <code>{escape_html(sw['name'])}</code>: "
+                        f"{format_size(sw['used'])} / {format_size(sw['total'])} "
+                        f"(<b>{sw['used_pct']:.1f}%</b>)"
+                    )
+            if snap["bot_rss"] > 0:
+                lines.append(
+                    self._tr.t("sysinfo_bot_rss", rss=format_size(snap["bot_rss"]))
+                )
+            if snap.get("qbt_rss", 0) > 0:
+                lines.append(
+                    self._tr.t("sysinfo_qbt_rss", rss=format_size(snap["qbt_rss"]))
+                )
+
+            disks = snap.get("disks") or []
+            if disks:
+                lines.append("")
+                lines.append(self._tr.t("sysinfo_storage_title"))
+                for d in disks:
+                    raw_label = d.get("label") or (
+                        self._tr.t(d["label_key"]) if d.get("label_key") else d["path"]
+                    )
+                    label = escape_html(str(raw_label))
+                    disp_path = escape_html(truncate(str(d.get("display_path") or d["path"]), 32))
+                    if not d.get("exists"):
+                        lines.append(f"• <b>{label}</b> (<code>{disp_path}</code>): —")
+                        continue
+                    dev_str = escape_html(str(d.get("device") or "—"))
+                    fs_str = escape_html(str(d.get("fstype") or "—"))
+                    bar = _storage_usage_bar(float(d["used_pct"]), width=8)
+                    lines.append(f"\n📁 <b>{label}</b> (<code>{disp_path}</code>)")
+                    lines.append(f"   {bar} <b>{d['used_pct']:.1f}%</b>")
+                    lines.append(
+                        self._tr.t(
+                            "sysinfo_dev_line",
+                            dev=dev_str,
+                            fs=fs_str,
+                            total=format_size(d["total"]),
+                        )
+                    )
+                    lines.append(
+                        self._tr.t(
+                            "sysinfo_usage_line",
+                            used=format_size(d["used"]),
+                            used_pct=f"{d['used_pct']:.1f}",
+                            free=format_size(d["free"]),
+                            free_pct=f"{d['free_pct']:.1f}",
+                        )
+                    )
+
+        sum_mark = "• " if tab == "sum" else ""
+        dsk_mark = "• " if tab == "dsk" else ""
+        rows: List[List[Dict[str, str]]] = [
+            [
+                {
+                    "text": f"{sum_mark}📊 {self._tr.t('sysinfo_tab_summary')}",
+                    "callback_data": "sy:sum",
+                },
+                {
+                    "text": f"{dsk_mark}🩺 {self._tr.t('sysinfo_tab_disks')}",
+                    "callback_data": "sy:dsk",
+                },
+            ]
         ]
 
-        thermals = snap.get("thermals") or []
-        if thermals:
-            t_parts = [
-                f"{escape_html(z['name'])}: <b>{z['temp_c']:.1f}°C</b>"
-                for z in thermals[:3]
-            ]
-            lines.append("🌡 Sistem Sıcaklığı: " + " | ".join(t_parts))
-
-        if snap["mem_total"] > 0:
-            mem_pct = snap["mem_used"] / snap["mem_total"] * 100.0
-            lines.append(
-                self._tr.t(
-                    "sysinfo_mem",
-                    used=format_size(snap["mem_used"]),
-                    total=format_size(snap["mem_total"]),
-                    pct=f"{mem_pct:.1f}",
-                )
+        bottom_row: List[Dict[str, str]] = []
+        if self._watcher is not None:
+            a_state = self._tr.t("on_label" if self._watcher.enabled else "off_label")
+            a_icon = "🔔" if self._watcher.enabled else "🔕"
+            bottom_row.append(
+                {
+                    "text": f"{a_icon} {self._tr.t('btn_alerts')}: {a_state}",
+                    "callback_data": f"sy:tg:{tab}",
+                }
             )
-        if snap["swap_total"] > 0:
-            swap_pct = snap["swap_used"] / snap["swap_total"] * 100.0
-            lines.append(
-                self._tr.t(
-                    "sysinfo_swap",
-                    used=format_size(snap["swap_used"]),
-                    total=format_size(snap["swap_total"]),
-                    pct=f"{swap_pct:.1f}",
-                )
-            )
-            for sw in snap.get("swaps") or []:
-                lines.append(
-                    f"   • <code>{escape_html(sw['name'])}</code>: "
-                    f"{format_size(sw['used'])} / {format_size(sw['total'])} "
-                    f"(<b>%{sw['used_pct']:.1f}</b>)"
-                )
-        if snap["bot_rss"] > 0:
-            lines.append(
-                self._tr.t("sysinfo_bot_rss", rss=format_size(snap["bot_rss"]))
-            )
-
-        disks = snap.get("disks") or []
-        if disks:
-            lines.append("")
-            lines.append("💾 <b>Depolama Birimleri</b>")
-            for d in disks:
-                label = escape_html(str(d.get("label") or d["path"]))
-                mnt = escape_html(truncate(str(d["path"]), 38))
-                if not d.get("exists"):
-                    lines.append(f"• <b>{label}</b> (<code>{mnt}</code>): —")
-                    continue
-                dev_str = escape_html(str(d.get("device") or "—"))
-                fs_str = escape_html(str(d.get("fstype") or "—"))
-                lines.append(f"\n📁 <b>{label}</b> — <code>{mnt}</code>")
-                lines.append(
-                    f"   • Aygıt: <code>{dev_str}</code> ({fs_str}) | "
-                    f"Toplam: <b>{format_size(d['total'])}</b>"
-                )
-                lines.append(
-                    f"   • Dolu: <b>{format_size(d['used'])}</b> (%{d['used_pct']:.1f}) | "
-                    f"Boş: <b>{format_size(d['free'])}</b> (%{d['free_pct']:.1f})"
-                )
-
-        smart_list = snap.get("smart") or []
-        if smart_list:
-            lines.append("")
-            lines.append("🩺 <b>Fiziksel Diskler &amp; S.M.A.R.T.</b>")
-            for s in smart_list:
-                is_hdd = s.get("media_type") == "HDD"
-                icon = "💿" if is_hdd else "🔌"
-                title_parts = [
-                    p
-                    for p in (s.get("vendor", "").strip(), s.get("model", "").strip())
-                    if p and (not s.get("model") or p.lower() not in s["model"].lower() or p == s["model"].strip())
-                ]
-                model_lbl = " ".join(title_parts) if title_parts else "Bilinmeyen Disk"
-                media_parts = []
-                if s.get("media_type"):
-                    media_parts.append(s["media_type"])
-                if s.get("rpm"):
-                    media_parts.append(f"{s['rpm']} RPM")
-                media_str = f" ({' • '.join(media_parts)})" if media_parts else ""
-
-                lines.append(
-                    f"\n{icon} <code>{escape_html(s['device'])}</code> — "
-                    f"<b>{escape_html(truncate(model_lbl, 34))}</b>{escape_html(media_str)}"
-                )
-
-                serial_str = escape_html(s["serial"]) if s.get("serial") else "—"
-                fw_part = f" | FW: <code>{escape_html(s['firmware'])}</code>" if s.get("firmware") else ""
-                lines.append(f"   • Seri No: <code>{serial_str}</code>{fw_part}")
-
-                meta_bits: List[str] = []
-                if s.get("usb_speed"):
-                    meta_bits.append(f"Bağlantı: {escape_html(s['usb_speed'])}")
-                if s.get("physical_bytes", 0) > 0:
-                    meta_bits.append(f"Kapasite: <b>{format_size(s['physical_bytes'])}</b>")
-                if meta_bits:
-                    lines.append("   • " + " | ".join(meta_bits))
-
-                if s.get("smart_supported"):
-                    health = (
-                        "🟢 OK"
-                        if s.get("passed") is True
-                        else ("🔴 FAIL" if s.get("passed") is False else "⚪ —")
-                    )
-                    temp_str = f"{s['temp_c']}°C" if s.get("temp_c") is not None else "—"
-                    lines.append(f"   • Sağlık: {health} | 🌡 Sıcaklık: <b>{temp_str}</b>")
-
-                    usage_bits: List[str] = []
-                    if s.get("power_on_hours") is not None:
-                        hrs = int(s["power_on_hours"])
-                        days = hrs // 24
-                        usage_bits.append(f"Çalışma: <b>{hrs:,}</b> sa (~{days} gün)")
-                    if s.get("power_cycles") is not None:
-                        usage_bits.append(f"Açılış: <b>{int(s['power_cycles']):,}</b>")
-                    if usage_bits:
-                        lines.append("   • " + " | ".join(usage_bits))
-
-                    sec_bits: List[str] = []
-                    if s.get("reallocated") is not None:
-                        sec_bits.append(f"Yeniden: {s['reallocated']}")
-                    if s.get("pending") is not None:
-                        sec_bits.append(f"Bekleyen: {s['pending']}")
-                    if s.get("uncorrectable") is not None:
-                        sec_bits.append(f"Bozuk: {s['uncorrectable']}")
-                    if s.get("crc_errors") is not None:
-                        sec_bits.append(f"CRC: {s['crc_errors']}")
-                    if sec_bits:
-                        lines.append("   • Sektör: " + " | ".join(sec_bits))
-                else:
-                    lines.append("   • S.M.A.R.T.: Desteklemiyor | 🌡 Sıcaklık: —")
+        bottom_row.append(
+            {
+                "text": f"🔄 {self._tr.t('btn_refresh')}",
+                "callback_data": f"sy:{tab}",
+            }
+        )
+        rows.append(bottom_row)
 
         message = "\n".join(lines)
         if len(message) > 4000:
             message = message[:3990] + "\n…"
-        self._tg.send_message(chat_id, message)
+        return message, {"inline_keyboard": rows}
+
+    def _handle_sysinfo_callback(
+        self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]
+    ) -> None:
+        action = parts[1]
+        toast = self._tr.t("callback_refreshed")
+        tab = "sum"
+
+        if action == "tg":
+            tab = parts[2] if len(parts) >= 3 and parts[2] in ("sum", "dsk") else "sum"
+            if self._watcher is not None:
+                new_state = not self._watcher.enabled
+                self._watcher.set_enabled(new_state)
+                toast = self._tr.t("alerts_toggled_on" if new_state else "alerts_toggled_off")
+        elif action in ("sum", "dsk"):
+            tab = action
+
+        text, markup = self._render_sysinfo(tab=tab)
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+        self._tg.answer_callback_query(cb_id, text=toast)
 
     def _handle_rss_command(self, chat_id: int, arg: str) -> None:
         if not arg:
             items = self._qbt.get_rss_items(with_data=False)
             if not items:
-                self._tg.send_message(chat_id, self._tr.t("rss_empty"))
+                self._send_msg(chat_id, self._tr.t("rss_empty"))
                 return
             lines = [self._tr.t("rss_header", count=len(items)), ""]
             for name, info in list(items.items())[:15]:
@@ -1670,7 +2434,7 @@ class BotRouter:
                     )
                 else:
                     lines.append(f"📁 <b>{escape_html(truncate(str(name), 36))}</b>")
-            self._tg.send_message(chat_id, "\n".join(lines))
+            self._send_msg(chat_id, "\n".join(lines))
             return
 
         parts = arg.split(maxsplit=1)
@@ -1682,20 +2446,20 @@ class BotRouter:
             url = add_parts[0]
             feed_name = add_parts[1] if len(add_parts) > 1 else ""
             if not (url.startswith("http://") or url.startswith("https://")):
-                self._tg.send_message(chat_id, self._tr.t("rss_usage"))
+                self._send_msg(chat_id, self._tr.t("rss_usage"))
                 return
             self._qbt.add_rss_feed(url=url, path=feed_name)
-            self._tg.send_message(
+            self._send_msg(
                 chat_id,
                 self._tr.t("rss_added", name=escape_html(feed_name or url)),
             )
         elif sub in ("del", "remove") and rest:
             self._qbt.remove_rss_item(rest)
-            self._tg.send_message(
+            self._send_msg(
                 chat_id, self._tr.t("rss_removed", name=escape_html(rest))
             )
         else:
-            self._tg.send_message(chat_id, self._tr.t("rss_usage"))
+            self._send_msg(chat_id, self._tr.t("rss_usage"))
 
     # =========================================================================
     # ZAMANLANMIS HIZ PROFILLERI (v2.0)
@@ -1749,7 +2513,7 @@ class BotRouter:
 
     def _handle_schedule_command(self, chat_id: int, arg: str) -> None:
         if self._scheduler is None:
-            self._tg.send_message(chat_id, self._tr.t("sched_unavailable"))
+            self._send_msg(chat_id, self._tr.t("sched_unavailable"))
             return
 
         sub = arg.strip().lower()
@@ -1761,7 +2525,7 @@ class BotRouter:
             self._scheduler.apply_now(notify=False)
 
         text, markup = self._render_schedule_panel()
-        self._tg.send_message(chat_id, text, reply_markup=markup)
+        self._send_msg(chat_id, text, reply_markup=markup)
 
     def _handle_schedule_callback(
         self, cb_id: str, chat_id: int, msg_id: int, action: str
@@ -1784,5 +2548,5 @@ class BotRouter:
             toast = self._tr.t("sched_applied")
 
         text, markup = self._render_schedule_panel()
-        self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=markup)
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._tg.answer_callback_query(cb_id, text=toast)
