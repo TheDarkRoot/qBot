@@ -20,6 +20,8 @@
     "log_file": "logs/qbot.log",
     "items_per_page": 5,
     "notify_on_complete": true,
+    "notify_on_seed_target": true,
+    "seed_target_hours": 150,
     "notify_interval": 30
   },
   "scheduler": {
@@ -41,5 +43,11 @@
     "disk_warn_percent": 90,
     "temp_warn_celsius": 50,
     "alert_cooldown_min": 60
+  },
+  "watchdog": {
+    "enabled": true,
+    "fail_threshold": 3,
+    "alert_cooldown_min": 30,
+    "restart_command": ""
   }
 }

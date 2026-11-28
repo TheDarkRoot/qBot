@@ -15,7 +15,7 @@ from api.qbittorrent import (
 )
 from core.auth import AuthManager
 from core.config import ConfigError, load_config
-from core.i18n import Translator
+from core.i18n import Translator, is_supported_language
 from core.logger import setup_logger
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
@@ -30,6 +30,8 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
+APP_VERSION = "2.4.0"
+GITHUB_REPO = "TheDarkRoot/qBot"
 
 
 def _register_commands(tg: TelegramClient, tr: Translator) -> None:
@@ -38,6 +40,7 @@ def _register_commands(tg: TelegramClient, tr: Translator) -> None:
             {"command": "menu", "description": tr.t("cmd_menu")},
             {"command": "status", "description": tr.t("cmd_status")},
             {"command": "list", "description": tr.t("cmd_list")},
+            {"command": "find", "description": tr.t("cmd_find")},
             {"command": "downloading", "description": tr.t("cmd_downloading")},
             {"command": "seeding", "description": tr.t("cmd_seeding")},
             {"command": "completed", "description": tr.t("cmd_completed")},
@@ -50,6 +53,8 @@ def _register_commands(tg: TelegramClient, tr: Translator) -> None:
             {"command": "export", "description": tr.t("cmd_export")},
             {"command": "logs", "description": tr.t("cmd_logs")},
             {"command": "cleanup", "description": tr.t("cmd_cleanup")},
+            {"command": "lang", "description": tr.t("cmd_lang")},
+            {"command": "update", "description": tr.t("cmd_update")},
             {"command": "rss", "description": tr.t("cmd_rss")},
             {"command": "help", "description": tr.t("cmd_help")},
             {"command": "start", "description": tr.t("cmd_start")},
@@ -146,12 +151,17 @@ def main() -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _handle_stop)
 
-    tr = Translator(BASE_DIR / "locales", cfg["bot"]["language"])
+    state = StateStore(config_path.parent / "state.json")
+    saved_lang = str(state.get("language") or "").strip().lower()
+    active_lang = (
+        saved_lang if is_supported_language(saved_lang) else cfg["bot"]["language"]
+    )
+    tr = Translator(BASE_DIR / "locales", active_lang)
+
     auth = AuthManager(
         admin_ids=cfg["telegram"]["admin_ids"],
         user_ids=cfg["telegram"]["user_ids"],
     )
-    state = StateStore(config_path.parent / "state.json")
 
     qbt_cfg = cfg["qbittorrent"]
     qbt = QBittorrentClient(
@@ -202,13 +212,23 @@ def main() -> int:
     )
     watcher.start()
 
+    bot_cfg = cfg["bot"]
+    wd_cfg = dict(cfg.get("watchdog", {}))
+    seed_target_hours = float(bot_cfg.get("seed_target_hours", 150))
+
+    def _on_language_changed() -> None:
+        try:
+            _register_commands(tg, tr)
+        except TelegramError as exc:
+            logger.warning("Failed to refresh Telegram commands after language switch: %s", exc)
+
     router = BotRouter(
         tg=tg,
         qbt=qbt,
         auth=auth,
         translator=tr,
         default_save_path=qbt_cfg.get("default_save_path", ""),
-        items_per_page=cfg["bot"].get("items_per_page", 5),
+        items_per_page=bot_cfg.get("items_per_page", 5),
         scheduler=scheduler,
         disk_paths=mon_cfg.get("disk_paths", []),
         smart_devices=mon_cfg.get("smart_devices", ["auto"]),
@@ -216,24 +236,41 @@ def main() -> int:
         state=state,
         log_file=log_file,
         secrets=secrets,
+        seed_target_hours=seed_target_hours,
+        watchdog_restart_cmd=str(wd_cfg.get("restart_command") or "").strip(),
+        app_version=APP_VERSION,
+        github_repo=GITHUB_REPO,
+        on_language_change=_on_language_changed,
     )
 
+    # Ilk kurulumda henuz dil secilmediyse yoneticilere dil secim kartini gonder
+    if not state.get_bool("language_selected", False):
+        router.send_initial_language_prompt(cfg["telegram"]["admin_ids"])
+
     notifier: Optional[CompletionNotifier] = None
-    if cfg["bot"].get("notify_on_complete", True):
+    notify_complete = bool(bot_cfg.get("notify_on_complete", True))
+    notify_seed = bool(bot_cfg.get("notify_on_seed_target", True)) and seed_target_hours > 0
+    wd_enabled = bool(wd_cfg.get("enabled", True))
+    if notify_complete or notify_seed or wd_enabled:
         notifier = CompletionNotifier(
             qbt=qbt,
             tg=tg,
             translator=tr,
             notify_chat_ids=cfg["telegram"]["admin_ids"],
             stop_event=stop_event,
-            interval_sec=cfg["bot"].get("notify_interval", 30),
+            interval_sec=bot_cfg.get("notify_interval", 30),
+            notify_on_complete=notify_complete,
+            notify_on_seed_target=notify_seed,
+            seed_target_hours=seed_target_hours,
+            state=state,
+            watchdog_cfg=wd_cfg,
         )
         notifier.start()
 
     logger.info(
         tr.t(
             "bot_started",
-            lang=cfg["bot"]["language"],
+            lang=tr.language,
             admins=len(cfg["telegram"]["admin_ids"]),
             users=len(cfg["telegram"]["user_ids"]),
         )

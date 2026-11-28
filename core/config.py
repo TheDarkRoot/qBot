@@ -59,6 +59,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "language": "tr",
         "items_per_page": 5,
         "notify_on_complete": True,
+        "notify_on_seed_target": True,
+        "seed_target_hours": 150,
         "notify_interval": 30,
         "log_level": "INFO",
         "log_to_file": False,
@@ -83,6 +85,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "disk_warn_percent": 90,
         "temp_warn_celsius": 50,
         "alert_cooldown_min": 60,
+    },
+    "watchdog": {
+        "enabled": True,
+        "fail_threshold": 3,
+        "alert_cooldown_min": 30,
+        "restart_command": "",
     },
 }
 
@@ -124,11 +132,17 @@ def load_config(config_path: Path) -> Tuple[Dict[str, Any], List[str]]:
         ("QBOT_DEFAULT_SAVE_PATH", ("qbittorrent", "default_save_path"), str),
         ("QBOT_LANGUAGE", ("bot", "language"), str),
         ("QBOT_LOG_LEVEL", ("bot", "log_level"), str),
+        ("QBOT_SEED_TARGET_HOURS", ("bot", "seed_target_hours"), int),
     ]
     for env_key, (section, field), parser in env_map:
         raw_val = os.getenv(env_key)
         if raw_val is not None and raw_val.strip() != "":
-            cfg[section][field] = parser(raw_val)
+            try:
+                cfg[section][field] = parser(raw_val)
+            except ValueError as exc:
+                raise ConfigError(
+                    f"Invalid value for environment variable '{env_key}': '{raw_val}'"
+                ) from exc
 
     _validate_config(cfg)
     return cfg, warnings
@@ -164,3 +178,7 @@ def _validate_config(cfg: Dict[str, Any]) -> None:
     if not (qbt_url.startswith("http://") or qbt_url.startswith("https://")):
         raise ConfigError("'qbittorrent.url' must start with http:// or https://")
     cfg["qbittorrent"]["url"] = qbt_url
+
+    seed_hours = cfg["bot"].get("seed_target_hours", 150)
+    if not isinstance(seed_hours, (int, float)) or isinstance(seed_hours, bool) or seed_hours < 0:
+        raise ConfigError("'bot.seed_target_hours' must be a non-negative number.")
