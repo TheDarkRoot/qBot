@@ -1,11 +1,11 @@
 {
-  "bot_started": "qbot v2.1 started (language: {lang}, admins: {admins}, users: {users}).",
+  "bot_started": "qbot v2.2 started (language: {lang}, admins: {admins}, users: {users}).",
   "unauthorized": "Access denied. Your Telegram ID ({user_id}) is not authorized to use this bot.",
   "admin_only": "This action requires administrator privileges.",
   "role_admin": "Admin",
   "role_user": "User",
-  "welcome_msg": "<b>qbot v2.1 is online</b>\n\nRole: <b>{role}</b>\nYour ID: <code>{user_id}</code>\nqBittorrent: <code>{qbt_ver}</code>\nTorrents: <b>{count}</b>\n\nSend a <b>magnet link</b> or <b>.torrent file</b> directly to configure &amp; start downloading, or use /help.",
-  "help_msg": "<b>qbot v2.1 Commands</b>\n\n/status — Global speeds &amp; torrent summary\n/speed — Speed limits &amp; Turtle mode (Admin)\n/speed dl 2.5 — Set custom DL limit in MB/s (0=unlimited)\n/turtle — Toggle Turtle mode (Admin)\n/list — All torrents (paginated)\n/downloading — Active downloads\n/seeding — Active seeding torrents\n/completed — Completed torrents\n/paused — Paused/stopped torrents\n/errored — Torrents with errors\n/add &lt;link&gt; — Add magnet or .torrent URL\n/pauseall — Pause all torrents (Admin)\n/resumeall — Resume all torrents (Admin)\n/schedule — Day/night speed profiles (Admin)\n/sysinfo — System, memory &amp; disk status (Admin)\n/rss — List or manage RSS feeds (Admin)\n\n<i>Tip: Paste any magnet link or send a .torrent file directly into this chat to pick category &amp; options before downloading.</i>",
+  "welcome_msg": "<b>qbot v2.2 is online</b>\n\nRole: <b>{role}</b>\nYour ID: <code>{user_id}</code>\nqBittorrent: <code>{qbt_ver}</code>\nTorrents: <b>{count}</b>\n\nSend a <b>magnet link</b> or <b>.torrent file</b> directly to configure &amp; start downloading, or use /help.",
+  "help_msg": "<b>qbot v2.2 Commands</b>\n\n/status — Global speeds &amp; torrent summary\n/speed — Speed limits &amp; Turtle mode (Admin)\n/speed dl 2.5 — Set custom DL limit in MB/s (0=unlimited)\n/turtle — Toggle Turtle mode (Admin)\n/list — All torrents (paginated)\n/downloading — Active downloads\n/seeding — Active seeding torrents\n/completed — Completed torrents\n/paused — Paused/stopped torrents\n/errored — Torrents with errors\n/add &lt;link&gt; — Add magnet or .torrent URL\n/pauseall — Pause all torrents (Admin)\n/resumeall — Resume all torrents (Admin)\n/schedule — Day/night speed profiles (Admin)\n/sysinfo — System, memory &amp; disk status (Admin)\n/rss — List or manage RSS feeds (Admin)\n\n<i>Tip: Paste any magnet link or send a .torrent file directly into this chat to pick category &amp; options before downloading.</i>",
   "status_msg": "<b>qBittorrent Status</b> (<code>{qbt_ver}</code>)\n\n⬇️ Download: <b>{dl}</b> (Session: {dl_session})\n⬆️ Upload: <b>{ul}</b> (Session: {ul_session})\n🐢 Alt Speed Mode: <b>{turtle}</b>\n\n📦 Total: <b>{total}</b>\n⬇️ Downloading: <b>{downloading}</b> | ⬆️ Seeding: <b>{seeding}</b>\n⏸ Paused: <b>{paused}</b> | ❌ Errored: <b>{errored}</b>",
   "turtle_on": "ON",
   "turtle_off": "OFF",
@@ -160,5 +160,7 @@
   "preadd_select_one": "You must select at least 1 file.",
   "preadd_fetching_meta": "⏳ <b>Fetching metadata...</b>\nThe torrent will auto-pause and open the file picker as soon as metadata arrives.",
   "preadd_meta_timeout": "⚠️ Metadata did not arrive within 15s. Torrent was added & paused; you can pick files later via /list.",
-  "preadd_added_selective": "✅ Torrent added (<b>{selected}/{total}</b> files selected)."
+  "preadd_added_selective": "✅ Torrent added (<b>{selected}/{total}</b> files selected).",
+  "preadd_low_space_warn": "⚠️ <b>Insufficient disk space!</b> Selected: <b>{needed}</b> | Free: <b>{free}</b>",
+  "preadd_duplicate_warn": "ℹ️ <b>Note:</b> This torrent already exists in qBittorrent."
 }

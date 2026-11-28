@@ -1,11 +1,11 @@
 {
-  "bot_started": "qbot v2.1 başlatıldı (dil: {lang}, yönetici: {admins}, kullanıcı: {users}).",
+  "bot_started": "qbot v2.2 başlatıldı (dil: {lang}, yönetici: {admins}, kullanıcı: {users}).",
   "unauthorized": "Erişim reddedildi. Telegram kimliğiniz ({user_id}) bu botu kullanmak için yetkili değil.",
   "admin_only": "Bu işlem yalnızca yönetici yetkisiyle yapılabilir.",
   "role_admin": "Yönetici",
   "role_user": "Kullanıcı",
-  "welcome_msg": "<b>qbot v2.1 çevrimiçi</b>\n\nYetki: <b>{role}</b>\nKimliğiniz: <code>{user_id}</code>\nqBittorrent: <code>{qbt_ver}</code>\nTorrent Sayısı: <b>{count}</b>\n\nKategori ve indirme seçenekleriyle başlatmak için sohbete doğrudan <b>magnet linki</b> veya <b>.torrent dosyası</b> gönderebilir, tüm komutlar için /help yazabilirsiniz.",
-  "help_msg": "<b>qbot v2.1 Komutları</b>\n\n/status — Genel hız ve torrent özeti\n/speed — Hız limitleri ve Kaplumbağa modu (Yönetici)\n/speed dl 2.5 — Özel indirme limiti (MB/s, 0=sınırsız)\n/turtle — Kaplumbağa modunu aç/kapat (Yönetici)\n/list — Tüm torrentler (sayfalı)\n/downloading — İndirilenler\n/seeding — Gönderilenler (Seed)\n/completed — Tamamlananlar\n/paused — Duraklatılanlar\n/errored — Hatalı torrentler\n/add &lt;link&gt; — Magnet veya .torrent URL ekle\n/pauseall — Tümünü duraklat (Yönetici)\n/resumeall — Tümünü devam ettir (Yönetici)\n/schedule — Gece/gündüz hız profilleri (Yönetici)\n/sysinfo — Sistem, RAM ve disk durumu (Yönetici)\n/rss — RSS akışlarını yönet (Yönetici)\n\n<i>İpucu: Sohbete gönderdiğiniz her magnet linki ve .torrent dosyası için indirme öncesi kategori ve sıralı indirme menüsü açılır.</i>",
+  "welcome_msg": "<b>qbot v2.2 çevrimiçi</b>\n\nYetki: <b>{role}</b>\nKimliğiniz: <code>{user_id}</code>\nqBittorrent: <code>{qbt_ver}</code>\nTorrent Sayısı: <b>{count}</b>\n\nKategori ve indirme seçenekleriyle başlatmak için sohbete doğrudan <b>magnet linki</b> veya <b>.torrent dosyası</b> gönderebilir, tüm komutlar için /help yazabilirsiniz.",
+  "help_msg": "<b>qbot v2.2 Komutları</b>\n\n/status — Genel hız ve torrent özeti\n/speed — Hız limitleri ve Kaplumbağa modu (Yönetici)\n/speed dl 2.5 — Özel indirme limiti (MB/s, 0=sınırsız)\n/turtle — Kaplumbağa modunu aç/kapat (Yönetici)\n/list — Tüm torrentler (sayfalı)\n/downloading — İndirilenler\n/seeding — Gönderilenler (Seed)\n/completed — Tamamlananlar\n/paused — Duraklatılanlar\n/errored — Hatalı torrentler\n/add &lt;link&gt; — Magnet veya .torrent URL ekle\n/pauseall — Tümünü duraklat (Yönetici)\n/resumeall — Tümünü devam ettir (Yönetici)\n/schedule — Gece/gündüz hız profilleri (Yönetici)\n/sysinfo — Sistem, RAM ve disk durumu (Yönetici)\n/rss — RSS akışlarını yönet (Yönetici)\n\n<i>İpucu: Sohbete gönderdiğiniz her magnet linki ve .torrent dosyası için indirme öncesi kategori ve sıralı indirme menüsü açılır.</i>",
   "status_msg": "<b>qBittorrent Durumu</b> (<code>{qbt_ver}</code>)\n\n⬇️ İndirme: <b>{dl}</b> (Oturum: {dl_session})\n⬆️ Gönderme: <b>{ul}</b> (Oturum: {ul_session})\n🐢 Kaplumbağa Modu: <b>{turtle}</b>\n\n📦 Toplam: <b>{total}</b>\n⬇️ İnen: <b>{downloading}</b> | ⬆️ Gönderen: <b>{seeding}</b>\n⏸ Duraklatılan: <b>{paused}</b> | ❌ Hatalı: <b>{errored}</b>",
   "turtle_on": "AÇIK",
   "turtle_off": "KAPALI",
@@ -160,5 +160,7 @@
   "preadd_select_one": "En az 1 dosya seçmelisiniz.",
   "preadd_fetching_meta": "⏳ <b>Metaveri alınıyor...</b>\nDosya listesi geldiğinde torrent otomatik duraklatılıp seçim ekranı açılacak.",
   "preadd_meta_timeout": "⚠️ Metaveri 15 saniye içinde alınamadı. Torrent eklendi ve duraklatıldı; /list üzerinden Dosyalar menüsünden seçim yapabilirsiniz.",
-  "preadd_added_selective": "✅ Torrent eklendi (<b>{selected}/{total}</b> dosya seçildi)."
+  "preadd_added_selective": "✅ Torrent eklendi (<b>{selected}/{total}</b> dosya seçildi).",
+  "preadd_low_space_warn": "⚠️ <b>Yetersiz disk alanı!</b> Seçili: <b>{needed}</b> | Boş: <b>{free}</b>",
+  "preadd_duplicate_warn": "ℹ️ <b>Not:</b> Bu torrent zaten qBittorrent listenizde mevcut."
 }

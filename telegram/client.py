@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import ssl
 import urllib.error
 import urllib.request
-from typing import Any, Dict, List, Optional
+import uuid
+from typing import Any, Dict, List, Optional, Tuple
 
 
 class TelegramError(Exception):
@@ -42,6 +44,38 @@ def escape_html(text: Any) -> str:
     )
 
 
+def _encode_multipart(
+    fields: Dict[str, str],
+    files: List[Tuple[str, str, bytes]],
+) -> Tuple[bytes, str]:
+    boundary = f"----qbotTg{uuid.uuid4().hex}"
+    chunks: List[bytes] = []
+
+    for name, value in fields.items():
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8")
+        )
+        chunks.append(f"{value}\r\n".encode("utf-8"))
+
+    for field_name, filename, content in files:
+        safe_name = filename.replace('"', "_").replace("\r", "").replace("\n", "")
+        content_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(
+            (
+                f'Content-Disposition: form-data; name="{field_name}"; '
+                f'filename="{safe_name}"\r\n'
+            ).encode("utf-8")
+        )
+        chunks.append(f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"))
+        chunks.append(content)
+        chunks.append(b"\r\n")
+
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
 class TelegramClient:
     """Zero-dependency Telegram Bot API client using Python stdlib only."""
 
@@ -61,28 +95,12 @@ class TelegramClient:
             return text.replace(self._token, "[REDACTED]")
         return text
 
-    def _call(
+    def _execute_request(
         self,
         method: str,
-        payload: Optional[Dict[str, Any]] = None,
+        req: urllib.request.Request,
         timeout: Optional[int] = None,
     ) -> Any:
-        url = f"{self._API_BASE}/bot{self._token}/{method}"
-        clean_payload = {
-            k: v for k, v in (payload or {}).items() if v is not None
-        }
-        body = json.dumps(clean_payload, ensure_ascii=False).encode("utf-8")
-
-        req = urllib.request.Request(
-            url=url,
-            data=body,
-            headers={
-                "Content-Type": "application/json; charset=utf-8",
-                "User-Agent": "qbot/2.0",
-            },
-            method="POST",
-        )
-
         effective_timeout = timeout if timeout is not None else self._request_timeout
 
         try:
@@ -135,6 +153,29 @@ class TelegramClient:
 
         return parsed.get("result")
 
+    def _call(
+        self,
+        method: str,
+        payload: Optional[Dict[str, Any]] = None,
+        timeout: Optional[int] = None,
+    ) -> Any:
+        url = f"{self._API_BASE}/bot{self._token}/{method}"
+        clean_payload = {
+            k: v for k, v in (payload or {}).items() if v is not None
+        }
+        body = json.dumps(clean_payload, ensure_ascii=False).encode("utf-8")
+
+        req = urllib.request.Request(
+            url=url,
+            data=body,
+            headers={
+                "Content-Type": "application/json; charset=utf-8",
+                "User-Agent": "qbot/2.2",
+            },
+            method="POST",
+        )
+        return self._execute_request(method, req, timeout=timeout)
+
     # ---- Temel Bot ve Polling Metotlari ----
 
     def get_me(self) -> Dict[str, Any]:
@@ -154,12 +195,11 @@ class TelegramClient:
             "timeout": timeout,
             "allowed_updates": allowed_updates or ["message", "callback_query"],
         }
-        # HTTP zaman asimi Telegram long-polling suresinden mutlaka uzun olmali
         http_timeout = timeout + 15
         result = self._call("getUpdates", payload=payload, timeout=http_timeout)
         return result if isinstance(result, list) else []
 
-    # ---- Mesaj ve Buton Metotlari ----
+    # ---- Mesaj, Belge ve Buton Metotlari ----
 
     def send_message(
         self,
@@ -180,6 +220,37 @@ class TelegramClient:
         }
         return self._call("sendMessage", payload=payload)
 
+    def send_document(
+        self,
+        chat_id: int,
+        filename: str,
+        content: bytes,
+        caption: Optional[str] = None,
+        parse_mode: Optional[str] = "HTML",
+    ) -> Dict[str, Any]:
+        """Upload an in-memory file directly to Telegram without writing to disk."""
+        url = f"{self._API_BASE}/bot{self._token}/sendDocument"
+        fields: Dict[str, str] = {"chat_id": str(chat_id)}
+        if caption:
+            fields["caption"] = caption
+            if parse_mode:
+                fields["parse_mode"] = parse_mode
+
+        body, content_type = _encode_multipart(
+            fields=fields,
+            files=[("document", filename, content)],
+        )
+        req = urllib.request.Request(
+            url=url,
+            data=body,
+            headers={
+                "Content-Type": content_type,
+                "User-Agent": "qbot/2.2",
+            },
+            method="POST",
+        )
+        return self._execute_request("sendDocument", req, timeout=max(30, self._request_timeout))
+
     def edit_message_text(
         self,
         chat_id: int,
@@ -199,6 +270,25 @@ class TelegramClient:
         }
         try:
             return self._call("editMessageText", payload=payload)
+        except TelegramAPIError as exc:
+            if "message is not modified" in exc.description.lower():
+                return None
+            raise
+
+    def edit_message_reply_markup(
+        self,
+        chat_id: int,
+        message_id: int,
+        reply_markup: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Update or clear inline keyboard buttons without altering message text/formatting."""
+        payload: Dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "reply_markup": reply_markup if reply_markup is not None else {"inline_keyboard": []},
+        }
+        try:
+            return self._call("editMessageReplyMarkup", payload=payload)
         except TelegramAPIError as exc:
             if "message is not modified" in exc.description.lower():
                 return None
@@ -242,7 +332,7 @@ class TelegramClient:
         """Download a file from Telegram servers into RAM with a strict size cap."""
         clean_path = file_path.lstrip("/")
         url = f"{self._API_BASE}/file/bot{self._token}/{clean_path}"
-        req = urllib.request.Request(url=url, headers={"User-Agent": "qbot/2.0"})
+        req = urllib.request.Request(url=url, headers={"User-Agent": "qbot/2.2"})
 
         try:
             with self._opener.open(req, timeout=self._request_timeout) as resp:

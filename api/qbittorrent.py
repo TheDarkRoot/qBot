@@ -52,7 +52,6 @@ def _encode_multipart_formdata(
         chunks.append(f"{value}\r\n".encode("utf-8"))
 
     for field_name, filename, content in files:
-        # Header injection onlemi: tehlikeli karakterleri temizle
         safe_name = filename.replace('"', "_").replace("\r", "").replace("\n", "")
         content_type = (
             mimetypes.guess_type(safe_name)[0] or "application/x-bittorrent"
@@ -115,7 +114,6 @@ class QBittorrentClient:
 
         self._opener = urllib.request.build_opener(*handlers)
 
-
     @property
     def is_v5(self) -> bool:
         """qBittorrent v5.0+ uses WebAPI >= 2.11.0 (stop/start instead of pause/resume)."""
@@ -145,7 +143,7 @@ class QBittorrentClient:
         headers = {
             "Origin": self._base_url,
             "Referer": f"{self._base_url}/",
-            "User-Agent": "qbot/2.0",
+            "User-Agent": "qbot/2.2",
         }
         body: Optional[bytes] = None
 
@@ -243,6 +241,25 @@ class QBittorrentClient:
     def get_preferences(self) -> Dict[str, Any]:
         return self._get_json("/api/v2/app/preferences")
 
+    def get_main_log(
+        self,
+        normal: bool = True,
+        info: bool = True,
+        warning: bool = True,
+        critical: bool = True,
+        last_known_id: int = -1,
+    ) -> List[Dict[str, Any]]:
+        """Fetch recent qBittorrent internal log entries."""
+        params = {
+            "normal": "true" if normal else "false",
+            "info": "true" if info else "false",
+            "warning": "true" if warning else "false",
+            "critical": "true" if critical else "false",
+            "last_known_id": int(last_known_id),
+        }
+        res = self._get_json("/api/v2/log/main", params=params)
+        return res if isinstance(res, list) else []
+
     # ---- Transfer ve Hiz Kontrolleri ----
 
     def get_transfer_info(self) -> Dict[str, Any]:
@@ -294,6 +311,14 @@ class QBittorrentClient:
             params["hashes"] = _join_hashes(hashes)
 
         return self._get_json("/api/v2/torrents/info", params=params) or []
+
+    def get_torrent(self, torrent_hash: str) -> Optional[Dict[str, Any]]:
+        """Fetch a single torrent by full info-hash (fast ?hashes= lookup)."""
+        cleaned = str(torrent_hash or "").strip()
+        if not cleaned:
+            return None
+        items = self._get_json("/api/v2/torrents/info", params={"hashes": cleaned}) or []
+        return items[0] if items else None
 
     def get_torrent_properties(self, torrent_hash: str) -> Dict[str, Any]:
         return self._get_json(
@@ -458,7 +483,7 @@ class QBittorrentClient:
             },
         )
 
-    # ---- RSS Yonetimi (v2.0 Hazirligi) ----
+    # ---- RSS Yonetimi ----
 
     def get_rss_items(self, with_data: bool = False) -> Dict[str, Any]:
         return (

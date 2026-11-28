@@ -3,10 +3,15 @@ from __future__ import annotations
 import base64
 import logging
 import math
+import os
 import re
+import shutil
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import unquote_plus
 
@@ -27,6 +32,7 @@ from core.formatters import (
 )
 from core.i18n import Translator
 from core.scheduler import SpeedScheduler
+from core.state import StateStore
 from monitor.health_watcher import HealthWatcher
 from monitor.system_info import collect_system_snapshot
 from telegram.client import TelegramClient, TelegramError, escape_html
@@ -65,25 +71,20 @@ def _colored_torrent_bar(progress: float, state: str, width: int = 8) -> str:
     filled = int(round(pct * width))
     st = str(state or "")
 
-    # 1. Hata veren torrentler
     if st in ("error", "missingFiles"):
         red_cnt = max(1, filled)
         return "🟥" * red_cnt + "⬛" * (width - red_cnt)
 
-    # 2. Hic baslamamis (0% ve aktif indirmede degil)
     active_dl_states = ("downloading", "forcedDL", "metaDL", "checkingDL", "allocating")
     if pct <= 0.0 and st not in active_dl_states:
         return "⬛" * width
 
-    # 3. Duran / duraklatilmis / bekleyen
     if is_paused_state(st) or st in ("stalledDL", "queuedDL", "checkingResumeData"):
         return "🟨" * filled + "⬜" * (width - filled)
 
-    # 4. Tamamlanan / aktif seed
     if pct >= 1.0 or st in ("uploading", "forcedUP", "stalledUP", "queuedUP", "checkingUP"):
         return "🟦" * filled + "⬜" * (width - filled)
 
-    # 5. Aktif devam eden indirme
     return "🟩" * filled + "⬜" * (width - filled)
 
 
@@ -153,6 +154,25 @@ def _extract_magnet_hash(link: str) -> str:
     return ""
 
 
+def _get_free_bytes(path_str: str) -> Optional[int]:
+    """Return available free bytes for target save path (walks up to nearest existing parent)."""
+    cleaned = str(path_str or "").strip()
+    if not cleaned:
+        return None
+    p = Path(cleaned)
+    while not p.exists() and p.parent != p:
+        p = p.parent
+    if not p.exists():
+        return None
+    try:
+        if hasattr(os, "statvfs"):
+            st = os.statvfs(str(p))
+            return int(st.f_bavail * st.f_frsize)
+        return int(shutil.disk_usage(str(p)).free)
+    except OSError:
+        return None
+
+
 class BotRouter:
     """Routes Telegram messages and inline callback queries to qBittorrent actions."""
 
@@ -168,6 +188,7 @@ class BotRouter:
         disk_paths: Optional[List[str]] = None,
         smart_devices: Optional[List[str]] = None,
         watcher: Optional[HealthWatcher] = None,
+        state: Optional[StateStore] = None,
     ) -> None:
         self._tg = tg
         self._qbt = qbt
@@ -181,18 +202,43 @@ class BotRouter:
             list(smart_devices) if smart_devices is not None else ["auto"]
         )
         self._watcher = watcher
+        self._state = state
         self._logger = logging.getLogger("qbot.router")
+
+        self._lock = threading.RLock()
         self._pending_adds: Dict[str, Dict[str, Any]] = {}
         self._last_msg_id: Dict[int, int] = {}
-        self._current_cb_msg: Optional[Tuple[int, int, str]] = None
+        self._hash_cache: Dict[str, str] = {}
+        self._executor = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="qbot-worker"
+        )
+
+    def shutdown(self) -> None:
+        self._executor.shutdown(wait=False)
+
+    def _run_bg(self, fn: Callable[..., Any], *args: Any) -> None:
+        """Offload slow I/O (smartctl, magnet metadata wait) without blocking polling."""
+
+        def _wrapped() -> None:
+            try:
+                fn(*args)
+            except (TelegramError, QBittorrentError) as exc:
+                self._logger.error("Background task %s failed: %s", fn.__name__, exc)
+            except Exception as exc:
+                self._logger.exception(
+                    "Unexpected error in background task %s: %s", fn.__name__, exc
+                )
+
+        self._executor.submit(_wrapped)
 
     def _track_msg(self, chat_id: int, msg_id: Any) -> None:
         try:
             mid = int(msg_id)
         except (TypeError, ValueError):
             return
-        if mid > self._last_msg_id.get(chat_id, 0):
-            self._last_msg_id[chat_id] = mid
+        with self._lock:
+            if mid > self._last_msg_id.get(chat_id, 0):
+                self._last_msg_id[chat_id] = mid
 
     def _send_msg(
         self,
@@ -208,24 +254,11 @@ class BotRouter:
         return 0
 
     def _clear_old_buttons(self, chat_id: int, msg_id: int) -> None:
-        """Remove inline buttons from an older menu after moving it to the bottom."""
+        """Clear inline keyboard from an older menu while keeping HTML formatting intact."""
         try:
-            if hasattr(self._tg, "edit_message_reply_markup"):
-                self._tg.edit_message_reply_markup(
-                    chat_id, msg_id, reply_markup={"inline_keyboard": []}
-                )
-                return
-
-            if (
-                self._current_cb_msg
-                and self._current_cb_msg[0] == chat_id
-                and self._current_cb_msg[1] == msg_id
-                and self._current_cb_msg[2]
-            ):
-                old_text = escape_html(self._current_cb_msg[2])[:4090]
-                self._tg.edit_message_text(
-                    chat_id, msg_id, old_text, reply_markup={"inline_keyboard": []}
-                )
+            self._tg.edit_message_reply_markup(
+                chat_id, msg_id, reply_markup={"inline_keyboard": []}
+            )
         except TelegramError:
             pass
 
@@ -236,20 +269,46 @@ class BotRouter:
         text: str,
         reply_markup: Optional[Dict[str, Any]] = None,
     ) -> int:
-        # Altinda yeni mesaj varsa menuyu en altta ac ve eski mesajin butonlarini temizle
-        last_id = self._last_msg_id.get(chat_id, 0)
+        with self._lock:
+            last_id = self._last_msg_id.get(chat_id, 0)
+
         if last_id > msg_id:
             new_id = self._send_msg(chat_id, text, reply_markup=reply_markup)
             self._clear_old_buttons(chat_id, msg_id)
             return new_id or msg_id
 
         self._track_msg(chat_id, msg_id)
-        try:
-            self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=reply_markup)
-        except TelegramError as exc:
-            if "message is not modified" not in str(exc).lower():
-                raise
+        self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=reply_markup)
         return msg_id
+
+    def _remember_hash(self, full_hash: str) -> str:
+        h = str(full_hash or "")
+        short = h[:12]
+        if short and len(h) > 12:
+            with self._lock:
+                if len(self._hash_cache) > 500:
+                    self._hash_cache.clear()
+                self._hash_cache[short] = h
+        return short
+
+    def _find_by_short_hash(self, short_hash: str) -> Optional[Dict[str, Any]]:
+        """Fast single-torrent lookup via hash cache + ?hashes=, falling back to full scan."""
+        with self._lock:
+            cached_full = self._hash_cache.get(short_hash)
+
+        if cached_full:
+            found = self._qbt.get_torrent(cached_full)
+            if found is not None:
+                return found
+            with self._lock:
+                self._hash_cache.pop(short_hash, None)
+
+        for t in self._qbt.get_torrents():
+            h = str(t.get("hash", ""))
+            if h.startswith(short_hash):
+                self._remember_hash(h)
+                return t
+        return None
 
     def handle_update(self, update: Dict[str, Any]) -> None:
         if "message" in update:
@@ -301,6 +360,10 @@ class BotRouter:
         if links:
             self._open_preadd_for_links(chat_id, user_id, links)
 
+    def _send_sysinfo_bg(self, chat_id: int, tab: str) -> None:
+        text, markup = self._render_sysinfo(tab=tab)
+        self._send_msg(chat_id, text, reply_markup=markup)
+
     def _dispatch_command(
         self, chat_id: int, user_id: int, role: Role, cmd: str, arg: str
     ) -> None:
@@ -349,8 +412,7 @@ class BotRouter:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 tab = "dsk" if arg.strip().lower() in ("disk", "disks", "smart") else "sum"
-                text, markup = self._render_sysinfo(tab=tab)
-                self._send_msg(chat_id, text, reply_markup=markup)
+                self._run_bg(self._send_sysinfo_bg, chat_id, tab)
             elif cmd == "/rss":
                 if role is not Role.ADMIN:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
@@ -421,23 +483,24 @@ class BotRouter:
         self._send_msg(chat_id, text, reply_markup=markup)
 
     # =========================================================================
-    # EKLEME ONCESI SIHIRBAZ + KLASOR & DOSYA SECICI (v2.1)
+    # EKLEME ONCESI SIHIRBAZ + BOS ALAN & KOPYA DENETIMI + DOSYA SECICI
     # =========================================================================
 
     def _prune_pending(self) -> None:
         now = time.monotonic()
-        expired = [
-            pid
-            for pid, item in self._pending_adds.items()
-            if (now - item["created_at"]) > _PENDING_TTL_SEC
-        ]
-        for pid in expired:
-            del self._pending_adds[pid]
-        while len(self._pending_adds) >= _MAX_PENDING_ADDS:
-            oldest = min(
-                self._pending_adds, key=lambda k: self._pending_adds[k]["created_at"]
-            )
-            del self._pending_adds[oldest]
+        with self._lock:
+            expired = [
+                pid
+                for pid, item in self._pending_adds.items()
+                if (now - item["created_at"]) > _PENDING_TTL_SEC
+            ]
+            for pid in expired:
+                del self._pending_adds[pid]
+            while len(self._pending_adds) >= _MAX_PENDING_ADDS:
+                oldest = min(
+                    self._pending_adds, key=lambda k: self._pending_adds[k]["created_at"]
+                )
+                del self._pending_adds[oldest]
 
     def _create_pending(
         self,
@@ -450,8 +513,13 @@ class BotRouter:
     ) -> str:
         self._prune_pending()
         pid = uuid.uuid4().hex[:8]
+        cat_paths: Dict[str, str] = {}
         try:
-            cats = sorted(self._qbt.get_categories().keys())
+            raw_cats = self._qbt.get_categories()
+            cats = sorted(raw_cats.keys())
+            for cname, cinfo in raw_cats.items():
+                if isinstance(cinfo, dict) and cinfo.get("savePath"):
+                    cat_paths[cname] = str(cinfo["savePath"]).strip()
         except QBittorrentError:
             cats = []
 
@@ -474,24 +542,35 @@ class BotRouter:
         elif kind == "links" and links and len(links) == 1:
             info_hash = _extract_magnet_hash(links[0])
 
-        self._pending_adds[pid] = {
-            "user_id": user_id,
-            "kind": kind,
-            "label": label,
-            "links": links or [],
-            "filename": filename,
-            "content": content,
-            "info_hash": info_hash,
-            "already_added_hash": "",
-            "files": files,
-            "folders": folders,
-            "selected": selected,
-            "category": "",
-            "categories": cats[:16],
-            "sequential": False,
-            "paused": False,
-            "created_at": time.monotonic(),
-        }
+        is_duplicate = False
+        if info_hash:
+            try:
+                is_duplicate = self._qbt.get_torrent(info_hash) is not None
+            except QBittorrentError:
+                is_duplicate = False
+
+        with self._lock:
+            self._pending_adds[pid] = {
+                "user_id": user_id,
+                "kind": kind,
+                "label": label,
+                "links": links or [],
+                "filename": filename,
+                "content": content,
+                "info_hash": info_hash,
+                "is_duplicate": is_duplicate,
+                "already_added_hash": "",
+                "fetching": False,
+                "files": files,
+                "folders": folders,
+                "selected": selected,
+                "category": "",
+                "categories": cats[:16],
+                "cat_paths": cat_paths,
+                "sequential": False,
+                "paused": False,
+                "created_at": time.monotonic(),
+            }
         return pid
 
     def _open_preadd_for_links(
@@ -553,6 +632,14 @@ class BotRouter:
                 chat_id, self._tr.t("api_error", error=escape_html(str(exc)))
             )
 
+    def _preadd_target_dir(self, item: Dict[str, Any]) -> str:
+        cat = item.get("category") or ""
+        if cat:
+            cat_path = (item.get("cat_paths") or {}).get(cat, "")
+            if cat_path:
+                return cat_path
+        return self._default_save_path
+
     def _render_preadd(self, pid: str) -> Tuple[str, Dict[str, Any]]:
         item = self._pending_adds[pid]
         cat_label = (
@@ -562,11 +649,8 @@ class BotRouter:
         )
         seq_lbl = self._tr.t("on_label") if item["sequential"] else self._tr.t("off_label")
         ps_lbl = self._tr.t("on_label") if item["paused"] else self._tr.t("off_label")
-        save_lbl = (
-            escape_html(self._default_save_path)
-            if self._default_save_path
-            else "qBittorrent default"
-        )
+        target_dir = self._preadd_target_dir(item)
+        save_lbl = escape_html(target_dir) if target_dir else "qBittorrent default"
 
         text = self._tr.t(
             "preadd_msg",
@@ -588,6 +672,16 @@ class BotRouter:
                 f"\n📂 <b>{len(selected)}/{len(files)}</b>"
                 f"{folder_info} (<b>{format_size(sel_bytes)}</b> / {format_size(tot_bytes)})"
             )
+            free_bytes = _get_free_bytes(target_dir)
+            if free_bytes is not None and sel_bytes > free_bytes:
+                text += "\n" + self._tr.t(
+                    "preadd_low_space_warn",
+                    needed=format_size(sel_bytes),
+                    free=format_size(free_bytes),
+                )
+
+        if item.get("is_duplicate"):
+            text += "\n" + self._tr.t("preadd_duplicate_warn")
 
         rows: List[List[Dict[str, str]]] = [
             [
@@ -674,8 +768,18 @@ class BotRouter:
                 page=fpage + 1,
                 pages=total_pages,
             ),
-            "",
         ]
+
+        free_bytes = _get_free_bytes(self._preadd_target_dir(item))
+        if free_bytes is not None and sel_bytes > free_bytes:
+            lines.append(
+                self._tr.t(
+                    "preadd_low_space_warn",
+                    needed=format_size(sel_bytes),
+                    free=format_size(free_bytes),
+                )
+            )
+        lines.append("")
 
         rows: List[List[Dict[str, str]]] = []
 
@@ -809,12 +913,21 @@ class BotRouter:
         deadline = time.monotonic() + timeout_sec
         target = info_hash.lower()
         while time.monotonic() < deadline:
-            for t in self._qbt.get_torrents():
+            t = self._qbt.get_torrent(target) if len(target) == 40 else None
+            if t is not None:
                 h = str(t.get("hash", ""))
-                if target and h.lower().startswith(target):
-                    files = self._qbt.get_torrent_files(h)
-                    if files:
-                        return h, files
+                self._remember_hash(h)
+                files = self._qbt.get_torrent_files(h)
+                if files:
+                    return h, files
+            else:
+                for cand in self._qbt.get_torrents():
+                    h = str(cand.get("hash", ""))
+                    if target and h.lower().startswith(target):
+                        self._remember_hash(h)
+                        files = self._qbt.get_torrent_files(h)
+                        if files:
+                            return h, files
             time.sleep(0.4)
         return "", []
 
@@ -862,24 +975,31 @@ class BotRouter:
             self._qbt.set_file_priority(full_hash, on_ids, 1)
 
     def _fetch_magnet_metadata_for_picker(
-        self, cb_id: str, chat_id: int, msg_id: int, pid: str
+        self, chat_id: int, msg_id: int, pid: str
     ) -> None:
-        item = self._pending_adds[pid]
-        info_hash = item["info_hash"]
-        self._tg.answer_callback_query(cb_id)
+        with self._lock:
+            item = self._pending_adds.get(pid)
+            if not item:
+                return
+            info_hash = item["info_hash"]
+            links = list(item["links"])
+            category = item["category"]
+            sequential = item["sequential"]
+
         msg_id = self._update_msg(chat_id, msg_id, self._tr.t("preadd_fetching_meta"))
 
-        save_path = "" if item["category"] else self._default_save_path
+        save_path = "" if category else self._default_save_path
         ok = self._qbt.add_magnet(
-            urls="\n".join(item["links"]),
+            urls="\n".join(links),
             save_path=save_path,
-            category=item["category"],
+            category=category,
             paused=False,
-            sequential=item["sequential"],
-            first_last_piece_prio=item["sequential"],
+            sequential=sequential,
+            first_last_piece_prio=sequential,
         )
         if not ok:
-            del self._pending_adds[pid]
+            with self._lock:
+                self._pending_adds.pop(pid, None)
             self._update_msg(chat_id, msg_id, self._tr.t("add_failed"))
             return
 
@@ -888,12 +1008,12 @@ class BotRouter:
             t = self._find_by_short_hash(info_hash[:12]) if info_hash else None
             if t:
                 self._qbt.pause_torrents(str(t["hash"]))
-            del self._pending_adds[pid]
+            with self._lock:
+                self._pending_adds.pop(pid, None)
             self._update_msg(chat_id, msg_id, self._tr.t("preadd_meta_timeout"))
             return
 
         self._qbt.pause_torrents(full_hash)
-        item["already_added_hash"] = full_hash
 
         parsed_files: List[Dict[str, Any]] = []
         folders: List[str] = []
@@ -917,10 +1037,17 @@ class BotRouter:
                 }
             )
 
-        item["files"] = parsed_files
-        item["folders"] = folders
-        item["selected"] = {int(f["index"]) for f in parsed_files}
-        text, markup = self._render_preadd_files(pid, 0)
+        with self._lock:
+            item = self._pending_adds.get(pid)
+            if not item:
+                return
+            item["already_added_hash"] = full_hash
+            item["fetching"] = False
+            item["files"] = parsed_files
+            item["folders"] = folders
+            item["selected"] = {int(f["index"]) for f in parsed_files}
+            text, markup = self._render_preadd_files(pid, 0)
+
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
 
     def _handle_preadd_callback(
@@ -935,7 +1062,8 @@ class BotRouter:
         self._prune_pending()
         pid = parts[1]
         act = parts[2]
-        item = self._pending_adds.get(pid)
+        with self._lock:
+            item = self._pending_adds.get(pid)
         if not item:
             self._tg.answer_callback_query(
                 cb_id, text=self._tr.t("preadd_expired"), show_alert=True
@@ -946,6 +1074,10 @@ class BotRouter:
             self._tg.answer_callback_query(
                 cb_id, text=self._tr.t("admin_only"), show_alert=True
             )
+            return
+
+        if item.get("fetching"):
+            self._tg.answer_callback_query(cb_id)
             return
 
         if act == "sq":
@@ -1015,14 +1147,17 @@ class BotRouter:
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
         elif act == "mg":
-            self._fetch_magnet_metadata_for_picker(cb_id, chat_id, msg_id, pid)
+            item["fetching"] = True
+            self._tg.answer_callback_query(cb_id)
+            self._run_bg(self._fetch_magnet_metadata_for_picker, chat_id, msg_id, pid)
         elif act == "bk":
             text, markup = self._render_preadd(pid)
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
         elif act == "no":
             already_hash = item.get("already_added_hash", "")
-            del self._pending_adds[pid]
+            with self._lock:
+                self._pending_adds.pop(pid, None)
             if already_hash:
                 try:
                     self._qbt.delete_torrents(already_hash, delete_files=True)
@@ -1039,7 +1174,8 @@ class BotRouter:
                 )
                 return
 
-            del self._pending_adds[pid]
+            with self._lock:
+                self._pending_adds.pop(pid, None)
             already_hash = item.get("already_added_hash", "")
             if already_hash:
                 qbt_files = self._qbt.get_torrent_files(already_hash)
@@ -1129,7 +1265,6 @@ class BotRouter:
 
         parts = data.split(":")
         kind = parts[0] if parts else ""
-        self._current_cb_msg = (chat_id, int(msg_id), str(cb_msg.get("text") or ""))
 
         try:
             if kind == "pa" and len(parts) >= 3:
@@ -1143,7 +1278,9 @@ class BotRouter:
                         cb_id, text=self._tr.t("admin_only"), show_alert=True
                     )
                     return
-                self._handle_sysinfo_callback(cb_id, chat_id, msg_id, parts)
+                self._run_bg(
+                    self._handle_sysinfo_callback, cb_id, chat_id, msg_id, parts
+                )
 
             elif kind == "st":
                 text, markup = self._render_status(is_admin=(role is Role.ADMIN))
@@ -1303,8 +1440,6 @@ class BotRouter:
             self._tg.answer_callback_query(
                 cb_id, text=str(exc)[:180], show_alert=True
             )
-        finally:
-            self._current_cb_msg = None
 
     # =========================================================================
     # DURUM VE GLOBAL HIZ LIMITI PANELLERI
@@ -1495,7 +1630,7 @@ class BotRouter:
             lines.append(f"   ⬇️ {dl_spd}  ⬆️ {ul_spd}")
             lines.append("")
 
-            short_hash = str(t.get("hash", ""))[:12]
+            short_hash = self._remember_hash(str(t.get("hash", "")))
             btn_label = f"{idx}. {truncate(str(t.get('name', '')), 26)} ({pct:.1f}%)"
             rows.append(
                 [{"text": btn_label, "callback_data": f"dt:{short_hash}:{flt}:{page}"}]
@@ -1516,12 +1651,6 @@ class BotRouter:
         rows.append(nav_row)
 
         return "\n".join(lines).strip(), {"inline_keyboard": rows}
-
-    def _find_by_short_hash(self, short_hash: str) -> Optional[Dict[str, Any]]:
-        for t in self._qbt.get_torrents():
-            if str(t.get("hash", "")).startswith(short_hash):
-                return t
-        return None
 
     def _wait_torrent_state(
         self,
@@ -1672,7 +1801,7 @@ class BotRouter:
         self._tg.answer_callback_query(cb_id, text=toast)
 
     # =========================================================================
-    # SECICI DOSYA INDIRME (v1.5)
+    # SECICI DOSYA INDIRME
     # =========================================================================
 
     def _show_files(
@@ -1864,7 +1993,7 @@ class BotRouter:
         )
 
     # =========================================================================
-    # IZLEYICI DETAYLARI (Passkey Korumali - v1.5)
+    # IZLEYICI DETAYLARI (Passkey Korumali)
     # =========================================================================
 
     def _show_trackers(
@@ -1934,7 +2063,7 @@ class BotRouter:
         self._tg.answer_callback_query(cb_id)
 
     # =========================================================================
-    # TORRENT BAZLI HIZ LIMITI (v1.5)
+    # TORRENT BAZLI HIZ LIMITI
     # =========================================================================
 
     def _show_torrent_limits(
@@ -2144,6 +2273,8 @@ class BotRouter:
 
         delete_files = mode == "f"
         self._qbt.delete_torrents(str(torrent["hash"]), delete_files=delete_files)
+        with self._lock:
+            self._hash_cache.pop(short_hash, None)
         toast = (
             self._tr.t("deleted_files") if delete_files else self._tr.t("deleted_keep")
         )
@@ -2153,7 +2284,7 @@ class BotRouter:
         self._tg.answer_callback_query(cb_id, text=toast)
 
     # =========================================================================
-    # INTERAKTIF SISTEM / DEPOLAMA / S.M.A.R.T. MONITORU VE RSS (v2.1)
+    # INTERAKTIF SISTEM / DEPOLAMA / S.M.A.R.T. MONITORU VE RSS
     # =========================================================================
 
     def _render_sysinfo(self, tab: str = "sum") -> Tuple[str, Dict[str, Any]]:
@@ -2198,7 +2329,11 @@ class BotRouter:
                         )
                     ]
                     model_lbl = " ".join(title_parts) if title_parts else "Disk"
-                    media_bits = [b for b in (mtype_lbl, f"{s['rpm']} RPM" if s.get("rpm") else "") if b]
+                    media_bits = [
+                        b
+                        for b in (mtype_lbl, f"{s['rpm']} RPM" if s.get("rpm") else "")
+                        if b
+                    ]
                     media_str = f" ({' • '.join(media_bits)})" if media_bits else ""
 
                     lines.append(
@@ -2207,14 +2342,20 @@ class BotRouter:
                     )
 
                     serial_str = escape_html(s["serial"]) if s.get("serial") else "—"
-                    fw_part = f" | FW: <code>{escape_html(s['firmware'])}</code>" if s.get("firmware") else ""
+                    fw_part = (
+                        f" | FW: <code>{escape_html(s['firmware'])}</code>"
+                        if s.get("firmware")
+                        else ""
+                    )
                     lines.append(
                         f"   • {self._tr.t('sysinfo_serial')}: <code>{serial_str}</code>{fw_part}"
                     )
 
                     meta_bits: List[str] = []
                     if s.get("usb_speed"):
-                        meta_bits.append(f"{self._tr.t('sysinfo_conn')}: {escape_html(s['usb_speed'])}")
+                        meta_bits.append(
+                            f"{self._tr.t('sysinfo_conn')}: {escape_html(s['usb_speed'])}"
+                        )
                     if s.get("physical_bytes", 0) > 0:
                         meta_bits.append(
                             f"{self._tr.t('sysinfo_cap')}: <b>{format_size(s['physical_bytes'])}</b>"
@@ -2334,7 +2475,9 @@ class BotRouter:
                         self._tr.t(d["label_key"]) if d.get("label_key") else d["path"]
                     )
                     label = escape_html(str(raw_label))
-                    disp_path = escape_html(truncate(str(d.get("display_path") or d["path"]), 32))
+                    disp_path = escape_html(
+                        truncate(str(d.get("display_path") or d["path"]), 32)
+                    )
                     if not d.get("exists"):
                         lines.append(f"• <b>{label}</b> (<code>{disp_path}</code>): —")
                         continue
@@ -2411,6 +2554,8 @@ class BotRouter:
             if self._watcher is not None:
                 new_state = not self._watcher.enabled
                 self._watcher.set_enabled(new_state)
+                if self._state is not None:
+                    self._state.set("alerts_enabled", new_state)
                 toast = self._tr.t("alerts_toggled_on" if new_state else "alerts_toggled_off")
         elif action in ("sum", "dsk"):
             tab = action
@@ -2462,7 +2607,7 @@ class BotRouter:
             self._send_msg(chat_id, self._tr.t("rss_usage"))
 
     # =========================================================================
-    # ZAMANLANMIS HIZ PROFILLERI (v2.0)
+    # ZAMANLANMIS HIZ PROFILLERI (KALICI DURUM)
     # =========================================================================
 
     def _render_schedule_panel(self) -> Tuple[str, Dict[str, Any]]:
@@ -2519,8 +2664,12 @@ class BotRouter:
         sub = arg.strip().lower()
         if sub in ("on", "enable", "1"):
             self._scheduler.set_enabled(True)
+            if self._state is not None:
+                self._state.set("scheduler_enabled", True)
         elif sub in ("off", "disable", "0"):
             self._scheduler.set_enabled(False)
+            if self._state is not None:
+                self._state.set("scheduler_enabled", False)
         elif sub == "apply":
             self._scheduler.apply_now(notify=False)
 
@@ -2540,6 +2689,8 @@ class BotRouter:
         if action == "tg":
             new_state = not self._scheduler.enabled
             self._scheduler.set_enabled(new_state)
+            if self._state is not None:
+                self._state.set("scheduler_enabled", new_state)
             toast = self._tr.t(
                 "sched_toggled_on" if new_state else "sched_toggled_off"
             )

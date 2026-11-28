@@ -1,19 +1,25 @@
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
-from api.qbittorrent import QBittorrentClient, QBittorrentError
+from api.qbittorrent import (
+    QBittorrentAuthError,
+    QBittorrentClient,
+    QBittorrentError,
+)
 from core.auth import AuthManager
 from core.config import ConfigError, load_config
 from core.i18n import Translator
 from core.logger import setup_logger
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
+from core.state import StateStore
 from handlers.router import BotRouter
 from monitor.health_watcher import HealthWatcher
 from telegram.client import (
@@ -47,6 +53,61 @@ def _register_commands(tg: TelegramClient, tr: Translator) -> None:
     )
 
 
+def _connect_qbt_with_retry(
+    qbt: QBittorrentClient,
+    stop_event: threading.Event,
+    logger: logging.Logger,
+) -> Optional[str]:
+    """Retry qBittorrent connection on boot until ready (fails fast on bad password)."""
+    delay = 5
+    while not stop_event.is_set():
+        try:
+            qbt.login()
+            return qbt.get_app_version()
+        except QBittorrentAuthError as exc:
+            logger.error("qBittorrent authentication failed: %s", exc)
+            return None
+        except QBittorrentError as exc:
+            logger.warning(
+                "qBittorrent not ready yet (%s); retrying in %ss...", exc, delay
+            )
+            stop_event.wait(delay)
+            delay = min(30, delay + 5)
+    return None
+
+
+def _connect_tg_with_retry(
+    tg: TelegramClient,
+    tr: Translator,
+    stop_event: threading.Event,
+    logger: logging.Logger,
+) -> Optional[Dict[str, Any]]:
+    """Retry Telegram connection on boot until WAN/DSL is up (fails fast on invalid token)."""
+    delay = 5
+    while not stop_event.is_set():
+        try:
+            me = tg.get_me()
+            _register_commands(tg, tr)
+            return me
+        except TelegramAPIError as exc:
+            if exc.error_code in (401, 404):
+                logger.error("Telegram token rejected (%s): %s", exc.error_code, exc)
+                return None
+            wait_s = exc.retry_after or delay
+            logger.warning(
+                "Telegram API error on startup (%s); retrying in %ss...", exc, wait_s
+            )
+            stop_event.wait(wait_s)
+            delay = min(30, delay + 5)
+        except TelegramError as exc:
+            logger.warning(
+                "Telegram not reachable yet (%s); retrying in %ss...", exc, delay
+            )
+            stop_event.wait(delay)
+            delay = min(30, delay + 5)
+    return None
+
+
 def main() -> int:
     config_path = Path(os.getenv("QBOT_CONFIG_PATH", str(BASE_DIR / "config.json")))
 
@@ -71,39 +132,6 @@ def main() -> int:
     for warning in warnings:
         logger.warning(warning)
 
-    tr = Translator(BASE_DIR / "locales", cfg["bot"]["language"])
-    auth = AuthManager(
-        admin_ids=cfg["telegram"]["admin_ids"],
-        user_ids=cfg["telegram"]["user_ids"],
-    )
-
-    qbt_cfg = cfg["qbittorrent"]
-    qbt = QBittorrentClient(
-        base_url=qbt_cfg["url"],
-        username=qbt_cfg["username"],
-        password=qbt_cfg["password"],
-        verify_ssl=qbt_cfg["verify_ssl"],
-        timeout=qbt_cfg["timeout"],
-    )
-
-    try:
-        qbt.login()
-        qbt_ver = qbt.get_app_version()
-        logger.info("Connected to qBittorrent %s (v5 mode: %s)", qbt_ver, qbt.is_v5)
-    except QBittorrentError as exc:
-        logger.error("qBittorrent connection check failed: %s", exc)
-        return 1
-
-    tg = TelegramClient(bot_token=cfg["telegram"]["bot_token"])
-    try:
-        me = tg.get_me()
-        bot_username = str(me.get("username", "qbot"))
-        _register_commands(tg, tr)
-        logger.info("Connected to Telegram as @%s (id=%s)", bot_username, me.get("id"))
-    except TelegramError as exc:
-        logger.error("Telegram connection check failed: %s", exc)
-        return 1
-
     stop_event = threading.Event()
 
     def _handle_stop(signum: int, _frame: Any) -> None:
@@ -114,17 +142,53 @@ def main() -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _handle_stop)
 
+    tr = Translator(BASE_DIR / "locales", cfg["bot"]["language"])
+    auth = AuthManager(
+        admin_ids=cfg["telegram"]["admin_ids"],
+        user_ids=cfg["telegram"]["user_ids"],
+    )
+    state = StateStore(config_path.parent / "state.json")
+
+    qbt_cfg = cfg["qbittorrent"]
+    qbt = QBittorrentClient(
+        base_url=qbt_cfg["url"],
+        username=qbt_cfg["username"],
+        password=qbt_cfg["password"],
+        verify_ssl=qbt_cfg["verify_ssl"],
+        timeout=qbt_cfg["timeout"],
+    )
+
+    qbt_ver = _connect_qbt_with_retry(qbt, stop_event, logger)
+    if qbt_ver is None:
+        return 0 if stop_event.is_set() else 1
+    logger.info("Connected to qBittorrent %s (v5 mode: %s)", qbt_ver, qbt.is_v5)
+
+    tg = TelegramClient(bot_token=cfg["telegram"]["bot_token"])
+    me = _connect_tg_with_retry(tg, tr, stop_event, logger)
+    if me is None:
+        return 0 if stop_event.is_set() else 1
+    bot_username = str(me.get("username", "qbot"))
+    logger.info("Connected to Telegram as @%s (id=%s)", bot_username, me.get("id"))
+
+    # Kalici ac/kapa durumlarini state.json uzerinden geri yukle
+    sched_cfg = dict(cfg.get("scheduler", {}))
+    sched_cfg["enabled"] = state.get_bool(
+        "scheduler_enabled", bool(sched_cfg.get("enabled", False))
+    )
     scheduler = SpeedScheduler(
         qbt=qbt,
         tg=tg,
         translator=tr,
         notify_chat_ids=cfg["telegram"]["admin_ids"],
         stop_event=stop_event,
-        cfg=cfg.get("scheduler", {}),
+        cfg=sched_cfg,
     )
     scheduler.start()
 
-    mon_cfg = cfg.get("monitor", {})
+    mon_cfg = dict(cfg.get("monitor", {}))
+    mon_cfg["enabled"] = state.get_bool(
+        "alerts_enabled", bool(mon_cfg.get("enabled", False))
+    )
     watcher = HealthWatcher(
         tg=tg,
         translator=tr,
@@ -146,6 +210,7 @@ def main() -> int:
         disk_paths=mon_cfg.get("disk_paths", []),
         smart_devices=mon_cfg.get("smart_devices", ["auto"]),
         watcher=watcher,
+        state=state,
     )
 
     notifier: Optional[CompletionNotifier] = None
@@ -207,6 +272,7 @@ def main() -> int:
                     exc,
                 )
 
+    router.shutdown()
     if notifier is not None:
         notifier.join(timeout=5.0)
     watcher.join(timeout=5.0)
