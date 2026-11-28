@@ -35,17 +35,21 @@ BASE_DIR = Path(__file__).resolve().parent
 def _register_commands(tg: TelegramClient, tr: Translator) -> None:
     tg.set_my_commands(
         [
+            {"command": "menu", "description": tr.t("cmd_menu")},
             {"command": "status", "description": tr.t("cmd_status")},
-            {"command": "speed", "description": tr.t("cmd_speed")},
-            {"command": "turtle", "description": tr.t("cmd_turtle")},
-            {"command": "schedule", "description": tr.t("cmd_schedule")},
             {"command": "list", "description": tr.t("cmd_list")},
             {"command": "downloading", "description": tr.t("cmd_downloading")},
             {"command": "seeding", "description": tr.t("cmd_seeding")},
             {"command": "completed", "description": tr.t("cmd_completed")},
             {"command": "paused", "description": tr.t("cmd_paused")},
             {"command": "errored", "description": tr.t("cmd_errored")},
+            {"command": "speed", "description": tr.t("cmd_speed")},
+            {"command": "turtle", "description": tr.t("cmd_turtle")},
+            {"command": "schedule", "description": tr.t("cmd_schedule")},
             {"command": "sysinfo", "description": tr.t("cmd_sysinfo")},
+            {"command": "export", "description": tr.t("cmd_export")},
+            {"command": "logs", "description": tr.t("cmd_logs")},
+            {"command": "cleanup", "description": tr.t("cmd_cleanup")},
             {"command": "rss", "description": tr.t("cmd_rss")},
             {"command": "help", "description": tr.t("cmd_help")},
             {"command": "start", "description": tr.t("cmd_start")},
@@ -170,7 +174,6 @@ def main() -> int:
     bot_username = str(me.get("username", "qbot"))
     logger.info("Connected to Telegram as @%s (id=%s)", bot_username, me.get("id"))
 
-    # Kalici ac/kapa durumlarini state.json uzerinden geri yukle
     sched_cfg = dict(cfg.get("scheduler", {}))
     sched_cfg["enabled"] = state.get_bool(
         "scheduler_enabled", bool(sched_cfg.get("enabled", False))
@@ -211,6 +214,8 @@ def main() -> int:
         smart_devices=mon_cfg.get("smart_devices", ["auto"]),
         watcher=watcher,
         state=state,
+        log_file=log_file,
+        secrets=secrets,
     )
 
     notifier: Optional[CompletionNotifier] = None

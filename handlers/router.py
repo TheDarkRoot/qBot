@@ -34,6 +34,12 @@ from core.i18n import Translator
 from core.scheduler import SpeedScheduler
 from core.state import StateStore
 from monitor.health_watcher import HealthWatcher
+from monitor.maintenance import (
+    build_export_backup,
+    read_bot_log_tail,
+    safe_delete_orphan,
+    scan_orphans,
+)
 from monitor.system_info import collect_system_snapshot
 from telegram.client import TelegramClient, TelegramError, escape_html
 
@@ -54,15 +60,83 @@ _GLOBAL_DL_PRESETS_KB = [0, 1024, 2048, 5120, 10240]
 _GLOBAL_UL_PRESETS_KB = [0, 256, 512, 1024, 2048]
 _TORRENT_PRESETS_KB = [0, 512, 1024, 3072, 5120]
 
+_VIDEO_EXTS = {
+    ".mkv",
+    ".mp4",
+    ".avi",
+    ".mov",
+    ".m4v",
+    ".wmv",
+    ".webm",
+    ".ts",
+    ".m2ts",
+    ".flv",
+    ".mpg",
+    ".mpeg",
+}
+_JUNK_EXTS = {
+    ".nfo",
+    ".txt",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".bmp",
+    ".url",
+    ".htm",
+    ".html",
+    ".sfv",
+    ".md5",
+    ".exe",
+    ".diz",
+}
+
 _FILES_PER_PAGE = 6
+_FOLDERS_PER_PAGE = 8
+_ORPHANS_PER_PAGE = 6
 _PENDING_TTL_SEC = 600
 _MAX_PENDING_ADDS = 10
+_LIVE_DURATION_SEC = 60
+_LIVE_INTERVAL_SEC = 8.0
 
 
 def _is_forced_state(torrent: Dict[str, Any]) -> bool:
     if bool(torrent.get("force_start")):
         return True
     return str(torrent.get("state", "")).startswith("forced")
+
+
+def _is_video_file(file_entry: Dict[str, Any]) -> bool:
+    name = str(file_entry.get("name") or "").lower()
+    return Path(name).suffix in _VIDEO_EXTS
+
+
+def _is_junk_or_sample(file_entry: Dict[str, Any]) -> bool:
+    name = str(file_entry.get("name") or "").lower()
+    folder = str(file_entry.get("folder") or "").lower()
+    if Path(name).suffix in _JUNK_EXTS:
+        return True
+    if "sample" in name:
+        return True
+    if folder and any("sample" in seg for seg in folder.split("/")):
+        return True
+    return False
+
+
+def _prio_icon(prio: int) -> str:
+    if prio <= 0:
+        return "⬜"
+    if prio >= 6:
+        return "🔥"
+    return "✅"
+
+
+def _qbt_log_icon(log_type: int) -> str:
+    if log_type == 8:
+        return "🔴"
+    if log_type == 4:
+        return "⚠️"
+    return "ℹ️"
 
 
 def _colored_torrent_bar(progress: float, state: str, width: int = 8) -> str:
@@ -189,6 +263,8 @@ class BotRouter:
         smart_devices: Optional[List[str]] = None,
         watcher: Optional[HealthWatcher] = None,
         state: Optional[StateStore] = None,
+        log_file: Optional[Path] = None,
+        secrets: Optional[List[str]] = None,
     ) -> None:
         self._tg = tg
         self._qbt = qbt
@@ -203,21 +279,32 @@ class BotRouter:
         )
         self._watcher = watcher
         self._state = state
+        self._log_file = log_file
+        self._secrets = list(secrets or [])
         self._logger = logging.getLogger("qbot.router")
 
         self._lock = threading.RLock()
+        self._shutdown_event = threading.Event()
         self._pending_adds: Dict[str, Dict[str, Any]] = {}
+        self._orphan_scans: Dict[str, Dict[str, Any]] = {}
+        self._batch_cats: Dict[int, List[str]] = {}
         self._last_msg_id: Dict[int, int] = {}
         self._hash_cache: Dict[str, str] = {}
+        self._live_tracks: Dict[int, Dict[str, Any]] = {}
         self._executor = ThreadPoolExecutor(
             max_workers=2, thread_name_prefix="qbot-worker"
         )
 
     def shutdown(self) -> None:
+        self._shutdown_event.set()
+        with self._lock:
+            for entry in list(self._live_tracks.values()):
+                entry["stop"].set()
+            self._live_tracks.clear()
         self._executor.shutdown(wait=False)
 
     def _run_bg(self, fn: Callable[..., Any], *args: Any) -> None:
-        """Offload slow I/O (smartctl, magnet metadata wait) without blocking polling."""
+        """Offload slow I/O (smartctl, export, cleanup scan, magnet metadata) from polling."""
 
         def _wrapped() -> None:
             try:
@@ -230,6 +317,14 @@ class BotRouter:
                 )
 
         self._executor.submit(_wrapped)
+
+    def _stop_live_track(self, chat_id: int) -> bool:
+        with self._lock:
+            entry = self._live_tracks.pop(chat_id, None)
+        if entry is not None:
+            entry["stop"].set()
+            return True
+        return False
 
     def _track_msg(self, chat_id: int, msg_id: Any) -> None:
         try:
@@ -337,6 +432,7 @@ class BotRouter:
             return
 
         self._track_msg(chat_id, msg.get("message_id"))
+        self._stop_live_track(chat_id)
 
         document = msg.get("document")
         if isinstance(document, dict):
@@ -385,6 +481,9 @@ class BotRouter:
                         count=len(torrents),
                     ),
                 )
+            elif cmd == "/menu":
+                text, markup = self._render_menu(is_admin=(role is Role.ADMIN))
+                self._send_msg(chat_id, text, reply_markup=markup)
             elif cmd == "/help":
                 self._send_msg(chat_id, self._tr.t("help_msg"))
             elif cmd == "/status":
@@ -413,6 +512,23 @@ class BotRouter:
                     return
                 tab = "dsk" if arg.strip().lower() in ("disk", "disks", "smart") else "sum"
                 self._run_bg(self._send_sysinfo_bg, chat_id, tab)
+            elif cmd == "/export":
+                if role is not Role.ADMIN:
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
+                    return
+                self._run_bg(self._send_export_backup, chat_id)
+            elif cmd == "/logs":
+                if role is not Role.ADMIN:
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
+                    return
+                src = "qbt" if arg.strip().lower() in ("qbt", "qbittorrent") else "qbot"
+                text, markup = self._render_logs(src=src)
+                self._send_msg(chat_id, text, reply_markup=markup)
+            elif cmd == "/cleanup":
+                if role is not Role.ADMIN:
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
+                    return
+                self._run_bg(self._send_cleanup_scan, chat_id, None)
             elif cmd == "/rss":
                 if role is not Role.ADMIN:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
@@ -483,7 +599,49 @@ class BotRouter:
         self._send_msg(chat_id, text, reply_markup=markup)
 
     # =========================================================================
-    # EKLEME ONCESI SIHIRBAZ + BOS ALAN & KOPYA DENETIMI + DOSYA SECICI
+    # ANA KONTROL PANELI (/menu)
+    # =========================================================================
+
+    def _render_menu(self, is_admin: bool) -> Tuple[str, Dict[str, Any]]:
+        text = self._tr.t("menu_title")
+        rows: List[List[Dict[str, str]]] = [
+            [
+                {"text": f"📊 {self._tr.t('menu_btn_status')}", "callback_data": "st:ref"},
+                {"text": f"📋 {self._tr.t('menu_btn_list')}", "callback_data": "ls:all:0"},
+            ],
+            [
+                {"text": f"⬇️ {self._tr.t('filter_dl')}", "callback_data": "ls:dl:0"},
+                {"text": f"🌱 {self._tr.t('filter_up')}", "callback_data": "ls:up:0"},
+            ],
+        ]
+        if is_admin:
+            rows.append(
+                [
+                    {"text": f"⚡ {self._tr.t('btn_speed')}", "callback_data": "sp:m"},
+                    {"text": f"⏰ {self._tr.t('menu_btn_schedule')}", "callback_data": "sc:rf"},
+                ]
+            )
+            rows.append(
+                [
+                    {"text": f"🖥 {self._tr.t('menu_btn_sysinfo')}", "callback_data": "sy:sum"},
+                    {"text": f"⚙️ {self._tr.t('btn_batch')}", "callback_data": "ba:m:all:0"},
+                ]
+            )
+            rows.append(
+                [
+                    {"text": f"💾 {self._tr.t('menu_btn_export')}", "callback_data": "mn:ex"},
+                    {"text": f"📜 {self._tr.t('menu_btn_logs')}", "callback_data": "lg:qbot"},
+                ]
+            )
+            rows.append(
+                [
+                    {"text": f"🧹 {self._tr.t('menu_btn_cleanup')}", "callback_data": "cl:sc"},
+                ]
+            )
+        return text, {"inline_keyboard": rows}
+
+    # =========================================================================
+    # EKLEME ONCESI SIHIRBAZ + AKILLI FILTRELER + SAYFALI KLASOR GEZGINI
     # =========================================================================
 
     def _prune_pending(self) -> None:
@@ -693,14 +851,20 @@ class BotRouter:
         ]
 
         if len(files) > 1:
-            rows.append(
-                [
+            picker_row: List[Dict[str, str]] = [
+                {
+                    "text": f"📂 {self._tr.t('btn_preadd_files')} ({len(selected)}/{len(files)})",
+                    "callback_data": f"pa:{pid}:fm:0",
+                }
+            ]
+            if item["folders"]:
+                picker_row.append(
                     {
-                        "text": f"📂 {self._tr.t('btn_preadd_files')} ({len(selected)}/{len(files)})",
-                        "callback_data": f"pa:{pid}:fm:0",
+                        "text": f"📁 {self._tr.t('btn_folders')} ({len(item['folders'])})",
+                        "callback_data": f"pa:{pid}:dr:0",
                     }
-                ]
-            )
+                )
+            rows.append(picker_row)
         elif (
             item["kind"] == "links"
             and len(item["links"]) == 1
@@ -781,31 +945,28 @@ class BotRouter:
             )
         lines.append("")
 
-        rows: List[List[Dict[str, str]]] = []
+        rows: List[List[Dict[str, str]]] = [
+            [
+                {
+                    "text": f"🎬 {self._tr.t('btn_filter_video')}",
+                    "callback_data": f"pa:{pid}:fv:{fpage}",
+                },
+                {
+                    "text": f"🚫 {self._tr.t('btn_filter_nojunk')}",
+                    "callback_data": f"pa:{pid}:fj:{fpage}",
+                },
+            ]
+        ]
 
         if folders:
-            folder_row: List[Dict[str, str]] = []
-            for fidx, folder_name in enumerate(folders[:8]):
-                in_folder = [f["index"] for f in files if f["folder"] == folder_name]
-                sel_in = sum(1 for i in in_folder if i in selected)
-                if sel_in == len(in_folder):
-                    f_icon = "✅"
-                elif sel_in == 0:
-                    f_icon = "⬜"
-                else:
-                    f_icon = "◐"
-                short_dir = folder_name.split("/")[-1]
-                folder_row.append(
+            rows.append(
+                [
                     {
-                        "text": f"{f_icon} 📁 {truncate(short_dir, 14)} ({sel_in}/{len(in_folder)})",
-                        "callback_data": f"pa:{pid}:fd:{fpage}:{fidx}",
+                        "text": f"📁 {self._tr.t('btn_folders')} ({len(folders)})",
+                        "callback_data": f"pa:{pid}:dr:0",
                     }
-                )
-                if len(folder_row) == 2:
-                    rows.append(folder_row)
-                    folder_row = []
-            if folder_row:
-                rows.append(folder_row)
+                ]
+            )
 
         for pos, f in enumerate(chunk, start=start):
             idx = int(f["index"])
@@ -857,6 +1018,130 @@ class BotRouter:
                 {
                     "text": f"{self._tr.t('btn_next')} ➡️",
                     "callback_data": f"pa:{pid}:fm:{fpage + 1}",
+                }
+            )
+        rows.append(nav_row)
+
+        rows.append(
+            [
+                {
+                    "text": f"🚀 {self._tr.t('btn_confirm_add')}",
+                    "callback_data": f"pa:{pid}:ok",
+                },
+                {
+                    "text": f"❌ {self._tr.t('btn_cancel')}",
+                    "callback_data": f"pa:{pid}:no",
+                },
+            ]
+        )
+        return "\n".join(lines), {"inline_keyboard": rows}
+
+    def _render_preadd_folders(self, pid: str, dpage: int) -> Tuple[str, Dict[str, Any]]:
+        """Paginated folder toggle view supporting arbitrary number of folders."""
+        item = self._pending_adds[pid]
+        files: List[Dict[str, Any]] = item["files"]
+        folders: List[str] = item["folders"]
+        selected: Set[int] = item["selected"]
+
+        total_dirs = len(folders)
+        total_pages = max(1, math.ceil(total_dirs / _FOLDERS_PER_PAGE))
+        dpage = max(0, min(dpage, total_pages - 1))
+        start = dpage * _FOLDERS_PER_PAGE
+        chunk = folders[start : start + _FOLDERS_PER_PAGE]
+
+        sel_bytes = sum(int(f["size"]) for f in files if f["index"] in selected)
+        tot_bytes = sum(int(f["size"]) for f in files)
+
+        lines = [
+            self._tr.t(
+                "preadd_folders_header",
+                name=escape_html(truncate(item["label"], 46)),
+                selected=len(selected),
+                total=len(files),
+                sel_size=format_size(sel_bytes),
+                tot_size=format_size(tot_bytes),
+                page=dpage + 1,
+                pages=total_pages,
+            ),
+        ]
+
+        free_bytes = _get_free_bytes(self._preadd_target_dir(item))
+        if free_bytes is not None and sel_bytes > free_bytes:
+            lines.append(
+                self._tr.t(
+                    "preadd_low_space_warn",
+                    needed=format_size(sel_bytes),
+                    free=format_size(free_bytes),
+                )
+            )
+        lines.append("")
+
+        rows: List[List[Dict[str, str]]] = []
+        btn_row: List[Dict[str, str]] = []
+
+        for offset, folder_name in enumerate(chunk):
+            fidx = start + offset
+            in_folder = [f for f in files if f["folder"] == folder_name]
+            dir_ids = [int(f["index"]) for f in in_folder]
+            sel_in = sum(1 for i in dir_ids if i in selected)
+            dir_bytes = sum(int(f["size"]) for f in in_folder)
+
+            if sel_in == len(dir_ids):
+                f_icon = "✅"
+            elif sel_in == 0:
+                f_icon = "⬜"
+            else:
+                f_icon = "◐"
+
+            lines.append(
+                f"{f_icon} <b>{fidx + 1}.</b> 📁 {escape_html(truncate(folder_name, 38))} "
+                f"({sel_in}/{len(dir_ids)} • {format_size(dir_bytes)})"
+            )
+            short_dir = folder_name.split("/")[-1]
+            btn_row.append(
+                {
+                    "text": f"{f_icon} {fidx + 1}. {truncate(short_dir, 14)} ({sel_in}/{len(dir_ids)})",
+                    "callback_data": f"pa:{pid}:dt:{dpage}:{fidx}",
+                }
+            )
+            if len(btn_row) == 2:
+                rows.append(btn_row)
+                btn_row = []
+        if btn_row:
+            rows.append(btn_row)
+
+        rows.append(
+            [
+                {
+                    "text": f"✅ {self._tr.t('btn_select_all')}",
+                    "callback_data": f"pa:{pid}:da:1:{dpage}",
+                },
+                {
+                    "text": f"⬜ {self._tr.t('btn_deselect_all')}",
+                    "callback_data": f"pa:{pid}:da:0:{dpage}",
+                },
+            ]
+        )
+
+        nav_row: List[Dict[str, str]] = []
+        if dpage > 0:
+            nav_row.append(
+                {
+                    "text": f"⬅️ {self._tr.t('btn_prev')}",
+                    "callback_data": f"pa:{pid}:dr:{dpage - 1}",
+                }
+            )
+        nav_row.append(
+            {
+                "text": f"📄 {self._tr.t('btn_files_list')}",
+                "callback_data": f"pa:{pid}:fm:0",
+            }
+        )
+        if dpage + 1 < total_pages:
+            nav_row.append(
+                {
+                    "text": f"{self._tr.t('btn_next')} ➡️",
+                    "callback_data": f"pa:{pid}:dr:{dpage + 1}",
                 }
             )
         rows.append(nav_row)
@@ -1050,6 +1335,20 @@ class BotRouter:
 
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
 
+    def _toggle_preadd_folder(self, item: Dict[str, Any], didx: int) -> None:
+        if 0 <= didx < len(item["folders"]):
+            target_dir = item["folders"][didx]
+            dir_ids = [
+                int(f["index"]) for f in item["files"] if f["folder"] == target_dir
+            ]
+            all_on = all(i in item["selected"] for i in dir_ids)
+            if all_on:
+                for i in dir_ids:
+                    item["selected"].discard(i)
+            else:
+                for i in dir_ids:
+                    item["selected"].add(i)
+
     def _handle_preadd_callback(
         self,
         cb_id: str,
@@ -1118,21 +1417,61 @@ class BotRouter:
             text, markup = self._render_preadd_files(pid, fpage)
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
+        elif act == "fv" and len(parts) >= 4:
+            fpage = int(parts[3]) if parts[3].isdigit() else 0
+            video_ids = {int(f["index"]) for f in item["files"] if _is_video_file(f)}
+            if not video_ids:
+                self._tg.answer_callback_query(
+                    cb_id, text=self._tr.t("preadd_no_video"), show_alert=True
+                )
+                return
+            item["selected"] = video_ids
+            text, markup = self._render_preadd_files(pid, fpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(
+                cb_id, text=self._tr.t("preadd_video_applied", count=len(video_ids))
+            )
+        elif act == "fj" and len(parts) >= 4:
+            fpage = int(parts[3]) if parts[3].isdigit() else 0
+            junk_ids = {int(f["index"]) for f in item["files"] if _is_junk_or_sample(f)}
+            removed = len(item["selected"] & junk_ids)
+            if removed == 0:
+                self._tg.answer_callback_query(
+                    cb_id, text=self._tr.t("preadd_nojunk_none")
+                )
+                return
+            item["selected"] -= junk_ids
+            text, markup = self._render_preadd_files(pid, fpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(
+                cb_id, text=self._tr.t("preadd_nojunk_applied", count=removed)
+            )
+        elif act == "dr" and len(parts) >= 4:
+            dpage = int(parts[3]) if parts[3].isdigit() else 0
+            text, markup = self._render_preadd_folders(pid, dpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "dt" and len(parts) >= 5:
+            dpage = int(parts[3]) if parts[3].isdigit() else 0
+            didx = int(parts[4]) if parts[4].isdigit() else -1
+            self._toggle_preadd_folder(item, didx)
+            text, markup = self._render_preadd_folders(pid, dpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "da" and len(parts) >= 5:
+            enable = parts[3] == "1"
+            dpage = int(parts[4]) if parts[4].isdigit() else 0
+            if enable:
+                item["selected"] = {int(f["index"]) for f in item["files"]}
+            else:
+                item["selected"] = set()
+            text, markup = self._render_preadd_folders(pid, dpage)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
         elif act == "fd" and len(parts) >= 5:
             fpage = int(parts[3]) if parts[3].isdigit() else 0
             didx = int(parts[4]) if parts[4].isdigit() else -1
-            if 0 <= didx < len(item["folders"]):
-                target_dir = item["folders"][didx]
-                dir_ids = [
-                    int(f["index"]) for f in item["files"] if f["folder"] == target_dir
-                ]
-                all_on = all(i in item["selected"] for i in dir_ids)
-                if all_on:
-                    for i in dir_ids:
-                        item["selected"].discard(i)
-                else:
-                    for i in dir_ids:
-                        item["selected"].add(i)
+            self._toggle_preadd_folder(item, didx)
             text, markup = self._render_preadd_files(pid, fpage)
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
@@ -1266,8 +1605,54 @@ class BotRouter:
         parts = data.split(":")
         kind = parts[0] if parts else ""
 
+        if kind != "lv":
+            self._stop_live_track(chat_id)
+
         try:
-            if kind == "pa" and len(parts) >= 3:
+            if kind == "mn" and len(parts) >= 2:
+                if parts[1] == "home":
+                    text, markup = self._render_menu(is_admin=(role is Role.ADMIN))
+                    self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+                    self._tg.answer_callback_query(cb_id)
+                elif parts[1] == "ex":
+                    if role is not Role.ADMIN:
+                        self._tg.answer_callback_query(
+                            cb_id, text=self._tr.t("admin_only"), show_alert=True
+                        )
+                        return
+                    self._tg.answer_callback_query(cb_id, text=self._tr.t("export_preparing"))
+                    self._run_bg(self._send_export_backup, chat_id)
+                else:
+                    self._tg.answer_callback_query(cb_id)
+
+            elif kind == "lg" and len(parts) >= 2:
+                if role is not Role.ADMIN:
+                    self._tg.answer_callback_query(
+                        cb_id, text=self._tr.t("admin_only"), show_alert=True
+                    )
+                    return
+                src = "qbt" if parts[1] == "qbt" else "qbot"
+                text, markup = self._render_logs(src=src)
+                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+                self._tg.answer_callback_query(cb_id, text=self._tr.t("callback_refreshed"))
+
+            elif kind == "cl" and len(parts) >= 2:
+                if role is not Role.ADMIN:
+                    self._tg.answer_callback_query(
+                        cb_id, text=self._tr.t("admin_only"), show_alert=True
+                    )
+                    return
+                self._handle_cleanup_callback(cb_id, chat_id, msg_id, parts)
+
+            elif kind == "ba" and len(parts) >= 2:
+                if role is not Role.ADMIN:
+                    self._tg.answer_callback_query(
+                        cb_id, text=self._tr.t("admin_only"), show_alert=True
+                    )
+                    return
+                self._handle_batch_callback(cb_id, chat_id, msg_id, parts)
+
+            elif kind == "pa" and len(parts) >= 3:
                 self._handle_preadd_callback(
                     cb_id, chat_id, msg_id, int(user_id), role, parts
                 )
@@ -1332,7 +1717,7 @@ class BotRouter:
             elif kind == "ls" and len(parts) >= 3:
                 flt = parts[1] if parts[1] in _FILTERS else "all"
                 page = max(0, int(parts[2])) if parts[2].isdigit() else 0
-                text, markup = self._render_list(flt, page)
+                text, markup = self._render_list(flt, page, is_admin=(role is Role.ADMIN))
                 self._update_msg(chat_id, msg_id, text, reply_markup=markup)
                 self._tg.answer_callback_query(cb_id)
 
@@ -1343,6 +1728,28 @@ class BotRouter:
                 self._show_detail(
                     cb_id, chat_id, msg_id, short_hash, flt, page, role is Role.ADMIN
                 )
+
+            elif kind == "lv" and len(parts) >= 5:
+                mode = parts[1]
+                short_hash = parts[2]
+                flt = parts[3] if parts[3] in _FILTERS else "all"
+                page = max(0, int(parts[4])) if parts[4].isdigit() else 0
+                if mode == "on":
+                    self._start_live_track(
+                        cb_id, chat_id, msg_id, short_hash, flt, page, role is Role.ADMIN
+                    )
+                else:
+                    self._stop_live_track(chat_id)
+                    self._show_detail(
+                        cb_id,
+                        chat_id,
+                        msg_id,
+                        short_hash,
+                        flt,
+                        page,
+                        role is Role.ADMIN,
+                        toast=self._tr.t("live_stopped"),
+                    )
 
             elif kind == "fl" and len(parts) >= 5:
                 short_hash, flt = parts[1], parts[2]
@@ -1442,6 +1849,434 @@ class BotRouter:
             )
 
     # =========================================================================
+    # BAKIM, YEDEKLEME (/export), LOGLAR (/logs) VE TEMIZLIK (/cleanup)
+    # =========================================================================
+
+    def _send_export_backup(self, chat_id: int) -> None:
+        filename, content, count = build_export_backup(self._qbt)
+        if count == 0:
+            self._send_msg(chat_id, self._tr.t("export_empty"))
+            return
+        caption = self._tr.t(
+            "export_caption",
+            count=count,
+            size=format_size(len(content)),
+        )
+        res = self._tg.send_document(
+            chat_id=chat_id,
+            filename=filename,
+            content=content,
+            caption=caption,
+        )
+        if isinstance(res, dict) and res.get("message_id"):
+            self._track_msg(chat_id, res["message_id"])
+
+    def _render_logs(self, src: str = "qbot") -> Tuple[str, Dict[str, Any]]:
+        if src == "qbt":
+            entries = self._qbt.get_main_log()
+            recent = entries[-20:]
+            if not recent:
+                body = self._tr.t("logs_empty")
+            else:
+                lines: List[str] = []
+                for item in recent:
+                    ts = item.get("timestamp", 0)
+                    # qBittorrent v4.5+ milisaniye veya saniye donebilir
+                    if isinstance(ts, (int, float)) and ts > 10_000_000_000:
+                        ts = int(ts // 1000)
+                    t_str = _format_timestamp(ts)
+                    icon = _qbt_log_icon(int(item.get("type", 1)))
+                    msg = str(item.get("message", "")).strip()
+                    lines.append(f"{icon} [{t_str}] {truncate(msg, 120)}")
+                raw_txt = "\n".join(lines)
+                if len(raw_txt) > 3400:
+                    raw_txt = "…\n" + raw_txt[-3390:]
+                body = f"<pre>{escape_html(raw_txt)}</pre>"
+            text = self._tr.t("logs_header_qbt", count=len(recent)) + "\n\n" + body
+        else:
+            candidates: List[Path] = []
+            if self._log_file is not None:
+                candidates.append(self._log_file)
+            candidates.extend([Path("/tmp/qbot.log"), Path("logs/qbot.log")])
+            log_path, tail = read_bot_log_tail(
+                candidates, max_lines=30, secrets=self._secrets
+            )
+            if not tail:
+                body = self._tr.t("logs_empty")
+            else:
+                if len(tail) > 3400:
+                    tail = "…\n" + tail[-3390:]
+                body = f"<pre>{escape_html(tail)}</pre>"
+            src_lbl = escape_html(log_path or "—")
+            text = self._tr.t("logs_header_qbot", path=src_lbl) + "\n\n" + body
+
+        bot_mark = "• " if src == "qbot" else ""
+        qbt_mark = "• " if src == "qbt" else ""
+        markup = {
+            "inline_keyboard": [
+                [
+                    {"text": f"{bot_mark}🤖 qBot", "callback_data": "lg:qbot"},
+                    {"text": f"{qbt_mark}🌀 qBittorrent", "callback_data": "lg:qbt"},
+                ],
+                [
+                    {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                    {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"lg:{src}"},
+                ],
+            ]
+        }
+        return text, markup
+
+    def _resolve_cleanup_root(self) -> str:
+        if self._default_save_path and Path(self._default_save_path).exists():
+            return self._default_save_path
+        try:
+            prefs = self._qbt.get_preferences()
+            pref_path = str(prefs.get("save_path", "")).strip()
+            if pref_path and Path(pref_path).exists():
+                return pref_path
+        except QBittorrentError:
+            pass
+        return self._default_save_path
+
+    def _create_orphan_scan(self) -> str:
+        root = self._resolve_cleanup_root()
+        torrents = self._qbt.get_torrents()
+        result = scan_orphans(root, torrents)
+        sid = uuid.uuid4().hex[:6]
+        with self._lock:
+            if len(self._orphan_scans) >= 6:
+                oldest = min(
+                    self._orphan_scans, key=lambda k: self._orphan_scans[k]["created_at"]
+                )
+                del self._orphan_scans[oldest]
+            self._orphan_scans[sid] = {
+                "root": result["root"],
+                "exists": result["exists"],
+                "items": result["items"],
+                "total_size": result["total_size"],
+                "created_at": time.monotonic(),
+            }
+        return sid
+
+    def _render_cleanup_list(self, sid: str, page: int) -> Tuple[str, Dict[str, Any]]:
+        with self._lock:
+            scan = self._orphan_scans.get(sid)
+        if not scan:
+            return self._tr.t("cleanup_expired"), {
+                "inline_keyboard": [
+                    [{"text": f"🔍 {self._tr.t('btn_rescan')}", "callback_data": "cl:sc"}]
+                ]
+            }
+
+        root_lbl = escape_html(truncate(str(scan["root"] or "—"), 42))
+        if not scan["exists"]:
+            return self._tr.t("cleanup_no_path", path=root_lbl), {
+                "inline_keyboard": [
+                    [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]
+                ]
+            }
+
+        items: List[Dict[str, Any]] = scan["items"]
+        if not items:
+            return self._tr.t("cleanup_empty", path=root_lbl), {
+                "inline_keyboard": [
+                    [
+                        {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                        {"text": f"🔄 {self._tr.t('btn_rescan')}", "callback_data": "cl:sc"},
+                    ]
+                ]
+            }
+
+        total = len(items)
+        total_pages = max(1, math.ceil(total / _ORPHANS_PER_PAGE))
+        page = max(0, min(page, total_pages - 1))
+        start = page * _ORPHANS_PER_PAGE
+        chunk = items[start : start + _ORPHANS_PER_PAGE]
+
+        lines = [
+            self._tr.t(
+                "cleanup_header",
+                path=root_lbl,
+                count=total,
+                total_size=format_size(scan["total_size"]),
+                page=page + 1,
+                pages=total_pages,
+            ),
+            "",
+        ]
+
+        rows: List[List[Dict[str, str]]] = []
+        for idx, entry in enumerate(chunk, start=start):
+            icon = "📁" if entry["is_dir"] else ("🧩" if entry["is_partial"] else "📄")
+            sz = format_size(entry["size"])
+            lines.append(
+                f"{icon} <b>{idx + 1}.</b> {escape_html(truncate(entry['name'], 38))} (<b>{sz}</b>)"
+            )
+            rows.append(
+                [
+                    {
+                        "text": f"🗑 {idx + 1}. {truncate(entry['name'], 24)} ({sz})",
+                        "callback_data": f"cl:cf:{sid}:{idx}:{page}",
+                    }
+                ]
+            )
+
+        nav_row: List[Dict[str, str]] = []
+        if page > 0:
+            nav_row.append(
+                {"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"cl:ls:{sid}:{page - 1}"}
+            )
+        nav_row.append(
+            {"text": f"🔄 {self._tr.t('btn_rescan')}", "callback_data": "cl:sc"}
+        )
+        if page + 1 < total_pages:
+            nav_row.append(
+                {"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"cl:ls:{sid}:{page + 1}"}
+            )
+        rows.append(nav_row)
+        rows.append(
+            [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]
+        )
+        return "\n".join(lines), {"inline_keyboard": rows}
+
+    def _send_cleanup_scan(
+        self, chat_id: int, msg_id: Optional[int], cb_id: Optional[str] = None
+    ) -> None:
+        sid = self._create_orphan_scan()
+        text, markup = self._render_cleanup_list(sid, 0)
+        if msg_id is not None:
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+        else:
+            self._send_msg(chat_id, text, reply_markup=markup)
+        if cb_id is not None:
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("callback_refreshed"))
+
+    def _handle_cleanup_callback(
+        self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]
+    ) -> None:
+        sub = parts[1]
+        if sub == "sc":
+            self._run_bg(self._send_cleanup_scan, chat_id, msg_id, cb_id)
+            return
+
+        if sub == "ls" and len(parts) >= 4:
+            sid = parts[2]
+            page = int(parts[3]) if parts[3].isdigit() else 0
+            text, markup = self._render_cleanup_list(sid, page)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+            return
+
+        if sub == "cf" and len(parts) >= 5:
+            sid = parts[2]
+            idx = int(parts[3]) if parts[3].isdigit() else -1
+            page = int(parts[4]) if parts[4].isdigit() else 0
+            with self._lock:
+                scan = self._orphan_scans.get(sid)
+            if not scan or not (0 <= idx < len(scan["items"])):
+                self._tg.answer_callback_query(
+                    cb_id, text=self._tr.t("cleanup_expired"), show_alert=True
+                )
+                return
+            entry = scan["items"][idx]
+            text = self._tr.t(
+                "cleanup_confirm",
+                name=escape_html(entry["name"]),
+                size=format_size(entry["size"]),
+            )
+            markup = {
+                "inline_keyboard": [
+                    [
+                        {
+                            "text": f"🔥 {self._tr.t('btn_cleanup_confirm')}",
+                            "callback_data": f"cl:ok:{sid}:{idx}:{page}",
+                        }
+                    ],
+                    [
+                        {
+                            "text": f"↩️ {self._tr.t('btn_cancel')}",
+                            "callback_data": f"cl:ls:{sid}:{page}",
+                        }
+                    ],
+                ]
+            }
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+            return
+
+        if sub == "ok" and len(parts) >= 5:
+            sid = parts[2]
+            idx = int(parts[3]) if parts[3].isdigit() else -1
+            with self._lock:
+                scan = self._orphan_scans.get(sid)
+            if not scan or not (0 <= idx < len(scan["items"])):
+                self._tg.answer_callback_query(
+                    cb_id, text=self._tr.t("cleanup_expired"), show_alert=True
+                )
+                return
+            entry = scan["items"][idx]
+            ok, err = safe_delete_orphan(scan["root"], entry["path"])
+            if not ok:
+                self._tg.answer_callback_query(
+                    cb_id, text=f"Error: {err[:160]}", show_alert=True
+                )
+                return
+            toast = self._tr.t("cleanup_deleted", name=truncate(entry["name"], 28))
+            new_sid = self._create_orphan_scan()
+            text, markup = self._render_cleanup_list(new_sid, 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id, text=toast)
+            return
+
+        self._tg.answer_callback_query(cb_id)
+
+    # =========================================================================
+    # TOPLU ISLEMLER CEKMECESI (Durum & Kategori Bazli)
+    # =========================================================================
+
+    def _render_batch_panel(
+        self, chat_id: int, flt: str, page: int
+    ) -> Tuple[str, Dict[str, Any]]:
+        torrents = self._qbt.get_torrents()
+        comp_active = [
+            t
+            for t in torrents
+            if float(t.get("progress", 0.0)) >= 1.0
+            and not is_paused_state(str(t.get("state", "")))
+        ]
+        errored = [
+            t for t in torrents if t.get("state") in ("error", "missingFiles")
+        ]
+        cats = sorted(
+            {
+                str(t.get("category", "")).strip()
+                for t in torrents
+                if str(t.get("category", "")).strip()
+            }
+        )
+        with self._lock:
+            self._batch_cats[chat_id] = cats[:8]
+
+        text = self._tr.t(
+            "batch_title",
+            total=len(torrents),
+            seeding=len(comp_active),
+            errored=len(errored),
+        )
+        rows: List[List[Dict[str, str]]] = [
+            [
+                {
+                    "text": f"⏸ {self._tr.t('btn_batch_pause_done')} ({len(comp_active)})",
+                    "callback_data": f"ba:pc:{flt}:{page}",
+                }
+            ],
+            [
+                {
+                    "text": f"🔍 {self._tr.t('btn_batch_recheck_err')} ({len(errored)})",
+                    "callback_data": f"ba:re:{flt}:{page}",
+                }
+            ],
+            [
+                {
+                    "text": f"📡 {self._tr.t('btn_batch_reannounce_all')}",
+                    "callback_data": f"ba:ra:{flt}:{page}",
+                }
+            ],
+        ]
+
+        for idx, cname in enumerate(cats[:8]):
+            rows.append(
+                [
+                    {
+                        "text": f"⏸ 🏷 {truncate(cname, 14)}",
+                        "callback_data": f"ba:cp:{idx}:{flt}:{page}",
+                    },
+                    {
+                        "text": f"▶️ 🏷 {truncate(cname, 14)}",
+                        "callback_data": f"ba:cr:{idx}:{flt}:{page}",
+                    },
+                ]
+            )
+
+        rows.append(
+            [
+                {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"},
+                {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+            ]
+        )
+        return text, {"inline_keyboard": rows}
+
+    def _handle_batch_callback(
+        self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]
+    ) -> None:
+        sub = parts[1]
+        if sub == "m" and len(parts) >= 4:
+            flt = parts[2] if parts[2] in _FILTERS else "all"
+            page = int(parts[3]) if parts[3].isdigit() else 0
+            text, markup = self._render_batch_panel(chat_id, flt, page)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+            return
+
+        toast = self._tr.t("batch_none_affected")
+        flt = "all"
+        page = 0
+
+        if sub == "pc" and len(parts) >= 4:
+            flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
+            hashes = [
+                str(t["hash"])
+                for t in self._qbt.get_torrents()
+                if float(t.get("progress", 0.0)) >= 1.0
+                and not is_paused_state(str(t.get("state", "")))
+            ]
+            if hashes:
+                self._qbt.pause_torrents(hashes)
+                time.sleep(0.3)
+                toast = self._tr.t("batch_paused_done", count=len(hashes))
+
+        elif sub == "re" and len(parts) >= 4:
+            flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
+            hashes = [
+                str(t["hash"])
+                for t in self._qbt.get_torrents()
+                if t.get("state") in ("error", "missingFiles")
+            ]
+            if hashes:
+                self._qbt.recheck_torrents(hashes)
+                time.sleep(0.3)
+                toast = self._tr.t("batch_rechecked_err", count=len(hashes))
+
+        elif sub == "ra" and len(parts) >= 4:
+            flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
+            self._qbt.reannounce_torrents("all")
+            toast = self._tr.t("batch_reannounced_all")
+
+        elif sub in ("cp", "cr") and len(parts) >= 5:
+            cidx = int(parts[2]) if parts[2].isdigit() else -1
+            flt, page = parts[3], int(parts[4]) if parts[4].isdigit() else 0
+            with self._lock:
+                cats = list(self._batch_cats.get(chat_id, []))
+            if 0 <= cidx < len(cats):
+                cname = cats[cidx]
+                hashes = [
+                    str(t["hash"])
+                    for t in self._qbt.get_torrents(category=cname)
+                ]
+                if hashes:
+                    if sub == "cp":
+                        self._qbt.pause_torrents(hashes)
+                        toast = self._tr.t("batch_cat_paused", cat=cname, count=len(hashes))
+                    else:
+                        self._qbt.resume_torrents(hashes)
+                        toast = self._tr.t("batch_cat_resumed", cat=cname, count=len(hashes))
+                    time.sleep(0.3)
+
+        text, markup = self._render_batch_panel(chat_id, flt, page)
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+        self._tg.answer_callback_query(cb_id, text=toast)
+
+    # =========================================================================
     # DURUM VE GLOBAL HIZ LIMITI PANELLERI
     # =========================================================================
 
@@ -1497,7 +2332,12 @@ class BotRouter:
                     {"text": f"▶️ {self._tr.t('btn_resume_all')}", "callback_data": "gl:ra"},
                 ]
             )
-        rows.append([{"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "st:ref"}])
+        rows.append(
+            [
+                {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "st:ref"},
+            ]
+        )
         return text, {"inline_keyboard": rows}
 
     def _preset_label(self, kb: int) -> str:
@@ -1568,14 +2408,16 @@ class BotRouter:
         self._tg.answer_callback_query(cb_id, text=toast)
 
     # =========================================================================
-    # LISTE VE DETAY GORUNUMLERI (RENKLI CUBUKLAR + ZAMAN CIZELGESI)
+    # LISTE, DETAY GORUNUMU VE CANLI TAKIP MODU
     # =========================================================================
 
-    def _send_list(self, chat_id: int, flt: str, page: int) -> None:
-        text, markup = self._render_list(flt, page)
+    def _send_list(self, chat_id: int, flt: str, page: int, is_admin: bool = True) -> None:
+        text, markup = self._render_list(flt, page, is_admin=is_admin)
         self._send_msg(chat_id, text, reply_markup=markup)
 
-    def _render_list(self, flt: str, page: int) -> Tuple[str, Dict[str, Any]]:
+    def _render_list(
+        self, flt: str, page: int, is_admin: bool = True
+    ) -> Tuple[str, Dict[str, Any]]:
         api_filter, title_key = _FILTERS.get(flt, (None, "filter_all"))
         title = self._tr.t(title_key)
         torrents = self._qbt.get_torrents(filter_state=api_filter)
@@ -1592,9 +2434,11 @@ class BotRouter:
         rows.append(filter_row)
 
         if total == 0:
-            rows.append(
-                [{"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:0"}]
-            )
+            bottom_empty = [
+                {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:0"},
+            ]
+            rows.append(bottom_empty)
             return self._tr.t("list_empty", title=title), {"inline_keyboard": rows}
 
         total_pages = max(1, math.ceil(total / self._per_page))
@@ -1650,6 +2494,15 @@ class BotRouter:
             )
         rows.append(nav_row)
 
+        footer_row: List[Dict[str, str]] = [
+            {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}
+        ]
+        if is_admin:
+            footer_row.append(
+                {"text": f"⚙️ {self._tr.t('btn_batch')}", "callback_data": f"ba:m:{flt}:{page}"}
+            )
+        rows.append(footer_row)
+
         return "\n".join(lines).strip(), {"inline_keyboard": rows}
 
     def _wait_torrent_state(
@@ -1668,28 +2521,15 @@ class BotRouter:
                 return latest
         return latest
 
-    def _show_detail(
+    def _build_detail_view(
         self,
-        cb_id: str,
-        chat_id: int,
-        msg_id: int,
+        torrent: Dict[str, Any],
         short_hash: str,
         flt: str,
         page: int,
         is_admin: bool,
-        toast: Optional[str] = None,
-        torrent: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        if torrent is None:
-            torrent = self._find_by_short_hash(short_hash)
-        if not torrent:
-            text, markup = self._render_list(flt, page)
-            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-            self._tg.answer_callback_query(
-                cb_id, text=self._tr.t("torrent_not_found"), show_alert=True
-            )
-            return
-
+        live_remaining: Optional[int] = None,
+    ) -> Tuple[str, Dict[str, Any]]:
         state = str(torrent.get("state", ""))
         progress = float(torrent.get("progress", 0.0))
         bar = _colored_torrent_bar(progress, state, width=10)
@@ -1722,6 +2562,11 @@ class BotRouter:
             ),
             self._tr.t("detail_time_last", val=_format_timestamp(torrent.get("last_activity"))),
         ]
+        if live_remaining is not None:
+            time_lines.append("")
+            time_lines.append(
+                self._tr.t("live_tracking_banner", sec=max(1, int(live_remaining)))
+            )
         text = text + "\n" + "\n".join(time_lines)
 
         rows: List[List[Dict[str, str]]] = [
@@ -1773,14 +2618,30 @@ class BotRouter:
                     },
                 ]
             )
+
+        if live_remaining is not None:
+            live_btn = {
+                "text": f"⏹ {self._tr.t('btn_live_stop')}",
+                "callback_data": f"lv:off:{short_hash}:{flt}:{page}",
+            }
+        else:
+            live_btn = {
+                "text": f"📡 {self._tr.t('btn_live_start')}",
+                "callback_data": f"lv:on:{short_hash}:{flt}:{page}",
+            }
+
+        if is_admin:
             rows.append(
                 [
+                    live_btn,
                     {
                         "text": f"🗑 {self._tr.t('btn_delete')}",
                         "callback_data": f"ac:dl:{short_hash}:{flt}:{page}",
-                    }
+                    },
                 ]
             )
+        else:
+            rows.append([live_btn])
 
         rows.append(
             [
@@ -1795,13 +2656,130 @@ class BotRouter:
             ]
         )
 
-        self._update_msg(
-            chat_id, msg_id, text, reply_markup={"inline_keyboard": rows}
+        return text, {"inline_keyboard": rows}
+
+    def _show_detail(
+        self,
+        cb_id: str,
+        chat_id: int,
+        msg_id: int,
+        short_hash: str,
+        flt: str,
+        page: int,
+        is_admin: bool,
+        toast: Optional[str] = None,
+        torrent: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        if torrent is None:
+            torrent = self._find_by_short_hash(short_hash)
+        if not torrent:
+            text, markup = self._render_list(flt, page, is_admin=is_admin)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(
+                cb_id, text=self._tr.t("torrent_not_found"), show_alert=True
+            )
+            return
+
+        text, markup = self._build_detail_view(
+            torrent, short_hash, flt, page, is_admin, live_remaining=None
         )
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._tg.answer_callback_query(cb_id, text=toast)
 
+    def _start_live_track(
+        self,
+        cb_id: str,
+        chat_id: int,
+        msg_id: int,
+        short_hash: str,
+        flt: str,
+        page: int,
+        is_admin: bool,
+    ) -> None:
+        self._stop_live_track(chat_id)
+        torrent = self._find_by_short_hash(short_hash)
+        if not torrent:
+            self._tg.answer_callback_query(
+                cb_id, text=self._tr.t("torrent_not_found"), show_alert=True
+            )
+            return
+
+        text, markup = self._build_detail_view(
+            torrent,
+            short_hash,
+            flt,
+            page,
+            is_admin,
+            live_remaining=_LIVE_DURATION_SEC,
+        )
+        target_msg_id = self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+        self._tg.answer_callback_query(cb_id, text=self._tr.t("live_started"))
+
+        started_incomplete = float(torrent.get("progress", 0.0)) < 1.0
+        stop_ev = threading.Event()
+        token = uuid.uuid4().hex[:8]
+        with self._lock:
+            self._live_tracks[chat_id] = {
+                "token": token,
+                "msg_id": target_msg_id,
+                "short_hash": short_hash,
+                "stop": stop_ev,
+            }
+
+        def _loop() -> None:
+            end_time = time.monotonic() + _LIVE_DURATION_SEC
+            try:
+                while not stop_ev.is_set() and not self._shutdown_event.is_set():
+                    if stop_ev.wait(_LIVE_INTERVAL_SEC):
+                        return
+                    if self._shutdown_event.is_set():
+                        return
+
+                    with self._lock:
+                        cur = self._live_tracks.get(chat_id)
+                        if not cur or cur["token"] != token:
+                            return
+                        if self._last_msg_id.get(chat_id, 0) > target_msg_id:
+                            return
+
+                    t = self._find_by_short_hash(short_hash)
+                    if t is None:
+                        return
+
+                    rem = int(round(end_time - time.monotonic()))
+                    state_now = str(t.get("state", ""))
+                    prog_now = float(t.get("progress", 0.0))
+                    auto_done = (
+                        rem <= 0
+                        or is_paused_state(state_now)
+                        or (started_incomplete and prog_now >= 1.0)
+                    )
+
+                    new_text, new_markup = self._build_detail_view(
+                        t,
+                        short_hash,
+                        flt,
+                        page,
+                        is_admin,
+                        live_remaining=None if auto_done else rem,
+                    )
+                    self._tg.edit_message_text(
+                        chat_id, target_msg_id, new_text, reply_markup=new_markup
+                    )
+                    if auto_done:
+                        return
+            except (TelegramError, QBittorrentError) as exc:
+                self._logger.debug("Live tracking ended for %s: %s", short_hash, exc)
+            finally:
+                with self._lock:
+                    cur = self._live_tracks.get(chat_id)
+                    if cur and cur["token"] == token:
+                        self._live_tracks.pop(chat_id, None)
+
+        threading.Thread(target=_loop, name="qbot-live", daemon=True).start()
+
     # =========================================================================
-    # SECICI DOSYA INDIRME
+    # SECICI DOSYA INDIRME (3 KADEMELI ONCELIK: ATLA / NORMAL / YUKSEK)
     # =========================================================================
 
     def _show_files(
@@ -1863,6 +2841,7 @@ class BotRouter:
                 page=fpage + 1,
                 pages=total_pages,
             ),
+            self._tr.t("files_prio_legend"),
             "",
         ]
 
@@ -1870,7 +2849,7 @@ class BotRouter:
         for pos, f in enumerate(chunk, start=start):
             file_idx = int(f.get("index", pos))
             prio = int(f.get("priority", 1))
-            icon = "✅" if prio > 0 else "⬜"
+            icon = _prio_icon(prio)
             raw_name = str(f.get("name", f"File {file_idx}")).split("/")[-1]
             size_lbl = format_size(f.get("size", 0))
             pct = float(f.get("progress", 0.0)) * 100.0
@@ -1957,9 +2936,17 @@ class BotRouter:
                 current_prio = int(f.get("priority", 1))
                 break
 
-        new_prio = 0 if current_prio > 0 else 1
+        if current_prio <= 0:
+            new_prio = 1
+            toast = self._tr.t("file_prio_on")
+        elif current_prio < 6:
+            new_prio = 6
+            toast = self._tr.t("file_prio_high")
+        else:
+            new_prio = 0
+            toast = self._tr.t("file_prio_off")
+
         self._qbt.set_file_priority(full_hash, [file_idx], new_prio)
-        toast = self._tr.t("file_prio_on" if new_prio > 0 else "file_prio_off")
         self._show_files(
             cb_id, chat_id, msg_id, short_hash, flt, page, fpage, is_admin=True, toast=toast
         )
@@ -2279,7 +3266,7 @@ class BotRouter:
             self._tr.t("deleted_files") if delete_files else self._tr.t("deleted_keep")
         )
         time.sleep(0.3)
-        text, markup = self._render_list(flt, page)
+        text, markup = self._render_list(flt, page, is_admin=True)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._tg.answer_callback_query(cb_id, text=toast)
 
@@ -2536,6 +3523,9 @@ class BotRouter:
             }
         )
         rows.append(bottom_row)
+        rows.append(
+            [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]
+        )
 
         message = "\n".join(lines)
         if len(message) > 4000:
@@ -2652,6 +3642,12 @@ class BotRouter:
                     "text": f"🔄 {self._tr.t('btn_refresh')}",
                     "callback_data": "sc:rf",
                 },
+            ],
+            [
+                {
+                    "text": f"🏠 {self._tr.t('btn_menu')}",
+                    "callback_data": "mn:home",
+                }
             ],
         ]
         return text, {"inline_keyboard": rows}
