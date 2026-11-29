@@ -14,15 +14,17 @@
     "default_save_path": ""
   },
   "bot": {
-    "language": "en",
-    "log_level": "INFO",
-    "log_to_file": false,
-    "log_file": "logs/qbot.log",
+    "language": "tr",
     "items_per_page": 5,
     "notify_on_complete": true,
     "notify_on_seed_target": true,
     "seed_target_hours": 150,
-    "notify_interval": 30
+    "auto_pause_on_seed_target": false,
+    "tracker_list_url": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
+    "notify_interval": 30,
+    "log_level": "INFO",
+    "log_to_file": false,
+    "log_file": "logs/qbot.log"
   },
   "scheduler": {
     "enabled": false,
@@ -49,5 +51,22 @@
     "fail_threshold": 3,
     "alert_cooldown_min": 30,
     "restart_command": ""
+  },
+  "oom_guardian": {
+    "enabled": false,
+    "check_interval": 60,
+    "qbt_rss_limit_mb": 90,
+    "ram_warn_percent": 90,
+    "ram_warn_mb": 0,
+    "swap_warn_percent": 85,
+    "swap_warn_mb": 0,
+    "auto_restart_qbt": false,
+    "cooldown_min": 30
+  },
+  "digest": {
+    "enabled": false,
+    "frequency": "weekly",
+    "weekday": 6,
+    "time": "21:00"
   }
 }

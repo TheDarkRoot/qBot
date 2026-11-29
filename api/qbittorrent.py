@@ -114,7 +114,6 @@ class QBittorrentClient:
         return urllib.request.build_opener(*handlers)
 
     def get_connection_info(self) -> Dict[str, Any]:
-        """Return non-sensitive connection summary for settings display."""
         with self._lock:
             return {
                 "url": self._base_url,
@@ -128,7 +127,6 @@ class QBittorrentClient:
         username: Optional[str] = None,
         password: Optional[str] = None,
     ) -> str:
-        """Verify new WebUI credentials live; swap active session only if login succeeds."""
         with self._lock:
             new_url = (base_url if base_url is not None else self._base_url).strip().rstrip("/")
             new_user = username if username is not None else self._username
@@ -159,7 +157,6 @@ class QBittorrentClient:
 
     @property
     def is_v5(self) -> bool:
-        """qBittorrent v5.0+ uses WebAPI >= 2.11.0 (stop/start instead of pause/resume)."""
         if self._webapi_version is None:
             try:
                 ver_str = self.get_webapi_version()
@@ -187,7 +184,7 @@ class QBittorrentClient:
             headers = {
                 "Origin": self._base_url,
                 "Referer": f"{self._base_url}/",
-                "User-Agent": "qbot/2.4",
+                "User-Agent": "qbot/2.5",
             }
             body: Optional[bytes] = None
 
@@ -368,6 +365,10 @@ class QBittorrentClient:
     def get_categories(self) -> Dict[str, Any]:
         return self._get_json("/api/v2/torrents/categories") or {}
 
+    def get_tags(self) -> List[str]:
+        res = self._get_json("/api/v2/torrents/tags")
+        return [str(x) for x in res] if isinstance(res, list) else []
+
     # ---- Torrent Ekleme ----
 
     def _build_add_fields(
@@ -436,7 +437,7 @@ class QBittorrentClient:
         )
         return raw.decode("utf-8", errors="replace").strip() == "Ok."
 
-    # ---- Torrent Kontrol Aksiyonlari ----
+    # ---- Torrent Kontrol, Konum, Kategori/Etiket, Kuyruk ve Tracker Enjeksiyonu ----
 
     def pause_torrents(self, hashes: str | Iterable[str]) -> None:
         endpoint = "/api/v2/torrents/stop" if self.is_v5 else "/api/v2/torrents/pause"
@@ -473,6 +474,58 @@ class QBittorrentClient:
             data={"hashes": _join_hashes(hashes), "value": "true" if value else "false"},
         )
 
+    def set_location(self, hashes: str | Iterable[str], location: str) -> None:
+        self._request(
+            "POST",
+            "/api/v2/torrents/setLocation",
+            data={"hashes": _join_hashes(hashes), "location": location.strip()},
+        )
+
+    def set_category(self, hashes: str | Iterable[str], category: str) -> None:
+        self._request(
+            "POST",
+            "/api/v2/torrents/setCategory",
+            data={"hashes": _join_hashes(hashes), "category": category.strip()},
+        )
+
+    def add_tags(self, hashes: str | Iterable[str], tags: str | Iterable[str]) -> None:
+        tag_str = tags if isinstance(tags, str) else ",".join(str(t).strip() for t in tags if str(t).strip())
+        self._request(
+            "POST",
+            "/api/v2/torrents/addTags",
+            data={"hashes": _join_hashes(hashes), "tags": tag_str},
+        )
+
+    def remove_tags(self, hashes: str | Iterable[str], tags: str | Iterable[str]) -> None:
+        tag_str = tags if isinstance(tags, str) else ",".join(str(t).strip() for t in tags if str(t).strip())
+        self._request(
+            "POST",
+            "/api/v2/torrents/removeTags",
+            data={"hashes": _join_hashes(hashes), "tags": tag_str},
+        )
+
+    def top_priority(self, hashes: str | Iterable[str]) -> None:
+        self._request("POST", "/api/v2/torrents/topPrio", data={"hashes": _join_hashes(hashes)})
+
+    def bottom_priority(self, hashes: str | Iterable[str]) -> None:
+        self._request("POST", "/api/v2/torrents/bottomPrio", data={"hashes": _join_hashes(hashes)})
+
+    def increase_priority(self, hashes: str | Iterable[str]) -> None:
+        self._request("POST", "/api/v2/torrents/increasePrio", data={"hashes": _join_hashes(hashes)})
+
+    def decrease_priority(self, hashes: str | Iterable[str]) -> None:
+        self._request("POST", "/api/v2/torrents/decreasePrio", data={"hashes": _join_hashes(hashes)})
+
+    def add_trackers(self, torrent_hash: str, urls: Iterable[str]) -> None:
+        cleaned = [str(u).strip() for u in urls if str(u).strip()]
+        if not cleaned:
+            return
+        self._request(
+            "POST",
+            "/api/v2/torrents/addTrackers",
+            data={"hash": torrent_hash.strip(), "urls": "\n".join(cleaned)},
+        )
+
     def set_file_priority(
         self, torrent_hash: str, file_ids: Iterable[int], priority: int
     ) -> None:
@@ -501,7 +554,7 @@ class QBittorrentClient:
             data={"hashes": _join_hashes(hashes), "limit": max(0, int(limit_bytes_per_sec))},
         )
 
-    # ---- RSS Yonetimi ----
+    # ---- RSS Akislari ve Otomatik Indirme Kurallari ----
 
     def get_rss_items(self, with_data: bool = False) -> Dict[str, Any]:
         return (
@@ -517,3 +570,20 @@ class QBittorrentClient:
 
     def remove_rss_item(self, path: str) -> None:
         self._request("POST", "/api/v2/rss/removeItem", data={"path": path})
+
+    def get_rss_rules(self) -> Dict[str, Any]:
+        res = self._get_json("/api/v2/rss/rules")
+        return res if isinstance(res, dict) else {}
+
+    def set_rss_rule(self, rule_name: str, rule_def: Dict[str, Any]) -> None:
+        self._request(
+            "POST",
+            "/api/v2/rss/setRule",
+            data={
+                "ruleName": rule_name.strip(),
+                "ruleDef": json.dumps(rule_def, ensure_ascii=False),
+            },
+        )
+
+    def remove_rss_rule(self, rule_name: str) -> None:
+        self._request("POST", "/api/v2/rss/removeRule", data={"ruleName": rule_name.strip()})

@@ -18,11 +18,12 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import unquote_plus
 
 from api.qbittorrent import QBittorrentAuthError, QBittorrentClient, QBittorrentError
 from core.auth import AuthManager, Role
+from core.automation import AutomationService
 from core.bencode import BencodeError, parse_torrent_bytes
 from core.config import ConfigError, update_config_values
 from core.formatters import (
@@ -41,6 +42,7 @@ from core.i18n import Translator, get_language_label, is_supported_language
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
 from core.state import StateStore
+from handlers.v25_panels import V25Panels
 from monitor.health_watcher import HealthWatcher
 from monitor.maintenance import (
     build_export_backup,
@@ -239,7 +241,7 @@ def _get_free_bytes(path_str: str) -> Optional[int]:
 
 
 class BotRouter:
-    """Routes Telegram messages and inline callback queries to qBittorrent actions."""
+    """Routes Telegram messages and inline callback queries to qBittorrent & Entware actions."""
 
     def __init__(
         self,
@@ -258,11 +260,13 @@ class BotRouter:
         secrets: Optional[List[str]] = None,
         seed_target_hours: float = 150,
         watchdog_restart_cmd: str = "",
-        app_version: str = "2.4.1",
+        app_version: str = "2.5.0",
         github_repo: str = "TheDarkRoot/qBot",
         on_language_change: Optional[Callable[[], None]] = None,
         config_path: Optional[Path] = None,
         notifier: Optional[CompletionNotifier] = None,
+        cfg: Optional[Dict[str, Any]] = None,
+        automation: Optional[AutomationService] = None,
     ) -> None:
         self._tg = tg
         self._qbt = qbt
@@ -279,11 +283,13 @@ class BotRouter:
         self._secrets = list(secrets or [])
         self._seed_target_hours = max(0.0, float(seed_target_hours or 0.0))
         self._watchdog_restart_cmd = str(watchdog_restart_cmd or "").strip()
-        self._app_version = str(app_version or "2.4.1").lstrip("vV")
+        self._app_version = str(app_version or "2.5.0").lstrip("vV")
         self._github_repo = github_repo if _REPO_RE.match(github_repo or "") else "TheDarkRoot/qBot"
         self._on_language_change = on_language_change
         self._config_path = config_path
         self._notifier = notifier
+        self._cfg = cfg if isinstance(cfg, dict) else {}
+        self._automation = automation
         self._logger = logging.getLogger("qbot.router")
 
         self._lock = threading.RLock()
@@ -297,7 +303,8 @@ class BotRouter:
         self._last_msg_id: Dict[int, int] = {}
         self._hash_cache: Dict[str, str] = {}
         self._live_tracks: Dict[int, Dict[str, Any]] = {}
-        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="qbot-worker")
+        self._executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="qbot-worker")
+        self._v25 = V25Panels(self)
 
     def shutdown(self) -> None:
         self._shutdown_event.set()
@@ -409,6 +416,43 @@ class BotRouter:
                 return t
         return None
 
+    def send_pending_update_report(self, qbt_ver: str = "") -> None:
+        """Send a post-restart update completion report if /update triggered this restart."""
+        if self._state is None:
+            return
+        pending = self._state.get("pending_update_report")
+        if not isinstance(pending, dict):
+            return
+        self._state.set("pending_update_report", None)
+
+        chat_id = pending.get("chat_id")
+        if not isinstance(chat_id, int):
+            return
+
+        from_ver = str(pending.get("from_version") or "?").lstrip("vV")
+        to_ver = self._app_version
+        started_ts = float(pending.get("started_at") or time.time())
+        started_str = str(pending.get("started_str") or "—")
+        finished_str = datetime.now().strftime("%d.%m.%Y %H:%M:%S")
+        elapsed_sec = max(1, int(round(time.time() - started_ts)))
+        mins, secs = divmod(elapsed_sec, 60)
+        elapsed_str = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
+
+        text = self._tr.t(
+            "update_report_msg",
+            old_ver=f"v{escape_html(from_ver)}",
+            new_ver=f"v{escape_html(to_ver)}",
+            started=escape_html(started_str),
+            finished=escape_html(finished_str),
+            elapsed=elapsed_str,
+            qbt_ver=escape_html(qbt_ver or "—"),
+        )
+        mk = {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
+        try:
+            self._send_msg(chat_id, text, reply_markup=mk)
+        except TelegramError as exc:
+            self._logger.warning("Failed to send post-update report to %s: %s", chat_id, exc)
+
     def handle_update(self, update: Dict[str, Any]) -> None:
         if "message" in update:
             self._handle_message(update["message"])
@@ -416,15 +460,28 @@ class BotRouter:
             self._handle_callback(update["callback_query"])
 
     # =========================================================================
-    # BOT ICI AYARLAR & GUVENLIK (/settings)
+    # TAM KAPSAMLI BOT ICI AYARLAR (/settings)
     # =========================================================================
 
     def _render_settings_home(self) -> Tuple[str, Dict[str, Any]]:
         text = self._tr.t("settings_title", version=f"v{self._app_version}")
         rows = [
-            [{"text": f"🔐 {self._tr.t('settings_btn_security')}", "callback_data": "cf:sec"}],
-            [{"text": f"🛠 {self._tr.t('settings_btn_general')}", "callback_data": "cf:gen"}],
-            [{"text": f"🌐 {self._tr.t('menu_btn_lang')}", "callback_data": "ln:open"}],
+            [
+                {"text": f"🔐 {self._tr.t('settings_btn_security')}", "callback_data": "cf:sec"},
+                {"text": f"🛠 {self._tr.t('settings_btn_general')}", "callback_data": "cf:gen"},
+            ],
+            [
+                {"text": f"⏰ {self._tr.t('settings_btn_sched')}", "callback_data": "ss:m"},
+                {"text": f"🌡 {self._tr.t('settings_btn_monitor')}", "callback_data": "ms:m"},
+            ],
+            [
+                {"text": f"🛡 {self._tr.t('settings_btn_oom')}", "callback_data": "om:m"},
+                {"text": f"📊 {self._tr.t('settings_btn_digest')}", "callback_data": "dg:m"},
+            ],
+            [
+                {"text": f"👥 {self._tr.t('settings_btn_users')}", "callback_data": "us:m"},
+                {"text": f"🌐 {self._tr.t('menu_btn_lang')}", "callback_data": "ln:open"},
+            ],
             [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}],
         ]
         return text, {"inline_keyboard": rows}
@@ -462,16 +519,22 @@ class BotRouter:
             if self._seed_target_hours > 0
             else self._tr.t("off_label")
         )
+        ap_on = self._notifier.global_auto_pause if self._notifier is not None else False
+        ap_lbl = self._tr.t("on_label" if ap_on else "off_label")
         text = self._tr.t(
             "settings_gen_msg",
             save_path=save_lbl,
             seed_hours=seed_lbl,
             language=escape_html(self._tr.native_label),
         )
+        text += f"\n⏸ {self._tr.t('btn_set_autopause')}: <b>{ap_lbl}</b>"
         rows = [
             [
                 {"text": f"📁 {self._tr.t('btn_set_path')}", "callback_data": "cf:in:path"},
                 {"text": f"🏆 {self._tr.t('btn_set_seed')}", "callback_data": "cf:in:seed"},
+            ],
+            [
+                {"text": f"{'✅' if ap_on else '⬜'} {self._tr.t('btn_set_autopause')}: {ap_lbl}", "callback_data": "cf:ap"}
             ],
             [
                 {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"},
@@ -485,38 +548,37 @@ class BotRouter:
     ) -> None:
         sub = parts[1]
         if sub == "m":
-            with self._lock:
-                self._pending_inputs.pop(chat_id, None)
             text, markup = self._render_settings_home()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
             return
 
         if sub == "sec":
-            with self._lock:
-                self._pending_inputs.pop(chat_id, None)
             text, markup = self._render_settings_security()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
             return
 
         if sub == "gen":
-            with self._lock:
-                self._pending_inputs.pop(chat_id, None)
             text, markup = self._render_settings_general()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
             return
 
+        if sub == "ap":
+            if self._notifier is not None:
+                nv = not self._notifier.global_auto_pause
+                self._notifier.set_global_auto_pause(nv)
+                if self._config_path is not None:
+                    update_config_values(self._config_path, {("bot", "auto_pause_on_seed_target"): nv})
+                self._cfg.setdefault("bot", {})["auto_pause_on_seed_target"] = nv
+            text, markup = self._render_settings_general()
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("settings_saved"))
+            return
+
         if sub == "cx":
-            with self._lock:
-                prev = self._pending_inputs.pop(chat_id, None)
-            back_tab = "gen" if prev and prev.get("field") in ("path", "seed") else "sec"
-            text, markup = (
-                self._render_settings_general()
-                if back_tab == "gen"
-                else self._render_settings_security()
-            )
+            text, markup = self._render_settings_home()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id, text=self._tr.t("btn_cancel"))
             return
@@ -540,10 +602,12 @@ class BotRouter:
                     "user_id": user_id,
                     "field": field,
                     "msg_id": msg_id,
+                    "meta": {},
                     "created_at": time.monotonic(),
                 }
+            back_cb = "cf:gen" if field in ("path", "seed") else "cf:sec"
             text = self._tr.t(prompt_map[field])
-            markup = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": "cf:cx"}]]}
+            markup = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": back_cb}]]}
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
             return
@@ -553,7 +617,7 @@ class BotRouter:
     def _consume_pending_input(
         self, chat_id: int, user_id: int, user_msg_id: Any, text: str
     ) -> bool:
-        """Handle admin reply for an active settings input (auto-deletes sensitive messages)."""
+        """Handle admin reply for active settings or v2.5 panel inputs."""
         with self._lock:
             pending = self._pending_inputs.get(chat_id)
             if not pending or pending["user_id"] != user_id:
@@ -565,8 +629,8 @@ class BotRouter:
 
         field = str(pending["field"])
         panel_msg_id = int(pending["msg_id"])
+        meta = pending.get("meta") if isinstance(pending.get("meta"), dict) else {}
 
-        # Hassas girislerde kullanicinin mesajini sohbetten aninda sil
         if field in ("pass", "user", "url", "wd") and user_msg_id:
             try:
                 self._tg.delete_message(chat_id, int(user_msg_id))
@@ -574,6 +638,9 @@ class BotRouter:
                 pass
 
         val = text.strip()
+        if field.startswith("v25:"):
+            return self._v25.consume_input(chat_id, field, panel_msg_id, val, meta)
+
         if val.lower() in ("/cancel", "/iptal"):
             t_out, mk = (
                 self._render_settings_general()
@@ -590,20 +657,24 @@ class BotRouter:
                     self._secrets.append(val)
                 if self._config_path is not None:
                     update_config_values(self._config_path, {("qbittorrent", "password"): val})
+                self._cfg.setdefault("qbittorrent", {})["password"] = val
                 banner = self._tr.t("settings_saved_qbt", ver=escape_html(ver))
                 t_out, mk = self._render_settings_security()
             elif field == "user":
                 ver = self._qbt.test_and_update_credentials(username=val)
                 if self._config_path is not None:
                     update_config_values(self._config_path, {("qbittorrent", "username"): val})
+                self._cfg.setdefault("qbittorrent", {})["username"] = val
                 banner = self._tr.t("settings_saved_qbt", ver=escape_html(ver))
                 t_out, mk = self._render_settings_security()
             elif field == "url":
                 if not (val.startswith("http://") or val.startswith("https://")):
                     raise ValueError("URL must start with http:// or https://")
-                ver = self._qbt.test_and_update_credentials(base_url=val.rstrip("/"))
+                clean_url = val.rstrip("/")
+                ver = self._qbt.test_and_update_credentials(base_url=clean_url)
                 if self._config_path is not None:
-                    update_config_values(self._config_path, {("qbittorrent", "url"): val.rstrip("/")})
+                    update_config_values(self._config_path, {("qbittorrent", "url"): clean_url})
+                self._cfg.setdefault("qbittorrent", {})["url"] = clean_url
                 banner = self._tr.t("settings_saved_qbt", ver=escape_html(ver))
                 t_out, mk = self._render_settings_security()
             elif field == "wd":
@@ -611,15 +682,21 @@ class BotRouter:
                 self._watchdog_restart_cmd = cleaned_wd
                 if self._notifier is not None:
                     self._notifier.set_watchdog_restart_cmd(cleaned_wd)
+                if self._automation is not None:
+                    self._automation.set_watchdog_restart_cmd(cleaned_wd)
                 if self._config_path is not None:
                     update_config_values(self._config_path, {("watchdog", "restart_command"): cleaned_wd})
+                self._cfg.setdefault("watchdog", {})["restart_command"] = cleaned_wd
                 banner = self._tr.t("settings_saved")
                 t_out, mk = self._render_settings_security()
             elif field == "path":
                 cleaned_path = "" if val in ("-", "none", "default") else val
                 self._default_save_path = cleaned_path
+                if self._automation is not None:
+                    self._automation.set_default_save_path(cleaned_path)
                 if self._config_path is not None:
                     update_config_values(self._config_path, {("qbittorrent", "default_save_path"): cleaned_path})
+                self._cfg.setdefault("qbittorrent", {})["default_save_path"] = cleaned_path
                 banner = self._tr.t("settings_saved")
                 t_out, mk = self._render_settings_general()
             elif field == "seed":
@@ -637,6 +714,7 @@ class BotRouter:
                             ("bot", "notify_on_seed_target"): hours > 0,
                         },
                     )
+                self._cfg.setdefault("bot", {})["seed_target_hours"] = hours
                 banner = self._tr.t("settings_saved")
                 t_out, mk = self._render_settings_general()
             else:
@@ -728,7 +806,7 @@ class BotRouter:
         self._tg.answer_callback_query(cb_id)
 
     # =========================================================================
-    # HIZLI ARAMA (/find) & GITHUB GUNCELLEME (/update)
+    # HIZLI ARAMA (/find) & GITHUB GUNCELLEME (/update + RAPORLU YENIDEN BASLATMA)
     # =========================================================================
 
     def _run_find_command(self, chat_id: int, query: str) -> None:
@@ -846,6 +924,16 @@ class BotRouter:
         if not _ENTWARE_INIT_SCRIPT.exists():
             self._update_msg(chat_id, msg_id, self._tr.t("update_unsupported"))
             return
+        if self._state is not None:
+            self._state.set(
+                "pending_update_report",
+                {
+                    "chat_id": int(chat_id),
+                    "from_version": self._app_version,
+                    "started_at": time.time(),
+                    "started_str": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
+                },
+            )
         self._update_msg(chat_id, msg_id, self._tr.t("update_running"))
         script = (
             "sleep 2; export SSL_CERT_FILE=/opt/etc/ssl/certs/ca-certificates.crt; "
@@ -855,6 +943,8 @@ class BotRouter:
         try:
             subprocess.Popen(["sh", "-c", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError as exc:
+            if self._state is not None:
+                self._state.set("pending_update_report", None)
             self._send_msg(chat_id, self._tr.t("api_error", error=escape_html(str(exc))))
 
     # =========================================================================
@@ -907,7 +997,7 @@ class BotRouter:
             self._open_preadd_for_links(chat_id, int(user_id), links)
 
     def _send_sysinfo_bg(self, chat_id: int, tab: str) -> None:
-        text, markup = self._render_sysinfo(tab=tab)
+        text, markup = self._render_sysinfo(tab=tab, chat_id=chat_id)
         self._send_msg(chat_id, text, reply_markup=markup)
 
     def _dispatch_command(self, chat_id: int, user_id: int, role: Role, cmd: str, arg: str) -> None:
@@ -957,6 +1047,28 @@ class BotRouter:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 text, markup = self._render_settings_home()
+                self._send_msg(chat_id, text, reply_markup=markup)
+            elif cmd in ("/services", "/servisler"):
+                if not is_admin:
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
+                    return
+                self._run_bg(self._v25.send_services_bg, chat_id, None, None)
+            elif cmd == "/opkg":
+                if not is_admin:
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
+                    return
+                self._run_bg(self._v25.send_opkg_check_bg, chat_id, None, None)
+            elif cmd == "/oom":
+                if not is_admin:
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
+                    return
+                text, markup = self._v25.render_oom_panel()
+                self._send_msg(chat_id, text, reply_markup=markup)
+            elif cmd in ("/digest", "/ozet"):
+                if not is_admin:
+                    self._send_msg(chat_id, self._tr.t("admin_only"))
+                    return
+                text, markup = self._v25.render_digest_panel()
                 self._send_msg(chat_id, text, reply_markup=markup)
             elif cmd in ("/lang", "/language"):
                 if not is_admin:
@@ -1076,7 +1188,9 @@ class BotRouter:
             rows.extend(
                 [
                     [{"text": f"⚡ {self._tr.t('btn_speed')}", "callback_data": "sp:m"}, {"text": f"⏰ {self._tr.t('menu_btn_schedule')}", "callback_data": "sc:rf"}],
-                    [{"text": f"🖥 {self._tr.t('menu_btn_sysinfo')}", "callback_data": "sy:sum"}, {"text": f"⚙️ {self._tr.t('btn_batch')}", "callback_data": "ba:m:all:0"}],
+                    [{"text": f"🖥 {self._tr.t('menu_btn_sysinfo')}", "callback_data": "sy:sum"}, {"text": f"📡 {self._tr.t('menu_btn_rss')}", "callback_data": "rs:fd"}],
+                    [{"text": f"🧩 {self._tr.t('menu_btn_services')}", "callback_data": "sv:ls"}, {"text": f"📦 {self._tr.t('menu_btn_opkg')}", "callback_data": "op:ck"}],
+                    [{"text": f"🛡 {self._tr.t('menu_btn_oom')}", "callback_data": "om:m"}, {"text": f"📈 {self._tr.t('menu_btn_digest')}", "callback_data": "dg:m"}],
                     [{"text": f"💾 {self._tr.t('menu_btn_export')}", "callback_data": "mn:ex"}, {"text": f"📜 {self._tr.t('menu_btn_logs')}", "callback_data": "lg:qbot"}],
                     [{"text": f"🧹 {self._tr.t('menu_btn_cleanup')}", "callback_data": "cl:sc"}, {"text": f"⬆️ {self._tr.t('menu_btn_update')}", "callback_data": "up:ck"}],
                     [{"text": f"⚙️ {self._tr.t('menu_btn_settings')}", "callback_data": "cf:m"}, {"text": f"🌐 {self._tr.t('menu_btn_lang')}", "callback_data": "ln:open"}],
@@ -1575,11 +1689,13 @@ class BotRouter:
 
         if kind != "lv":
             self._stop_live_track(chat_id)
-        if kind != "cf":
-            with self._lock:
-                self._pending_inputs.pop(chat_id, None)
+        with self._lock:
+            self._pending_inputs.pop(chat_id, None)
 
         try:
+            if self._v25.handle_callback(kind, cb_id, chat_id, msg_id, int(user_id), parts, is_admin):
+                return
+
             if kind == "cf" and len(parts) >= 2:
                 if not is_admin:
                     self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
@@ -2063,6 +2179,7 @@ class BotRouter:
 
     def _build_detail_view(self, torrent: Dict[str, Any], short_hash: str, flt: str, page: int, is_admin: bool, live_remaining: Optional[int] = None) -> Tuple[str, Dict[str, Any]]:
         state, progress = str(torrent.get("state", "")), float(torrent.get("progress", 0.0))
+        full_hash = str(torrent.get("hash", ""))
         text = self._tr.t(
             "detail_msg", name=escape_html(str(torrent.get("name", "Unknown"))), state=format_state(state), bar=_colored_torrent_bar(progress, state, 10),
             progress=f"{progress * 100.0:.1f}", downloaded=format_size(torrent.get("completed", 0)), size=format_size(torrent.get("size", 0)),
@@ -2074,7 +2191,8 @@ class BotRouter:
         sd_str = _format_hours_duration(st)
         if self._seed_target_hours > 0:
             tl = str(int(self._seed_target_hours)) if self._seed_target_hours.is_integer() else f"{self._seed_target_hours:.1f}"
-            sd_disp = f"{'✅ ' if (progress >= 0.9999 and st >= int(round(self._seed_target_hours * 3600))) else ''}{sd_str} / {tl}h"
+            ap_tag = " [⏸ Auto]" if (self._notifier is not None and self._notifier.is_auto_pause_enabled(full_hash)) else ""
+            sd_disp = f"{'✅ ' if (progress >= 0.9999 and st >= int(round(self._seed_target_hours * 3600))) else ''}{sd_str} / {tl}h{ap_tag}"
         else:
             sd_disp = sd_str
         tl_lines = [
@@ -2091,7 +2209,13 @@ class BotRouter:
         if is_admin:
             pb = {"text": f"▶️ {self._tr.t('btn_resume')}", "callback_data": f"ac:rs:{short_hash}:{flt}:{page}"} if is_paused_state(state) else {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"ac:ps:{short_hash}:{flt}:{page}"}
             fb = {"text": f"🔄 {self._tr.t('btn_normal_mode')}", "callback_data": f"ac:nf:{short_hash}:{flt}:{page}"} if _is_forced_state(torrent) else {"text": f"⚡ {self._tr.t('btn_force')}", "callback_data": f"ac:fs:{short_hash}:{flt}:{page}"}
-            rows.extend([[pb, fb], [{"text": f"🔍 {self._tr.t('btn_recheck')}", "callback_data": f"ac:rc:{short_hash}:{flt}:{page}"}, {"text": f"🎚 {self._tr.t('btn_limit')}", "callback_data": f"tl:{short_hash}:{flt}:{page}"}]])
+            rows.extend(
+                [
+                    [pb, fb],
+                    [{"text": f"🔍 {self._tr.t('btn_recheck')}", "callback_data": f"ac:rc:{short_hash}:{flt}:{page}"}, {"text": f"🎚 {self._tr.t('btn_limit')}", "callback_data": f"tl:{short_hash}:{flt}:{page}"}],
+                    [{"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"}],
+                ]
+            )
         lb = {"text": f"⏹ {self._tr.t('btn_live_stop')}", "callback_data": f"lv:off:{short_hash}:{flt}:{page}"} if live_remaining is not None else {"text": f"📡 {self._tr.t('btn_live_start')}", "callback_data": f"lv:on:{short_hash}:{flt}:{page}"}
         rows.append([lb, {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"ac:dl:{short_hash}:{flt}:{page}"}] if is_admin else [lb])
         rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}])
@@ -2224,7 +2348,16 @@ class BotRouter:
                 lines.append(f"• <code>{safe_tracker_host(str(trk.get('url', '')))}</code>\n  {format_tracker_status(int(trk.get('status', 0)))} | S: <b>{s if s >= 0 else '—'}</b> • P: <b>{p if p >= 0 else '—'}</b>")
                 if str(trk.get("msg", "")).strip():
                     lines.append(f"  <i>{escape_html(truncate(str(trk['msg']).strip(), 60))}</i>")
-        rows: List[List[Dict[str, str]]] = [[{"text": f"📡 {self._tr.t('btn_reannounce')}", "callback_data": f"ac:ra:{short_hash}:{flt}:{page}"}]] if is_admin else []
+        rows: List[List[Dict[str, str]]] = (
+            [
+                [
+                    {"text": f"📡 {self._tr.t('btn_reannounce')}", "callback_data": f"ac:ra:{short_hash}:{flt}:{page}"},
+                    {"text": f"➕ {self._tr.t('btn_tm_inject_trk')}", "callback_data": f"tm:tk:{short_hash}:{flt}:{page}"},
+                ]
+            ]
+            if is_admin
+            else []
+        )
         rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"tr:{short_hash}:{flt}:{page}"}])
         self._update_msg(chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
         self._tg.answer_callback_query(cb_id)
@@ -2300,22 +2433,26 @@ class BotRouter:
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._tg.answer_callback_query(cb_id, text=self._tr.t("deleted_files" if df else "deleted_keep"))
 
-    def _render_sysinfo(self, tab: str = "sum") -> Tuple[str, Dict[str, Any]]:
+    def _render_sysinfo(self, tab: str = "sum", chat_id: int = 0) -> Tuple[str, Dict[str, Any]]:
         snap = collect_system_snapshot(disk_paths=self._disk_paths, smart_devices=self._smart_devices, preferred_save_path=self._default_save_path, skip_standby=False)
         lines: List[str] = []
+        disk_action_rows: List[List[Dict[str, str]]] = []
         if tab == "dsk":
             lines.append(self._tr.t("sysinfo_disks_title"))
             sl = snap.get("smart") or []
             if not sl:
                 lines.extend(["", self._tr.t("sysinfo_no_disks")])
             else:
-                for s in sl:
+                devs: List[str] = []
+                for idx, s in enumerate(sl):
+                    dev_path = str(s.get("device") or "")
+                    devs.append(dev_path)
                     mt = s.get("media_type") or ""
                     ic = "💿" if mt == "HDD" else ("💽" if mt == "SSD" else "🔌")
                     ml = "HDD" if mt == "HDD" else ("SSD" if mt == "SSD" else (self._tr.t("sysinfo_media_usb") if mt == "USB_FLASH" else ""))
                     tp = [p for p in (s.get("vendor", "").strip(), s.get("model", "").strip()) if p and (not s.get("model") or p.lower() not in s["model"].lower() or p == s["model"].strip())]
                     mb = [b for b in (ml, f"{s['rpm']} RPM" if s.get("rpm") else "") if b]
-                    lines.append(f"\n{ic} <code>{escape_html(s['device'])}</code> — <b>{escape_html(truncate(' '.join(tp) if tp else 'Disk', 28))}</b>{escape_html(f' ({' • '.join(mb)})' if mb else '')}")
+                    lines.append(f"\n{ic} <code>{escape_html(dev_path)}</code> — <b>{escape_html(truncate(' '.join(tp) if tp else 'Disk', 28))}</b>{escape_html(f' ({' • '.join(mb)})' if mb else '')}")
                     fw = f" | FW: <code>{escape_html(s['firmware'])}</code>" if s.get("firmware") else ""
                     lines.append(f"   • {self._tr.t('sysinfo_serial')}: <code>{escape_html(s['serial']) if s.get('serial') else '—'}</code>{fw}")
                     meta = [x for x in (f"{self._tr.t('sysinfo_conn')}: {escape_html(s['usb_speed'])}" if s.get("usb_speed") else "", f"{self._tr.t('sysinfo_cap')}: <b>{format_size(s['physical_bytes'])}</b>" if s.get("physical_bytes", 0) > 0 else "") if x]
@@ -2336,8 +2473,18 @@ class BotRouter:
                             lines.append("   • " + " | ".join(ub))
                         if any(s.get(k) is not None for k in ("reallocated", "pending", "uncorrectable", "crc_errors")):
                             lines.append("   • " + self._tr.t("sysinfo_sectors", reall=s.get("reallocated", 0), pend=s.get("pending", 0), uncorr=s.get("uncorrectable", 0), crc=s.get("crc_errors", 0)))
+                        if idx < 6 and dev_path:
+                            dshort = dev_path.split("/")[-1]
+                            disk_action_rows.append(
+                                [
+                                    {"text": f"🩺 {self._tr.t('btn_smart_test')} ({dshort})", "callback_data": f"sm:st:{idx}"},
+                                    {"text": f"💤 {self._tr.t('btn_disk_standby')} ({dshort})", "callback_data": f"sm:sp:{idx}"},
+                                ]
+                            )
                     else:
                         lines.append(f"   • {self._tr.t('sysinfo_smart_unsupported')}")
+                if chat_id:
+                    self._v25.set_smart_devices_cache(chat_id, devs)
         else:
             lines.extend([self._tr.t("sysinfo_header", os_name=escape_html(snap["os_name"]), uptime=_format_duration(snap["uptime_sec"]), load=escape_html(snap["load"])), ""])
             if snap.get("thermals"):
@@ -2364,6 +2511,7 @@ class BotRouter:
                     lines.append(self._tr.t("sysinfo_dev_line", dev=escape_html(str(d.get("device") or "—")), fs=escape_html(str(d.get("fstype") or "—")), total=format_size(d["total"])))
                     lines.append(self._tr.t("sysinfo_usage_line", used=format_size(d["used"]), used_pct=f"{d['used_pct']:.1f}", free=format_size(d["free"]), free_pct=f"{d['free_pct']:.1f}"))
         rows: List[List[Dict[str, str]]] = [[{"text": f"{'• ' if tab == 'sum' else ''}📊 {self._tr.t('sysinfo_tab_summary')}", "callback_data": "sy:sum"}, {"text": f"{'• ' if tab == 'dsk' else ''}🩺 {self._tr.t('sysinfo_tab_disks')}", "callback_data": "sy:dsk"}]]
+        rows.extend(disk_action_rows)
         br: List[Dict[str, str]] = []
         if self._watcher is not None:
             br.append({"text": f"{'🔔' if self._watcher.enabled else '🔕'} {self._tr.t('btn_alerts')}: {self._tr.t('on_label' if self._watcher.enabled else 'off_label')}", "callback_data": f"sy:tg:{tab}"})
@@ -2384,24 +2532,21 @@ class BotRouter:
                 toast = self._tr.t("alerts_toggled_on" if ns else "alerts_toggled_off")
         elif parts[1] in ("sum", "dsk"):
             tab = parts[1]
-        text, markup = self._render_sysinfo(tab=tab)
+        text, markup = self._render_sysinfo(tab=tab, chat_id=chat_id)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._tg.answer_callback_query(cb_id, text=toast)
 
     def _handle_rss_command(self, chat_id: int, arg: str) -> None:
         if not arg:
-            items = self._qbt.get_rss_items(with_data=False)
-            if not items:
-                self._send_msg(chat_id, self._tr.t("rss_empty"))
-                return
-            lines = [self._tr.t("rss_header", count=len(items)), ""]
-            for n, info in list(items.items())[:15]:
-                lines.append(f"• <b>{escape_html(truncate(str(n), 36))}</b>\n  <code>{escape_html(truncate(str(info['url']), 48))}</code>" if isinstance(info, dict) and "url" in info else f"📁 <b>{escape_html(truncate(str(n), 36))}</b>")
-            self._send_msg(chat_id, "\n".join(lines))
+            text, markup = self._v25.render_rss_panel(chat_id, tab="feeds")
+            self._send_msg(chat_id, text, reply_markup=markup)
             return
         pts = arg.split(maxsplit=1)
         sub, rest = pts[0].lower(), (pts[1].strip() if len(pts) > 1 else "")
-        if sub == "add" and rest:
+        if sub == "rules":
+            text, markup = self._v25.render_rss_panel(chat_id, tab="rules")
+            self._send_msg(chat_id, text, reply_markup=markup)
+        elif sub == "add" and rest:
             ap = rest.split()
             if not (ap[0].startswith("http://") or ap[0].startswith("https://")):
                 self._send_msg(chat_id, self._tr.t("rss_usage"))
@@ -2411,6 +2556,12 @@ class BotRouter:
         elif sub in ("del", "remove") and rest:
             self._qbt.remove_rss_item(rest)
             self._send_msg(chat_id, self._tr.t("rss_removed", name=escape_html(rest)))
+        elif sub == "rule" and rest:
+            try:
+                rname = self._v25.create_rss_rule_from_line(rest)
+                self._send_msg(chat_id, self._tr.t("rss_rule_added", name=escape_html(rname)))
+            except ValueError as exc:
+                self._send_msg(chat_id, self._tr.t("settings_save_fail", error=escape_html(str(exc))))
         else:
             self._send_msg(chat_id, self._tr.t("rss_usage"))
 
@@ -2426,8 +2577,8 @@ class BotRouter:
         )
         rows = [
             [{"text": f"{'⏸' if info['enabled'] else '▶️'} {self._tr.t('btn_sched_toggle')}: {sl}", "callback_data": "sc:tg"}],
-            [{"text": f"⚡ {self._tr.t('btn_sched_apply')}", "callback_data": "sc:ap"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "sc:rf"}],
-            [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}],
+            [{"text": f"⚡ {self._tr.t('btn_sched_apply')}", "callback_data": "sc:ap"}, {"text": f"⚙️ {self._tr.t('menu_btn_settings')}", "callback_data": "ss:m"}],
+            [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "sc:rf"}],
         ]
         return text, {"inline_keyboard": rows}
 

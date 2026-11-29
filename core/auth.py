@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import threading
 import time
 from enum import Enum
-from typing import Dict, Iterable, Optional
+from typing import Dict, Iterable, List, Set
 
 
 class Role(Enum):
@@ -12,54 +13,64 @@ class Role(Enum):
 
 
 class AuthManager:
-    """Role-based access control with anti-spam throttling for unauthorized IDs."""
-
-    _MAX_TRACKED_UNAUTH = 500
+    """Thread-safe role-based access manager with live user_ids updates and flood throttling."""
 
     def __init__(
         self,
         admin_ids: Iterable[int],
         user_ids: Iterable[int] = (),
-        unauth_cooldown_sec: int = 60,
+        unauth_cooldown_sec: int = 300,
     ) -> None:
-        self._admins = frozenset(int(uid) for uid in admin_ids)
-        self._users = frozenset(int(uid) for uid in user_ids) - self._admins
-        self._cooldown = max(5, int(unauth_cooldown_sec))
-        self._unauth_seen: Dict[int, float] = {}
+        self._lock = threading.RLock()
+        self._admins: Set[int] = {int(uid) for uid in admin_ids}
+        self._users: Set[int] = {int(uid) for uid in user_ids} - self._admins
+        self._cooldown = max(30, int(unauth_cooldown_sec))
+        self._unauth_last: Dict[int, float] = {}
 
-    def get_role(self, user_id: Optional[int]) -> Role:
-        if user_id is None:
+    def get_role(self, user_id: int) -> Role:
+        uid = int(user_id)
+        with self._lock:
+            if uid in self._admins:
+                return Role.ADMIN
+            if uid in self._users:
+                return Role.USER
             return Role.UNAUTHORIZED
-        if user_id in self._admins:
-            return Role.ADMIN
-        if user_id in self._users:
-            return Role.USER
-        return Role.UNAUTHORIZED
 
-    def is_authorized(self, user_id: Optional[int]) -> bool:
-        return self.get_role(user_id) is not Role.UNAUTHORIZED
+    def list_admins(self) -> List[int]:
+        with self._lock:
+            return sorted(self._admins)
 
-    def is_admin(self, user_id: Optional[int]) -> bool:
-        return self.get_role(user_id) is Role.ADMIN
+    def list_users(self) -> List[int]:
+        with self._lock:
+            return sorted(self._users)
+
+    def add_user(self, user_id: int) -> bool:
+        uid = int(user_id)
+        with self._lock:
+            if uid in self._admins or uid in self._users:
+                return False
+            self._users.add(uid)
+            return True
+
+    def remove_user(self, user_id: int) -> bool:
+        uid = int(user_id)
+        with self._lock:
+            if uid not in self._users:
+                return False
+            self._users.discard(uid)
+            return True
 
     def should_notify_unauthorized(self, user_id: int) -> bool:
-        """Throttle unauthorized warnings/replies to prevent log and API flooding."""
+        uid = int(user_id)
         now = time.monotonic()
-        # Router RAM korumasi: yetkisiz kayit tablosu asiri buyurse temizle
-        if len(self._unauth_seen) >= self._MAX_TRACKED_UNAUTH:
-            expired = [
-                uid
-                for uid, ts in self._unauth_seen.items()
-                if (now - ts) >= self._cooldown
-            ]
-            for uid in expired:
-                del self._unauth_seen[uid]
-            if len(self._unauth_seen) >= self._MAX_TRACKED_UNAUTH:
-                self._unauth_seen.clear()
-
-        last_seen = self._unauth_seen.get(user_id)
-        if last_seen is not None and (now - last_seen) < self._cooldown:
-            return False
-
-        self._unauth_seen[user_id] = now
-        return True
+        with self._lock:
+            if len(self._unauth_last) > 200:
+                cutoff = now - self._cooldown
+                self._unauth_last = {
+                    k: ts for k, ts in self._unauth_last.items() if ts > cutoff
+                }
+            last = self._unauth_last.get(uid, 0.0)
+            if (now - last) < self._cooldown:
+                return False
+            self._unauth_last[uid] = now
+            return True

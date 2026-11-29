@@ -64,6 +64,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "notify_on_complete": True,
         "notify_on_seed_target": True,
         "seed_target_hours": 150,
+        "auto_pause_on_seed_target": False,
+        "tracker_list_url": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
         "notify_interval": 30,
         "log_level": "INFO",
         "log_to_file": False,
@@ -94,6 +96,23 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "fail_threshold": 3,
         "alert_cooldown_min": 30,
         "restart_command": "",
+    },
+    "oom_guardian": {
+        "enabled": False,
+        "check_interval": 60,
+        "qbt_rss_limit_mb": 90,
+        "ram_warn_percent": 90,
+        "ram_warn_mb": 0,
+        "swap_warn_percent": 85,
+        "swap_warn_mb": 0,
+        "auto_restart_qbt": False,
+        "cooldown_min": 30,
+    },
+    "digest": {
+        "enabled": False,
+        "frequency": "weekly",
+        "weekday": 6,
+        "time": "21:00",
     },
 }
 

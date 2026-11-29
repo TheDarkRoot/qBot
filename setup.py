@@ -344,7 +344,7 @@ def _start_entware_service() -> None:
 
 def run_wizard(config_path: Path) -> int:
     print("==========================================")
-    print("   qBot v2.4.1 — Interaktif Kurulum")
+    print("   qBot v2.5.0 — Interaktif Kurulum")
     print("==========================================")
     print(f"Hedef yapilandirma: {config_path}")
 

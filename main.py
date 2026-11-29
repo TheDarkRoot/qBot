@@ -14,6 +14,7 @@ from api.qbittorrent import (
     QBittorrentError,
 )
 from core.auth import AuthManager
+from core.automation import AutomationService
 from core.config import ConfigError, load_config
 from core.i18n import Translator, is_supported_language
 from core.logger import setup_logger
@@ -30,7 +31,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.5.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -50,13 +51,17 @@ def _register_commands(tg: TelegramClient, tr: Translator) -> None:
             {"command": "turtle", "description": tr.t("cmd_turtle")},
             {"command": "schedule", "description": tr.t("cmd_schedule")},
             {"command": "sysinfo", "description": tr.t("cmd_sysinfo")},
+            {"command": "services", "description": tr.t("cmd_services")},
+            {"command": "opkg", "description": tr.t("cmd_opkg")},
+            {"command": "oom", "description": tr.t("cmd_oom")},
+            {"command": "digest", "description": tr.t("cmd_digest")},
+            {"command": "rss", "description": tr.t("cmd_rss")},
             {"command": "export", "description": tr.t("cmd_export")},
             {"command": "logs", "description": tr.t("cmd_logs")},
             {"command": "cleanup", "description": tr.t("cmd_cleanup")},
             {"command": "settings", "description": tr.t("cmd_settings")},
             {"command": "lang", "description": tr.t("cmd_lang")},
             {"command": "update", "description": tr.t("cmd_update")},
-            {"command": "rss", "description": tr.t("cmd_rss")},
             {"command": "help", "description": tr.t("cmd_help")},
             {"command": "start", "description": tr.t("cmd_start")},
         ]
@@ -207,7 +212,26 @@ def main() -> int:
 
     bot_cfg = cfg["bot"]
     wd_cfg = dict(cfg.get("watchdog", {}))
+    wd_restart_cmd = str(wd_cfg.get("restart_command") or "").strip()
+
+    automation = AutomationService(
+        qbt=qbt,
+        tg=tg,
+        translator=tr,
+        notify_chat_ids=cfg["telegram"]["admin_ids"],
+        stop_event=stop_event,
+        state=state,
+        oom_cfg=cfg.get("oom_guardian", {}),
+        digest_cfg=cfg.get("digest", {}),
+        watchdog_restart_cmd=wd_restart_cmd,
+        disk_paths=mon_cfg.get("disk_paths", []),
+        smart_devices=mon_cfg.get("smart_devices", ["auto"]),
+        default_save_path=qbt_cfg.get("default_save_path", ""),
+    )
+    automation.start()
+
     seed_target_hours = float(bot_cfg.get("seed_target_hours", 150))
+    auto_pause_seed = bool(bot_cfg.get("auto_pause_on_seed_target", False))
 
     notifier: Optional[CompletionNotifier] = None
     notify_complete = bool(bot_cfg.get("notify_on_complete", True))
@@ -224,8 +248,10 @@ def main() -> int:
             notify_on_complete=notify_complete,
             notify_on_seed_target=notify_seed,
             seed_target_hours=seed_target_hours,
+            auto_pause_on_seed_target=auto_pause_seed,
             state=state,
             watchdog_cfg=wd_cfg,
+            on_seed_target_reached=lambda _item: automation.record_seed_target_hit(),
         )
 
     def _on_language_changed() -> None:
@@ -249,16 +275,20 @@ def main() -> int:
         log_file=log_file,
         secrets=secrets,
         seed_target_hours=seed_target_hours,
-        watchdog_restart_cmd=str(wd_cfg.get("restart_command") or "").strip(),
+        watchdog_restart_cmd=wd_restart_cmd,
         app_version=APP_VERSION,
         github_repo=GITHUB_REPO,
         on_language_change=_on_language_changed,
         config_path=config_path,
         notifier=notifier,
+        cfg=cfg,
+        automation=automation,
     )
 
     if notifier is not None:
         notifier.start()
+
+    router.send_pending_update_report(qbt_ver=qbt_ver)
 
     if not state.get_bool("language_selected", False):
         router.send_initial_language_prompt(cfg["telegram"]["admin_ids"])
@@ -313,6 +343,7 @@ def main() -> int:
     router.shutdown()
     if notifier is not None:
         notifier.join(timeout=5.0)
+    automation.join(timeout=5.0)
     watcher.join(timeout=5.0)
     scheduler.join(timeout=5.0)
     logger.info("qbot stopped cleanly.")
