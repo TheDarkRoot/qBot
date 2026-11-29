@@ -14,7 +14,7 @@
 # Description
 
 - Lightweight, zero-dependency Telegram control bot for managing **qBittorrent** and **Entware** remotely via WebUI API v2, optimized for 24/7 operation on memory-constrained devices such as **Keenetic (Entware)**, **OpenWrt**, **Raspberry Pi**, and standard **Linux / Windows** hosts.
-- Built using **Python 3 standard library only** (no `pip` packages required) with an ultra-low RAM footprint, thread-safe background workers, atomic persistence, interactive `setup.py` wizard, zero-SSH `/settings` administration, and full 9-language localization.
+- Built using **Python 3 standard library only** (no `pip` packages required) with an ultra-low RAM footprint, thread-safe background workers, atomic persistence, interactive `setup.py` wizard, categorized zero-SSH `/settings` administration, and full 9-language localization (**410 synchronized keys per language**).
 - Developer of this software: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Official social media accounts: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
 
@@ -30,25 +30,29 @@
 ```
 [01] > Zero third-party dependencies — runs purely on Python 3 standard library with minimal RAM usage.
 [02] > Interactive setup.py wizard: auto-detects Admin ID, qBittorrent port/username/save path & Watchdog command.
-[03] > Full-coverage in-bot /settings: Security (auto-deleted password/URL/user + live login test), General, Scheduler limits/hours, Health thresholds, OOM Guardian, Digest schedule & Read-Only User ID management.
-[04] > Pre-add wizard for magnet links, .torrent files & URLs: category, sequential mode, free-space & duplicate checks, selective file/folder picker & Video-Only / Skip-Junk filters.
-[05] > Deep Torrent Management: per-torrent Seed Target Auto-Pause toggle, Move Location (setLocation), post-add Category & Tag editor, Queue priority (Top/Up/Down/Bottom) & 1-tap Public Tracker injection.
-[06] > Interactive torrent controls: state-colored progress bars, Pause/Resume, Force Start <-> Normal, Recheck, Live Tracking (8s auto-refresh), 3-level file priority & double-confirm Delete.
-[07] > Automated completion & persistent 150-hour Seed Target (Hit & Run) alerts with optional per-torrent/global Auto-Pause & quick inline actions.
-[08] > Interactive RSS Manager (/rss): manage RSS feeds and create/toggle/delete qBittorrent RSS auto-downloading rules directly from Telegram.
-[09] > Entware Service Manager (/services): inspect live status and Start/Stop/Restart any /opt/etc/init.d/S* service remotely.
-[10] > Entware Package Updater (/opkg): check opkg list-upgradable, run 1-tap opkg upgrade & receive a full old -> new version report.
-[11] > RAM & Swap OOM Guardian (/oom): configurable MB and % thresholds for qBittorrent RSS, System RAM & Swap with optional auto-restart protection.
-[12] > Interactive /sysinfo & S.M.A.R.T. Disk Tools: live RAM/Swap/zRAM, storage bars, S.M.A.R.T. health/temps, 1-tap Disk Standby & detailed S.M.A.R.T. Short Self-Test (start/end time, duration, health & sectors).
-[13] > Scheduled Digest Reports (/digest): daily or weekly summary reports with custom day/time picker and instant "Send Now" option.
-[14] > Global & per-torrent speed limits, Turtle mode, Day/Night scheduler (/schedule), fast search (/find), dynamic sorting & category/status batch actions.
-[15] > Built-in maintenance & resilience: JSON backup (/export), live qBot/qBittorrent log viewer (/logs), orphan/.!qB cleaner (/cleanup), qBittorrent Watchdog & 1-click GitHub /update with automatic post-restart version report.
+[03] > Clean Chat UX: streamlined 6-button /menu & persistent auto-cleanup that deletes previous command panels (even across restarts & updates) while preserving alerts and reports.
+[04] > Categorized full-coverage /settings (zero config.json editing):
+       • Security & Access — auto-deleted password/user/URL updates with live login verification, Watchdog cmd & Read-Only User IDs.
+       • Downloads & Automation — speed limits, Day/Night scheduler hours & limits, RSS feeds/rules, default save path & Seed Auto-Pause.
+       • System & Entware — /services manager, /opkg updater, RAM/Swap OOM Guardian & disk/temp health thresholds.
+       • Maintenance & Reports — JSON backup, live logs, orphan disk cleanup, scheduled Digest reports, /update & /lang.
+[05] > Pre-add wizard for magnet links, .torrent files & URLs: category, sequential mode, free-space & duplicate checks, selective file/folder picker & Video-Only / Skip-Junk filters.
+[06] > Deep Torrent Management: per-torrent Seed Target Auto-Pause toggle, Move Location (setLocation), post-add Category & Tag editor, Queue priority (Top/Up/Down/Bottom) & 1-tap Public Tracker injection.
+[07] > Interactive torrent controls: state-colored progress bars, Pause/Resume, Force Start <-> Normal, Recheck, Live Tracking (8s auto-refresh), 3-level file priority & double-confirm Delete.
+[08] > Automated completion & persistent 150-hour Seed Target (Hit & Run) alerts with optional per-torrent/global Auto-Pause & quick inline actions.
+[09] > Interactive RSS Manager (/rss): manage RSS feeds and create/toggle/delete qBittorrent RSS auto-downloading rules directly from Telegram.
+[10] > Entware Service Manager (/services): inspect live status and Start/Stop/Restart any /opt/etc/init.d/S* service remotely.
+[11] > Entware Package Updater (/opkg): check opkg list-upgradable, run 1-tap opkg upgrade & receive a full old -> new version report.
+[12] > RAM & Swap OOM Guardian (/oom): configurable MB and % thresholds for qBittorrent RSS, System RAM & Swap with optional auto-restart protection.
+[13] > Interactive /sysinfo & S.M.A.R.T. Disk Tools: live RAM/Swap/zRAM, storage bars, S.M.A.R.T. health/temps, 1-tap Disk Standby & detailed S.M.A.R.T. Short Self-Test (start/end time, duration, health & sectors).
+[14] > Scheduled Digest Reports (/digest): daily or weekly summary reports with custom day/time picker and instant "Send Now" option.
+[15] > Built-in maintenance & resilience: fast search (/find), dynamic sorting, batch actions, JSON backup (/export), live logs (/logs), orphan/.!qB cleaner (/cleanup), Watchdog & 1-click GitHub /update with automatic post-restart version report.
 ```
 
 # Commands
 
 ```
-/menu         — Main interactive control panel
+/menu         — Streamlined main control panel (auto-cleans previous panels)
 /status       — Global speeds, network/DHT status & torrent summary
 /list         — Paginated torrent list with filters, sorting & batch actions
 /find <word>  — Search torrents by name, category, or tag
@@ -72,7 +76,7 @@
 /export       — Export active torrent list backup (JSON) to Telegram
 /logs         — Live qBot & qBittorrent log viewer
 /cleanup      — Scan & safely remove orphan files and .!qB leftovers
-/settings     — Full in-bot configuration & security panel (zero config.json editing)
+/settings     — Categorized in-bot configuration & security hub (zero config.json editing)
 /lang         — Switch bot language live (9 languages)
 /update       — Check GitHub version & 1-click update with post-restart report
 /help         — Show command reference
