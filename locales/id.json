@@ -400,5 +400,13 @@
   "us_prompt_add": "👥 <b>Kirim ID Telegram numerik</b>\nContoh: <code>512345678</code>",
   "us_removed": "Pengguna dihapus: {uid}",
   "us_added": "✅ Pengguna ditambahkan: <code>{uid}</code>",
-  "us_exists": "ℹ️ <code>{uid}</code> sudah terdaftar."
+  "us_exists": "ℹ️ <code>{uid}</code> sudah terdaftar.",
+  "settings_cat_sec": "Keamanan & Akses",
+  "settings_cat_dl": "Unduhan & Otomatis",
+  "settings_cat_sys": "Sistem & Entware",
+  "settings_cat_mnt": "Pemeliharaan & Laporan",
+  "settings_cat_sec_msg": "🔐 <b>Keamanan &amp; Akses</b>\n\nKelola kredensial WebUI, perintah Watchdog, dan akses pengguna baca-saja:",
+  "settings_cat_dl_msg": "⚡ <b>Unduhan &amp; Otomatisasi</b>\n\nKelola batas kecepatan, penjadwal, aturan RSS, folder default, dan target Seed:",
+  "settings_cat_sys_msg": "🖥 <b>Sistem &amp; Entware</b>\n\nKelola layanan Entware, pembaruan opkg, penjaga OOM, dan ambang kesehatan:",
+  "settings_cat_mnt_msg": "🧹 <b>Pemeliharaan &amp; Laporan</b>\n\nAkses pencadangan, log langsung, pembersihan disk, dan laporan ringkas:"
 }

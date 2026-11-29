@@ -400,5 +400,13 @@
   "us_prompt_add": "👥 <b>Eklenecek salt-okunur kullanıcının sayısal Telegram ID'sini yazın</b>\nÖrnek: <code>512345678</code>",
   "us_removed": "Kullanıcı silindi: {uid}",
   "us_added": "✅ Salt-okunur kullanıcı eklendi: <code>{uid}</code>",
-  "us_exists": "ℹ️ <code>{uid}</code> zaten yetkili listede."
+  "us_exists": "ℹ️ <code>{uid}</code> zaten yetkili listede.",
+  "settings_cat_sec": "Güvenlik & Erişim",
+  "settings_cat_dl": "İndirme & Otomasyon",
+  "settings_cat_sys": "Sistem & Entware",
+  "settings_cat_mnt": "Bakım & Raporlar",
+  "settings_cat_sec_msg": "🔐 <b>Güvenlik &amp; Erişim</b>\n\nqBittorrent WebUI kimlik bilgileri, Watchdog komutu ve kullanıcı yetkilerini yönetin:",
+  "settings_cat_dl_msg": "⚡ <b>İndirme &amp; Otomasyon</b>\n\nHız limitleri, zamanlayıcı, RSS kuralları, varsayılan klasör ve Seed hedeflerini yönetin:",
+  "settings_cat_sys_msg": "🖥 <b>Sistem &amp; Entware</b>\n\nEntware servisleri, paket güncellemeleri, RAM/Swap OOM koruyucu ve sağlık eşiklerini yönetin:",
+  "settings_cat_mnt_msg": "🧹 <b>Bakım &amp; Raporlar</b>\n\nTorrent yedekleme, canlı loglar, disk temizliği ve periyodik özet raporlarına ulaşın:"
 }

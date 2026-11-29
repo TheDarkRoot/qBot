@@ -463,8 +463,9 @@ class V25Panels:
 
         rows.append(
             [
-                {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"},
+                {"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:dl"},
                 {"text": f"🔄 {self._tr('btn_refresh')}", "callback_data": "rs:rl" if tab == "rules" else "rs:fd"},
+                {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"},
             ]
         )
         return text, {"inline_keyboard": rows}
@@ -572,7 +573,7 @@ class V25Panels:
         if not services:
             return (
                 self._tr("svc_empty"),
-                {"inline_keyboard": [[{"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"}]]},
+                {"inline_keyboard": [[{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:sys"}, {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"}]]},
             )
         lines = [self._tr("svc_header", count=len(services)), ""]
         rows: List[List[Dict[str, str]]] = []
@@ -588,8 +589,9 @@ class V25Panels:
             rows.append(row)
         rows.append(
             [
-                {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"},
+                {"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:sys"},
                 {"text": f"🔄 {self._tr('btn_refresh')}", "callback_data": "sv:ls"},
+                {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"},
             ]
         )
         return "\n".join(lines), {"inline_keyboard": rows}
@@ -679,8 +681,9 @@ class V25Panels:
                 )
         rows.append(
             [
-                {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"},
+                {"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:sys"},
                 {"text": f"🔄 {self._tr('btn_refresh')}", "callback_data": "op:ck"},
+                {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"},
             ]
         )
         mk = {"inline_keyboard": rows}
@@ -895,8 +898,9 @@ class V25Panels:
                 {"text": f"🔁 Swap MB: {_v(cfg['swap_warn_mb'], 'M')}", "callback_data": "om:in:swap_warn_mb"},
             ],
             [
-                {"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:m"},
+                {"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:sys"},
                 {"text": f"🔄 {self._tr('btn_refresh')}", "callback_data": "om:m"},
+                {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"},
             ],
         ]
         return text, {"inline_keyboard": rows}
@@ -943,7 +947,7 @@ class V25Panels:
                     for i in range(4, 7)
                 ]
             )
-        rows.append([{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:m"}, {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"}])
+        rows.append([{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:mnt"}, {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"}])
         return text, {"inline_keyboard": rows}
 
     # =========================================================================
@@ -983,7 +987,7 @@ class V25Panels:
                 {"text": f"☀️⬇️ {_fmt_limit_kb(sc['day_dl_limit_kb'], unlim)}", "callback_data": "ss:in:day_dl_limit_kb"},
                 {"text": f"☀️⬆️ {_fmt_limit_kb(sc['day_ul_limit_kb'], unlim)}", "callback_data": "ss:in:day_ul_limit_kb"},
             ],
-            [{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:m"}],
+            [{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:dl"}, {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"}],
         ]
         return text, {"inline_keyboard": rows}
 
@@ -1004,7 +1008,7 @@ class V25Panels:
                 {"text": f"💾 {self._tr('btn_ms_disk')}: {mc['disk_warn_percent']}%", "callback_data": "ms:in:disk_warn_percent"},
             ],
             [{"text": f"⏱ {self._tr('btn_ms_cooldown')}: {mc['alert_cooldown_min']}m", "callback_data": "ms:in:alert_cooldown_min"}],
-            [{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:m"}],
+            [{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:sys"}, {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"}],
         ]
         return text, {"inline_keyboard": rows}
 
@@ -1027,7 +1031,7 @@ class V25Panels:
                 row = []
         if row:
             rows.append(row)
-        rows.append([{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:m"}])
+        rows.append([{"text": f"⬅️ {self._tr('btn_back')}", "callback_data": "cf:c:sec"}, {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"}])
         return text, {"inline_keyboard": rows}
 
     def _apply_scheduler_live(self, field: str, val: Any) -> None:

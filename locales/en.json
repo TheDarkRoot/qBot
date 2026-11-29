@@ -400,5 +400,13 @@
   "us_prompt_add": "👥 <b>Send the numeric Telegram ID to grant read-only access</b>\nExample: <code>512345678</code>",
   "us_removed": "User removed: {uid}",
   "us_added": "✅ Read-only user added: <code>{uid}</code>",
-  "us_exists": "ℹ️ <code>{uid}</code> is already authorized."
+  "us_exists": "ℹ️ <code>{uid}</code> is already authorized.",
+  "settings_cat_sec": "Security & Access",
+  "settings_cat_dl": "Downloads & Auto",
+  "settings_cat_sys": "System & Entware",
+  "settings_cat_mnt": "Maintenance & Reports",
+  "settings_cat_sec_msg": "🔐 <b>Security &amp; Access</b>\n\nManage qBittorrent WebUI credentials, Watchdog command, and read-only user access:",
+  "settings_cat_dl_msg": "⚡ <b>Downloads &amp; Automation</b>\n\nManage speed limits, scheduler, RSS rules, default save path, and Seed targets:",
+  "settings_cat_sys_msg": "🖥 <b>System &amp; Entware</b>\n\nManage Entware services, opkg updates, RAM/Swap OOM guardian, and health thresholds:",
+  "settings_cat_mnt_msg": "🧹 <b>Maintenance &amp; Reports</b>\n\nAccess backups, live logs, orphan disk cleanup, and scheduled digest reports:"
 }

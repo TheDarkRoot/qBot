@@ -512,24 +512,88 @@ class BotRouter:
         text = self._tr.t("settings_title", version=f"v{self._app_version}")
         rows = [
             [
-                {"text": f"🔐 {self._tr.t('settings_btn_security')}", "callback_data": "cf:sec"},
-                {"text": f"🛠 {self._tr.t('settings_btn_general')}", "callback_data": "cf:gen"},
+                {"text": f"🔐 {self._tr.t('settings_cat_sec')}", "callback_data": "cf:c:sec"},
+                {"text": f"⚡ {self._tr.t('settings_cat_dl')}", "callback_data": "cf:c:dl"},
             ],
             [
-                {"text": f"⏰ {self._tr.t('settings_btn_sched')}", "callback_data": "ss:m"},
-                {"text": f"🌡 {self._tr.t('settings_btn_monitor')}", "callback_data": "ms:m"},
+                {"text": f"🖥 {self._tr.t('settings_cat_sys')}", "callback_data": "cf:c:sys"},
+                {"text": f"🧹 {self._tr.t('settings_cat_mnt')}", "callback_data": "cf:c:mnt"},
             ],
             [
-                {"text": f"🛡 {self._tr.t('settings_btn_oom')}", "callback_data": "om:m"},
-                {"text": f"📊 {self._tr.t('settings_btn_digest')}", "callback_data": "dg:m"},
-            ],
-            [
-                {"text": f"👥 {self._tr.t('settings_btn_users')}", "callback_data": "us:m"},
+                {"text": f"⬆️ {self._tr.t('menu_btn_update')}", "callback_data": "up:ck"},
                 {"text": f"🌐 {self._tr.t('menu_btn_lang')}", "callback_data": "ln:open"},
             ],
             [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}],
         ]
         return text, {"inline_keyboard": rows}
+
+    def _render_settings_category(self, cat: str) -> Tuple[str, Dict[str, Any]]:
+        if cat == "sec":
+            text = self._tr.t("settings_cat_sec_msg")
+            rows = [
+                [
+                    {"text": f"🔑 {self._tr.t('settings_btn_security')}", "callback_data": "cf:sec"},
+                    {"text": f"👥 {self._tr.t('settings_btn_users')}", "callback_data": "us:m"},
+                ],
+                [
+                    {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"},
+                    {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                ],
+            ]
+            return text, {"inline_keyboard": rows}
+        if cat == "dl":
+            text = self._tr.t("settings_cat_dl_msg")
+            rows = [
+                [
+                    {"text": f"⚡ {self._tr.t('btn_speed')}", "callback_data": "sp:m"},
+                    {"text": f"⏰ {self._tr.t('menu_btn_schedule')}", "callback_data": "sc:rf"},
+                ],
+                [
+                    {"text": f"⚙️ {self._tr.t('settings_btn_sched')}", "callback_data": "ss:m"},
+                    {"text": f"📡 {self._tr.t('menu_btn_rss')}", "callback_data": "rs:fd"},
+                ],
+                [{"text": f"🛠 {self._tr.t('settings_btn_general')}", "callback_data": "cf:gen"}],
+                [
+                    {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"},
+                    {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                ],
+            ]
+            return text, {"inline_keyboard": rows}
+        if cat == "sys":
+            text = self._tr.t("settings_cat_sys_msg")
+            rows = [
+                [
+                    {"text": f"🧩 {self._tr.t('menu_btn_services')}", "callback_data": "sv:ls"},
+                    {"text": f"📦 {self._tr.t('menu_btn_opkg')}", "callback_data": "op:ck"},
+                ],
+                [
+                    {"text": f"🛡 {self._tr.t('settings_btn_oom')}", "callback_data": "om:m"},
+                    {"text": f"🌡 {self._tr.t('settings_btn_monitor')}", "callback_data": "ms:m"},
+                ],
+                [
+                    {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"},
+                    {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                ],
+            ]
+            return text, {"inline_keyboard": rows}
+        if cat == "mnt":
+            text = self._tr.t("settings_cat_mnt_msg")
+            rows = [
+                [
+                    {"text": f"💾 {self._tr.t('menu_btn_export')}", "callback_data": "mn:ex"},
+                    {"text": f"📜 {self._tr.t('menu_btn_logs')}", "callback_data": "lg:qbot"},
+                ],
+                [
+                    {"text": f"🧹 {self._tr.t('menu_btn_cleanup')}", "callback_data": "cl:sc"},
+                    {"text": f"📈 {self._tr.t('settings_btn_digest')}", "callback_data": "dg:m"},
+                ],
+                [
+                    {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"},
+                    {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                ],
+            ]
+            return text, {"inline_keyboard": rows}
+        return self._render_settings_home()
 
     def _render_settings_security(self) -> Tuple[str, Dict[str, Any]]:
         info = self._qbt.get_connection_info()
@@ -551,7 +615,7 @@ class BotRouter:
                 {"text": f"🔄 {self._tr.t('btn_set_wd')}", "callback_data": "cf:in:wd"},
             ],
             [
-                {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"},
+                {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:sec"},
                 {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
             ],
         ]
@@ -582,7 +646,7 @@ class BotRouter:
                 {"text": f"{'✅' if ap_on else '⬜'} {self._tr.t('btn_set_autopause')}: {ap_lbl}", "callback_data": "cf:ap"}
             ],
             [
-                {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"},
+                {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:dl"},
                 {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
             ],
         ]
@@ -594,6 +658,12 @@ class BotRouter:
         sub = parts[1]
         if sub == "m":
             text, markup = self._render_settings_home()
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+            return
+
+        if sub == "c" and len(parts) >= 3:
+            text, markup = self._render_settings_category(parts[2])
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
             return
@@ -793,7 +863,7 @@ class BotRouter:
         if row:
             rows.append(row)
         if include_menu_back:
-            rows.append([{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}])
+            rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}])
         return {"inline_keyboard": rows}
 
     def send_initial_language_prompt(self, admin_ids: Iterable[int]) -> None:
@@ -953,7 +1023,7 @@ class BotRouter:
             text = self._tr.t("update_up_to_date", current=cur_display, latest=escape_html(latest_tag))
             if has_entware:
                 rows.append([{"text": f"♻️ {self._tr.t('btn_update_reinstall')}", "callback_data": "up:go"}])
-        rows.append([{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "up:ck"}])
+        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "up:ck"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}])
         return text, {"inline_keyboard": rows}
 
     def _send_update_check(self, chat_id: int, msg_id: Optional[int], cb_id: Optional[str] = None) -> None:
@@ -1230,15 +1300,10 @@ class BotRouter:
             [{"text": f"⬇️ {self._tr.t('filter_dl')}", "callback_data": "ls:dl:0"}, {"text": f"🌱 {self._tr.t('filter_up')}", "callback_data": "ls:up:0"}],
         ]
         if is_admin:
-            rows.extend(
+            rows.append(
                 [
-                    [{"text": f"⚡ {self._tr.t('btn_speed')}", "callback_data": "sp:m"}, {"text": f"⏰ {self._tr.t('menu_btn_schedule')}", "callback_data": "sc:rf"}],
-                    [{"text": f"🖥 {self._tr.t('menu_btn_sysinfo')}", "callback_data": "sy:sum"}, {"text": f"📡 {self._tr.t('menu_btn_rss')}", "callback_data": "rs:fd"}],
-                    [{"text": f"🧩 {self._tr.t('menu_btn_services')}", "callback_data": "sv:ls"}, {"text": f"📦 {self._tr.t('menu_btn_opkg')}", "callback_data": "op:ck"}],
-                    [{"text": f"🛡 {self._tr.t('menu_btn_oom')}", "callback_data": "om:m"}, {"text": f"📈 {self._tr.t('menu_btn_digest')}", "callback_data": "dg:m"}],
-                    [{"text": f"💾 {self._tr.t('menu_btn_export')}", "callback_data": "mn:ex"}, {"text": f"📜 {self._tr.t('menu_btn_logs')}", "callback_data": "lg:qbot"}],
-                    [{"text": f"🧹 {self._tr.t('menu_btn_cleanup')}", "callback_data": "cl:sc"}, {"text": f"⬆️ {self._tr.t('menu_btn_update')}", "callback_data": "up:ck"}],
-                    [{"text": f"⚙️ {self._tr.t('menu_btn_settings')}", "callback_data": "cf:m"}, {"text": f"🌐 {self._tr.t('menu_btn_lang')}", "callback_data": "ln:open"}],
+                    {"text": f"🖥 {self._tr.t('menu_btn_sysinfo')}", "callback_data": "sy:sum"},
+                    {"text": f"⚙️ {self._tr.t('menu_btn_settings')}", "callback_data": "cf:m"},
                 ]
             )
         return self._tr.t("menu_title"), {"inline_keyboard": rows}
@@ -1970,7 +2035,7 @@ class BotRouter:
             lp, tail = read_bot_log_tail(cands, max_lines=30, secrets=self._secrets)
             body = self._tr.t("logs_empty") if not tail else f"<pre>{escape_html('…\n' + tail[-3390:] if len(tail) > 3400 else tail)}</pre>"
             text = self._tr.t("logs_header_qbot", path=escape_html(lp or "—")) + "\n\n" + body
-        markup = {"inline_keyboard": [[{"text": f"{'• ' if src == 'qbot' else ''}🤖 qBot", "callback_data": "lg:qbot"}, {"text": f"{'• ' if src == 'qbt' else ''}🌀 qBittorrent", "callback_data": "lg:qbt"}], [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"lg:{src}"}]]}
+        markup = {"inline_keyboard": [[{"text": f"{'• ' if src == 'qbot' else ''}🤖 qBot", "callback_data": "lg:qbot"}, {"text": f"{'• ' if src == 'qbt' else ''}🌀 qBittorrent", "callback_data": "lg:qbt"}], [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:mnt"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"lg:{src}"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
         return text, markup
 
     def _resolve_cleanup_root(self) -> str:
@@ -2000,10 +2065,10 @@ class BotRouter:
             return self._tr.t("cleanup_expired"), {"inline_keyboard": [[{"text": f"🔍 {self._tr.t('btn_rescan')}", "callback_data": "cl:sc"}]]}
         rl = escape_html(truncate(str(scan["root"] or "—"), 42))
         if not scan["exists"]:
-            return self._tr.t("cleanup_no_path", path=rl), {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
+            return self._tr.t("cleanup_no_path", path=rl), {"inline_keyboard": [[{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:mnt"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
         items = scan["items"]
         if not items:
-            return self._tr.t("cleanup_empty", path=rl), {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_rescan')}", "callback_data": "cl:sc"}]]}
+            return self._tr.t("cleanup_empty", path=rl), {"inline_keyboard": [[{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:mnt"}, {"text": f"🔄 {self._tr.t('btn_rescan')}", "callback_data": "cl:sc"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
         tp = max(1, math.ceil(len(items) / _ORPHANS_PER_PAGE))
         page = max(0, min(page, tp - 1))
         st = page * _ORPHANS_PER_PAGE
@@ -2020,7 +2085,7 @@ class BotRouter:
         nav.append({"text": f"🔄 {self._tr.t('btn_rescan')}", "callback_data": "cl:sc"})
         if page + 1 < tp:
             nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"cl:ls:{sid}:{page + 1}"})
-        rows.extend([nav, [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]])
+        rows.extend([nav, [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:mnt"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]])
         return "\n".join(lines), {"inline_keyboard": rows}
 
     def _send_cleanup_scan(self, chat_id: int, msg_id: Optional[int], cb_id: Optional[str] = None) -> None:
@@ -2153,7 +2218,7 @@ class BotRouter:
             [{"text": f"⬇️ {self._preset_label(kb)}", "callback_data": f"sp:dl:{kb}"} for kb in _GLOBAL_DL_PRESETS_KB],
             [{"text": f"⬆️ {self._preset_label(kb)}", "callback_data": f"sp:ul:{kb}"} for kb in _GLOBAL_UL_PRESETS_KB],
             [{"text": f"🐢 {self._tr.t('btn_turtle_toggle')}: {ts}", "callback_data": "sp:tu"}],
-            [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "st:ref"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "sp:m"}],
+            [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:dl"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "sp:m"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}],
         ]
         return text, {"inline_keyboard": rows}
 
@@ -2628,7 +2693,7 @@ class BotRouter:
         rows = [
             [{"text": f"{'⏸' if info['enabled'] else '▶️'} {self._tr.t('btn_sched_toggle')}: {sl}", "callback_data": "sc:tg"}],
             [{"text": f"⚡ {self._tr.t('btn_sched_apply')}", "callback_data": "sc:ap"}, {"text": f"⚙️ {self._tr.t('menu_btn_settings')}", "callback_data": "ss:m"}],
-            [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "sc:rf"}],
+            [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:dl"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "sc:rf"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}],
         ]
         return text, {"inline_keyboard": rows}
 

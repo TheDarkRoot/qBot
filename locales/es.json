@@ -400,5 +400,13 @@
   "us_prompt_add": "👥 <b>Envía el ID numérico de Telegram</b>\nEjemplo: <code>512345678</code>",
   "us_removed": "Usuario eliminado: {uid}",
   "us_added": "✅ Usuario añadido: <code>{uid}</code>",
-  "us_exists": "ℹ️ <code>{uid}</code> ya está autorizado."
+  "us_exists": "ℹ️ <code>{uid}</code> ya está autorizado.",
+  "settings_cat_sec": "Seguridad y Acceso",
+  "settings_cat_dl": "Descargas y Auto",
+  "settings_cat_sys": "Sistema y Entware",
+  "settings_cat_mnt": "Mantenim. e Informes",
+  "settings_cat_sec_msg": "🔐 <b>Seguridad y Acceso</b>\n\nGestiona credenciales WebUI, comando Watchdog y permisos de usuarios:",
+  "settings_cat_dl_msg": "⚡ <b>Descargas y Automatización</b>\n\nGestiona límites de velocidad, programador, reglas RSS, carpeta y metas de Seed:",
+  "settings_cat_sys_msg": "🖥 <b>Sistema y Entware</b>\n\nGestiona servicios Entware, paquetes opkg, guardián OOM y umbrales de salud:",
+  "settings_cat_mnt_msg": "🧹 <b>Mantenimiento e Informes</b>\n\nAccede a copias de seguridad, registros en vivo, limpieza de disco e informes:"
 }
