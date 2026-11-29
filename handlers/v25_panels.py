@@ -623,7 +623,7 @@ class V25Panels:
         if msg_id is not None:
             self._r._update_msg(chat_id, msg_id, text, reply_markup=markup)
         else:
-            self._r._send_msg(chat_id, text, reply_markup=markup)
+            self._r._send_panel(chat_id, text, reply_markup=markup)
         if cb_id is not None:
             self._r._tg.answer_callback_query(cb_id, text=self._tr("callback_refreshed"))
 
@@ -687,7 +687,7 @@ class V25Panels:
         if msg_id is not None:
             self._r._update_msg(chat_id, msg_id, text, reply_markup=mk)
         else:
-            self._r._send_msg(chat_id, text, reply_markup=mk)
+            self._r._send_panel(chat_id, text, reply_markup=mk)
         if cb_id is not None:
             self._r._tg.answer_callback_query(cb_id)
 
@@ -726,7 +726,7 @@ class V25Panels:
             "inline_keyboard": [
                 [
                     {"text": f"🔄 {self._tr('btn_refresh')}", "callback_data": "op:ck"},
-                    {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:home"},
+                    {"text": f"🏠 {self._tr('btn_menu')}", "callback_data": "mn:new"},
                 ]
             ]
         }

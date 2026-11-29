@@ -301,6 +301,12 @@ class BotRouter:
         self._batch_cats: Dict[int, List[str]] = {}
         self._sort_prefs: Dict[int, str] = {}
         self._last_msg_id: Dict[int, int] = {}
+        raw_panels = self._state.get("active_panel_ids", {}) if self._state is not None else {}
+        self._active_panels: Dict[str, int] = (
+            {str(k): int(v) for k, v in raw_panels.items() if str(k) and isinstance(v, int)}
+            if isinstance(raw_panels, dict)
+            else {}
+        )
         self._hash_cache: Dict[str, str] = {}
         self._live_tracks: Dict[int, Dict[str, Any]] = {}
         self._executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="qbot-worker")
@@ -377,14 +383,53 @@ class BotRouter:
         except TelegramError:
             pass
 
+    def _delete_or_clear(self, chat_id: int, msg_id: int) -> None:
+        if not msg_id:
+            return
+        try:
+            self._tg.delete_message(chat_id, msg_id)
+            return
+        except TelegramError:
+            pass
+        self._clear_old_buttons(chat_id, msg_id)
+
+    def _set_active_panel(self, chat_id: int, new_msg_id: int) -> Optional[int]:
+        if not new_msg_id:
+            return None
+        key = str(chat_id)
+        with self._lock:
+            old_id = self._active_panels.get(key)
+            self._active_panels[key] = int(new_msg_id)
+            snapshot = dict(self._active_panels)
+        if self._state is not None:
+            self._state.set("active_panel_ids", snapshot)
+        return old_id if (old_id and old_id != new_msg_id) else None
+
+    def _send_panel(
+        self, chat_id: int, text: str, reply_markup: Optional[Dict[str, Any]] = None
+    ) -> int:
+        new_id = self._send_msg(chat_id, text, reply_markup=reply_markup)
+        if new_id:
+            old_id = self._set_active_panel(chat_id, new_id)
+            if old_id:
+                self._delete_or_clear(chat_id, old_id)
+        return new_id
+
     def _update_msg(
         self, chat_id: int, msg_id: int, text: str, reply_markup: Optional[Dict[str, Any]] = None
     ) -> int:
         with self._lock:
             last_id = self._last_msg_id.get(chat_id, 0)
+            is_tracked = self._active_panels.get(str(chat_id)) == msg_id
         if last_id > msg_id:
             new_id = self._send_msg(chat_id, text, reply_markup=reply_markup)
-            self._clear_old_buttons(chat_id, msg_id)
+            if new_id and is_tracked:
+                old_id = self._set_active_panel(chat_id, new_id)
+                if old_id and old_id != msg_id:
+                    self._delete_or_clear(chat_id, old_id)
+                self._delete_or_clear(chat_id, msg_id)
+            else:
+                self._clear_old_buttons(chat_id, msg_id)
             return new_id or msg_id
         self._track_msg(chat_id, msg_id)
         self._tg.edit_message_text(chat_id, msg_id, text, reply_markup=reply_markup)
@@ -447,7 +492,7 @@ class BotRouter:
             elapsed=elapsed_str,
             qbt_ver=escape_html(qbt_ver or "—"),
         )
-        mk = {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
+        mk = {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:new"}]]}
         try:
             self._send_msg(chat_id, text, reply_markup=mk)
         except TelegramError as exc:
@@ -833,7 +878,7 @@ class BotRouter:
                 "created_at": time.monotonic(),
             }
         text, markup = self._render_find_results(sid, 0)
-        self._send_msg(chat_id, text, reply_markup=markup)
+        self._send_panel(chat_id, text, reply_markup=markup)
 
     def _render_find_results(self, sid: str, page: int) -> Tuple[str, Dict[str, Any]]:
         with self._lock:
@@ -916,7 +961,7 @@ class BotRouter:
         if msg_id is not None:
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         else:
-            self._send_msg(chat_id, text, reply_markup=markup)
+            self._send_panel(chat_id, text, reply_markup=markup)
         if cb_id is not None:
             self._tg.answer_callback_query(cb_id, text=self._tr.t("callback_refreshed"))
 
@@ -998,7 +1043,7 @@ class BotRouter:
 
     def _send_sysinfo_bg(self, chat_id: int, tab: str) -> None:
         text, markup = self._render_sysinfo(tab=tab, chat_id=chat_id)
-        self._send_msg(chat_id, text, reply_markup=markup)
+        self._send_panel(chat_id, text, reply_markup=markup)
 
     def _dispatch_command(self, chat_id: int, user_id: int, role: Role, cmd: str, arg: str) -> None:
         is_admin = role is Role.ADMIN
@@ -1017,12 +1062,12 @@ class BotRouter:
                 )
             elif cmd == "/menu":
                 text, markup = self._render_menu(is_admin=is_admin)
-                self._send_msg(chat_id, text, reply_markup=markup)
+                self._send_panel(chat_id, text, reply_markup=markup)
             elif cmd == "/help":
                 self._send_msg(chat_id, self._tr.t("help_msg"))
             elif cmd == "/status":
                 text, markup = self._render_status(is_admin=is_admin)
-                self._send_msg(chat_id, text, reply_markup=markup)
+                self._send_panel(chat_id, text, reply_markup=markup)
             elif cmd in ("/find", "/search"):
                 self._run_find_command(chat_id, arg)
             elif cmd in ("/list", "/all"):
@@ -1047,7 +1092,7 @@ class BotRouter:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 text, markup = self._render_settings_home()
-                self._send_msg(chat_id, text, reply_markup=markup)
+                self._send_panel(chat_id, text, reply_markup=markup)
             elif cmd in ("/services", "/servisler"):
                 if not is_admin:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
@@ -1063,19 +1108,19 @@ class BotRouter:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 text, markup = self._v25.render_oom_panel()
-                self._send_msg(chat_id, text, reply_markup=markup)
+                self._send_panel(chat_id, text, reply_markup=markup)
             elif cmd in ("/digest", "/ozet"):
                 if not is_admin:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 text, markup = self._v25.render_digest_panel()
-                self._send_msg(chat_id, text, reply_markup=markup)
+                self._send_panel(chat_id, text, reply_markup=markup)
             elif cmd in ("/lang", "/language"):
                 if not is_admin:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 text, markup = self._render_lang_picker()
-                self._send_msg(chat_id, text, reply_markup=markup)
+                self._send_panel(chat_id, text, reply_markup=markup)
             elif cmd == "/update":
                 if not is_admin:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
@@ -1096,7 +1141,7 @@ class BotRouter:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
                     return
                 text, markup = self._render_logs(src="qbt" if arg.strip().lower() in ("qbt", "qbittorrent") else "qbot")
-                self._send_msg(chat_id, text, reply_markup=markup)
+                self._send_panel(chat_id, text, reply_markup=markup)
             elif cmd == "/cleanup":
                 if not is_admin:
                     self._send_msg(chat_id, self._tr.t("admin_only"))
@@ -1141,7 +1186,7 @@ class BotRouter:
     def _handle_speed_command(self, chat_id: int, arg: str) -> None:
         if not arg:
             text, markup = self._render_speed_panel()
-            self._send_msg(chat_id, text, reply_markup=markup)
+            self._send_panel(chat_id, text, reply_markup=markup)
             return
         tokens = arg.split()
         if len(tokens) != 2 or tokens[0].lower() not in ("dl", "ul"):
@@ -1160,7 +1205,7 @@ class BotRouter:
         else:
             self._qbt.set_global_upload_limit(limit_bytes)
         text, markup = self._render_speed_panel()
-        self._send_msg(chat_id, text, reply_markup=markup)
+        self._send_panel(chat_id, text, reply_markup=markup)
 
     def _restart_qbt_bg(self, chat_id: int) -> None:
         cmd = self._watchdog_restart_cmd
@@ -1740,6 +1785,11 @@ class BotRouter:
                     text, markup = self._render_menu(is_admin=is_admin)
                     self._update_msg(chat_id, msg_id, text, reply_markup=markup)
                     self._tg.answer_callback_query(cb_id)
+                elif parts[1] == "new":
+                    text, markup = self._render_menu(is_admin=is_admin)
+                    self._clear_old_buttons(chat_id, msg_id)
+                    self._send_panel(chat_id, text, reply_markup=markup)
+                    self._tg.answer_callback_query(cb_id)
                 elif parts[1] == "ex":
                     if not is_admin:
                         self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
@@ -1978,7 +2028,7 @@ class BotRouter:
         if msg_id is not None:
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         else:
-            self._send_msg(chat_id, text, reply_markup=markup)
+            self._send_panel(chat_id, text, reply_markup=markup)
         if cb_id is not None:
             self._tg.answer_callback_query(cb_id, text=self._tr.t("callback_refreshed"))
 
@@ -2124,7 +2174,7 @@ class BotRouter:
 
     def _send_list(self, chat_id: int, flt: str, page: int, is_admin: bool = True) -> None:
         text, markup = self._render_list(flt, page, is_admin=is_admin, sort_code=self._get_sort(chat_id))
-        self._send_msg(chat_id, text, reply_markup=markup)
+        self._send_panel(chat_id, text, reply_markup=markup)
 
     def _render_list(self, flt: str, page: int, is_admin: bool = True, sort_code: str = "ad") -> Tuple[str, Dict[str, Any]]:
         api_filter, title_key = _FILTERS.get(flt, (None, "filter_all"))
@@ -2539,13 +2589,13 @@ class BotRouter:
     def _handle_rss_command(self, chat_id: int, arg: str) -> None:
         if not arg:
             text, markup = self._v25.render_rss_panel(chat_id, tab="feeds")
-            self._send_msg(chat_id, text, reply_markup=markup)
+            self._send_panel(chat_id, text, reply_markup=markup)
             return
         pts = arg.split(maxsplit=1)
         sub, rest = pts[0].lower(), (pts[1].strip() if len(pts) > 1 else "")
         if sub == "rules":
             text, markup = self._v25.render_rss_panel(chat_id, tab="rules")
-            self._send_msg(chat_id, text, reply_markup=markup)
+            self._send_panel(chat_id, text, reply_markup=markup)
         elif sub == "add" and rest:
             ap = rest.split()
             if not (ap[0].startswith("http://") or ap[0].startswith("https://")):
@@ -2598,7 +2648,7 @@ class BotRouter:
         elif sub == "apply":
             self._scheduler.apply_now(notify=False)
         text, markup = self._render_schedule_panel()
-        self._send_msg(chat_id, text, reply_markup=markup)
+        self._send_panel(chat_id, text, reply_markup=markup)
 
     def _handle_schedule_callback(self, cb_id: str, chat_id: int, msg_id: int, action: str) -> None:
         if self._scheduler is None:
