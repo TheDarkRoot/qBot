@@ -58,6 +58,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "timeout": 15,
         "default_save_path": "",
     },
+    "servers": {
+        "active": "default",
+        "profiles": [],
+    },
     "bot": {
         "language": "tr",
         "items_per_page": 5,
@@ -113,6 +117,35 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "frequency": "weekly",
         "weekday": 6,
         "time": "21:00",
+    },
+    "quiet_hours": {
+        "enabled": False,
+        "start": "00:00",
+        "end": "08:00",
+    },
+    "smart_rules": {
+        "enabled": False,
+        "ratio_limit": 0.0,
+        "stalled_days": 0,
+        "action": "notify",
+    },
+    "auto_tasks": {
+        "opkg_enabled": False,
+        "opkg_frequency": "weekly",
+        "opkg_weekday": 6,
+        "opkg_time": "04:00",
+        "smart_enabled": False,
+        "smart_day_of_month": 1,
+        "smart_time": "05:00",
+        "wan_ip_enabled": False,
+        "wan_ip_interval_min": 15,
+    },
+    "search": {
+        "engines": ["qbt", "apibay", "torrentscsv", "yts", "nyaa", "knaben"],
+        "max_results": 25,
+    },
+    "menu": {
+        "pinned": [],
     },
 }
 

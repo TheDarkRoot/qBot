@@ -209,7 +209,7 @@ class TelegramClient:
         reply_markup: Optional[Dict[str, Any]] = None,
         disable_web_page_preview: bool = True,
         reply_to_message_id: Optional[int] = None,
-    ) -> Dict[str, Any]:
+        disable_notification: bool = False) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "chat_id": chat_id,
             "text": text,
@@ -218,6 +218,8 @@ class TelegramClient:
             "disable_web_page_preview": disable_web_page_preview,
             "reply_to_message_id": reply_to_message_id,
         }
+        if disable_notification:
+            payload["disable_notification"] = True
         return self._call("sendMessage", payload=payload)
 
     def send_document(

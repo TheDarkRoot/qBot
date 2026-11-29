@@ -163,6 +163,10 @@ class V25Panels:
                 {"text": f"➕ {self._tr('btn_tm_inject_trk')}", "callback_data": f"tm:tk:{short_hash}:{flt}:{page}"},
             ],
             [
+                {"text": f"✏️ {self._tr('btn_tm_rename')}", "callback_data": f"pr:rn:{short_hash}:{flt}:{page}"},
+                {"text": f"👥 {self._tr('btn_peers')}", "callback_data": f"pr:ls:{short_hash}:{flt}:{page}:0"},
+            ],
+            [
                 {"text": f"⏫ {self._tr('btn_q_top')}", "callback_data": f"tm:qt:{short_hash}:{flt}:{page}"},
                 {"text": "🔼", "callback_data": f"tm:qu:{short_hash}:{flt}:{page}"},
                 {"text": "🔽", "callback_data": f"tm:qd:{short_hash}:{flt}:{page}"},

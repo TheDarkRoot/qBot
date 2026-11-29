@@ -31,7 +31,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -41,24 +41,31 @@ def _register_commands(tg: TelegramClient, tr: Translator) -> None:
             {"command": "menu", "description": tr.t("cmd_menu")},
             {"command": "status", "description": tr.t("cmd_status")},
             {"command": "list", "description": tr.t("cmd_list")},
+            {"command": "search", "description": tr.t("cmd_search")},
             {"command": "find", "description": tr.t("cmd_find")},
             {"command": "downloading", "description": tr.t("cmd_downloading")},
             {"command": "seeding", "description": tr.t("cmd_seeding")},
             {"command": "completed", "description": tr.t("cmd_completed")},
             {"command": "paused", "description": tr.t("cmd_paused")},
             {"command": "errored", "description": tr.t("cmd_errored")},
+            {"command": "categories", "description": tr.t("cmd_categories")},
             {"command": "speed", "description": tr.t("cmd_speed")},
             {"command": "turtle", "description": tr.t("cmd_turtle")},
             {"command": "schedule", "description": tr.t("cmd_schedule")},
+            {"command": "rules", "description": tr.t("cmd_rules")},
             {"command": "sysinfo", "description": tr.t("cmd_sysinfo")},
             {"command": "services", "description": tr.t("cmd_services")},
             {"command": "opkg", "description": tr.t("cmd_opkg")},
             {"command": "oom", "description": tr.t("cmd_oom")},
+            {"command": "autotasks", "description": tr.t("cmd_autotasks")},
             {"command": "digest", "description": tr.t("cmd_digest")},
+            {"command": "quiet", "description": tr.t("cmd_quiet")},
             {"command": "rss", "description": tr.t("cmd_rss")},
+            {"command": "backup", "description": tr.t("cmd_backup")},
             {"command": "export", "description": tr.t("cmd_export")},
             {"command": "logs", "description": tr.t("cmd_logs")},
             {"command": "cleanup", "description": tr.t("cmd_cleanup")},
+            {"command": "profiles", "description": tr.t("cmd_profiles")},
             {"command": "settings", "description": tr.t("cmd_settings")},
             {"command": "lang", "description": tr.t("cmd_lang")},
             {"command": "update", "description": tr.t("cmd_update")},
@@ -128,6 +135,10 @@ def main() -> int:
         cfg["telegram"]["bot_token"],
         cfg["qbittorrent"]["password"],
     ]
+    for prof in (cfg.get("servers") or {}).get("profiles") or []:
+        if isinstance(prof, dict) and prof.get("password"):
+            secrets.append(str(prof["password"]))
+
     log_file = BASE_DIR / cfg["bot"]["log_file"]
     logger = setup_logger(
         level_name=cfg["bot"]["log_level"],
@@ -223,6 +234,8 @@ def main() -> int:
         state=state,
         oom_cfg=cfg.get("oom_guardian", {}),
         digest_cfg=cfg.get("digest", {}),
+        quiet_cfg=cfg.get("quiet_hours", {}),
+        auto_tasks_cfg=cfg.get("auto_tasks", {}),
         watchdog_restart_cmd=wd_restart_cmd,
         disk_paths=mon_cfg.get("disk_paths", []),
         smart_devices=mon_cfg.get("smart_devices", ["auto"]),
@@ -232,27 +245,26 @@ def main() -> int:
 
     seed_target_hours = float(bot_cfg.get("seed_target_hours", 150))
     auto_pause_seed = bool(bot_cfg.get("auto_pause_on_seed_target", False))
-
-    notifier: Optional[CompletionNotifier] = None
     notify_complete = bool(bot_cfg.get("notify_on_complete", True))
     notify_seed = bool(bot_cfg.get("notify_on_seed_target", True)) and seed_target_hours > 0
-    wd_enabled = bool(wd_cfg.get("enabled", True))
-    if notify_complete or notify_seed or wd_enabled:
-        notifier = CompletionNotifier(
-            qbt=qbt,
-            tg=tg,
-            translator=tr,
-            notify_chat_ids=cfg["telegram"]["admin_ids"],
-            stop_event=stop_event,
-            interval_sec=bot_cfg.get("notify_interval", 30),
-            notify_on_complete=notify_complete,
-            notify_on_seed_target=notify_seed,
-            seed_target_hours=seed_target_hours,
-            auto_pause_on_seed_target=auto_pause_seed,
-            state=state,
-            watchdog_cfg=wd_cfg,
-            on_seed_target_reached=lambda _item: automation.record_seed_target_hit(),
-        )
+
+    notifier = CompletionNotifier(
+        qbt=qbt,
+        tg=tg,
+        translator=tr,
+        notify_chat_ids=cfg["telegram"]["admin_ids"],
+        stop_event=stop_event,
+        interval_sec=bot_cfg.get("notify_interval", 30),
+        notify_on_complete=notify_complete,
+        notify_on_seed_target=notify_seed,
+        seed_target_hours=seed_target_hours,
+        auto_pause_on_seed_target=auto_pause_seed,
+        state=state,
+        watchdog_cfg=wd_cfg,
+        smart_rules_cfg=cfg.get("smart_rules", {}),
+        quiet_check=automation.is_quiet_now,
+        on_seed_target_reached=lambda _item: automation.record_seed_target_hit(),
+    )
 
     def _on_language_changed() -> None:
         try:
@@ -285,8 +297,7 @@ def main() -> int:
         automation=automation,
     )
 
-    if notifier is not None:
-        notifier.start()
+    notifier.start()
 
     router.send_pending_update_report(qbt_ver=qbt_ver)
 
@@ -341,8 +352,7 @@ def main() -> int:
                 )
 
     router.shutdown()
-    if notifier is not None:
-        notifier.join(timeout=5.0)
+    notifier.join(timeout=5.0)
     automation.join(timeout=5.0)
     watcher.join(timeout=5.0)
     scheduler.join(timeout=5.0)

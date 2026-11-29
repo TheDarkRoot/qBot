@@ -119,6 +119,7 @@ class QBittorrentClient:
                 "url": self._base_url,
                 "username": self._username,
                 "has_password": bool(self._password),
+                "verify_ssl": self._verify_ssl,
             }
 
     def test_and_update_credentials(
@@ -126,19 +127,20 @@ class QBittorrentClient:
         base_url: Optional[str] = None,
         username: Optional[str] = None,
         password: Optional[str] = None,
+        verify_ssl: Optional[bool] = None,
     ) -> str:
         with self._lock:
             new_url = (base_url if base_url is not None else self._base_url).strip().rstrip("/")
             new_user = username if username is not None else self._username
             new_pass = password if password is not None else self._password
-            verify_ssl = self._verify_ssl
+            new_ssl = self._verify_ssl if verify_ssl is None else bool(verify_ssl)
             timeout = self._timeout
 
         probe = QBittorrentClient(
             base_url=new_url,
             username=new_user,
             password=new_pass,
-            verify_ssl=verify_ssl,
+            verify_ssl=new_ssl,
             timeout=timeout,
         )
         probe.login()
@@ -148,6 +150,7 @@ class QBittorrentClient:
             self._base_url = probe._base_url
             self._username = probe._username
             self._password = probe._password
+            self._verify_ssl = probe._verify_ssl
             self._cookie_jar = probe._cookie_jar
             self._opener = probe._opener
             self._webapi_version = probe._webapi_version
@@ -184,7 +187,7 @@ class QBittorrentClient:
             headers = {
                 "Origin": self._base_url,
                 "Referer": f"{self._base_url}/",
-                "User-Agent": "qbot/2.5",
+                "User-Agent": "qbot/2.6",
             }
             body: Optional[bytes] = None
 
@@ -296,7 +299,7 @@ class QBittorrentClient:
         res = self._get_json("/api/v2/log/main", params=params)
         return res if isinstance(res, list) else []
 
-    # ---- Transfer ve Hiz Kontrolleri ----
+    # ---- Transfer, Hiz Kontrolleri ve Peer Engelleme ----
 
     def get_transfer_info(self) -> Dict[str, Any]:
         return self._get_json("/api/v2/transfer/info")
@@ -321,7 +324,17 @@ class QBittorrentClient:
             data={"limit": max(0, int(limit_bytes_per_sec))},
         )
 
-    # ---- Torrent Listeleme ve Detay ----
+    def get_torrent_peers(self, torrent_hash: str) -> Dict[str, Any]:
+        res = self._get_json("/api/v2/sync/torrentPeers", params={"hash": torrent_hash.strip()})
+        return res if isinstance(res, dict) else {}
+
+    def ban_peers(self, peers: str | Iterable[str]) -> None:
+        peer_str = peers if isinstance(peers, str) else "|".join(str(p).strip() for p in peers if str(p).strip())
+        if not peer_str:
+            return
+        self._request("POST", "/api/v2/transfer/banPeers", data={"peers": peer_str})
+
+    # ---- Torrent Listeleme, Detay ve Kategoriler ----
 
     def get_torrents(
         self,
@@ -364,6 +377,34 @@ class QBittorrentClient:
 
     def get_categories(self) -> Dict[str, Any]:
         return self._get_json("/api/v2/torrents/categories") or {}
+
+    def create_category(self, category: str, save_path: str = "") -> None:
+        self._request(
+            "POST",
+            "/api/v2/torrents/createCategory",
+            data={"category": category.strip(), "savePath": save_path.strip()},
+        )
+
+    def edit_category(self, category: str, save_path: str) -> None:
+        self._request(
+            "POST",
+            "/api/v2/torrents/editCategory",
+            data={"category": category.strip(), "savePath": save_path.strip()},
+        )
+
+    def remove_categories(self, categories: str | Iterable[str]) -> None:
+        cat_str = (
+            categories.strip()
+            if isinstance(categories, str)
+            else "\n".join(str(c).strip() for c in categories if str(c).strip())
+        )
+        if not cat_str:
+            return
+        self._request(
+            "POST",
+            "/api/v2/torrents/removeCategories",
+            data={"categories": cat_str},
+        )
 
     def get_tags(self) -> List[str]:
         res = self._get_json("/api/v2/torrents/tags")
@@ -437,7 +478,7 @@ class QBittorrentClient:
         )
         return raw.decode("utf-8", errors="replace").strip() == "Ok."
 
-    # ---- Torrent Kontrol, Konum, Kategori/Etiket, Kuyruk ve Tracker Enjeksiyonu ----
+    # ---- Torrent Kontrol, Yeniden Adlandirma, Konum, Kategori/Etiket, Kuyruk ve Tracker ----
 
     def pause_torrents(self, hashes: str | Iterable[str]) -> None:
         endpoint = "/api/v2/torrents/stop" if self.is_v5 else "/api/v2/torrents/pause"
@@ -472,6 +513,13 @@ class QBittorrentClient:
             "POST",
             "/api/v2/torrents/setForceStart",
             data={"hashes": _join_hashes(hashes), "value": "true" if value else "false"},
+        )
+
+    def rename_torrent(self, torrent_hash: str, name: str) -> None:
+        self._request(
+            "POST",
+            "/api/v2/torrents/rename",
+            data={"hash": torrent_hash.strip(), "name": name.strip()},
         )
 
     def set_location(self, hashes: str | Iterable[str], location: str) -> None:
@@ -587,3 +635,39 @@ class QBittorrentClient:
 
     def remove_rss_rule(self, rule_name: str) -> None:
         self._request("POST", "/api/v2/rss/removeRule", data={"ruleName": rule_name.strip()})
+
+    # ---- Yerlesik qBittorrent Arama Motoru API ----
+
+    def get_search_plugins(self) -> List[Dict[str, Any]]:
+        res = self._get_json("/api/v2/search/plugins")
+        return res if isinstance(res, list) else []
+
+    def start_search(
+        self, pattern: str, plugins: str = "enabled", category: str = "all"
+    ) -> int:
+        raw = self._request(
+            "POST",
+            "/api/v2/search/start",
+            data={"pattern": pattern.strip(), "plugins": plugins, "category": category},
+        )
+        data = json.loads(raw.decode("utf-8"))
+        return int(data["id"])
+
+    def get_search_status(self, job_id: int) -> List[Dict[str, Any]]:
+        res = self._get_json("/api/v2/search/status", params={"id": int(job_id)})
+        return res if isinstance(res, list) else []
+
+    def get_search_results(
+        self, job_id: int, limit: int = 30, offset: int = 0
+    ) -> Dict[str, Any]:
+        res = self._get_json(
+            "/api/v2/search/results",
+            params={"id": int(job_id), "limit": int(limit), "offset": int(offset)},
+        )
+        return res if isinstance(res, dict) else {"results": [], "status": "Stopped", "total": 0}
+
+    def stop_search(self, job_id: int) -> None:
+        self._request("POST", "/api/v2/search/stop", data={"id": int(job_id)})
+
+    def delete_search(self, job_id: int) -> None:
+        self._request("POST", "/api/v2/search/delete", data={"id": int(job_id)})
