@@ -376,6 +376,7 @@ class CompletionNotifier:
         self._initialized = True
 
     def _send_completion_notification(self, torrent: dict) -> None:
+        short_hash = str(torrent.get("hash", "")).strip()[:12]
         text = self._tr.t(
             "notify_completed",
             name=escape_html(torrent.get("name", "Unknown")),
@@ -383,13 +384,26 @@ class CompletionNotifier:
             ratio=f"{float(torrent.get('ratio', 0.0)):.2f}",
             save_path=escape_html(torrent.get("save_path", "")),
         )
-        self._broadcast(text, critical=False)
+        markup = None
+        if short_hash:
+            markup = {
+                "inline_keyboard": [
+                    [
+                        {"text": f"📋 {self._tr.t('btn_detail')}", "callback_data": f"nf:dt:{short_hash}"},
+                        {"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"nf:tm:{short_hash}"},
+                    ],
+                    [
+                        {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"nf:ps:{short_hash}"},
+                        {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"nf:dl:{short_hash}"},
+                    ],
+                ]
+            }
+        self._broadcast(text, reply_markup=markup, critical=False)
 
     def _send_smart_rule_notification(
         self, torrent: dict, reason_key: str, reason_val: str, auto_paused: bool = False
     ) -> None:
-        t_hash = str(torrent.get("hash", ""))
-        short_hash = t_hash[:12]
+        short_hash = str(torrent.get("hash", "")).strip()[:12]
         reason_txt = self._tr.t(reason_key, val=escape_html(reason_val))
         text = self._tr.t(
             "smart_rule_alert_msg",
@@ -400,17 +414,20 @@ class CompletionNotifier:
             action=self._tr.t("smart_rule_action_paused" if auto_paused else "smart_rule_action_notified"),
         )
         first_btn = (
-            {"text": f"▶️ {self._tr.t('btn_resume')}", "callback_data": f"ac:rs:{short_hash}:all:0"}
+            {"text": f"▶️ {self._tr.t('btn_resume')}", "callback_data": f"nf:rs:{short_hash}"}
             if auto_paused
-            else {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"ac:ps:{short_hash}:all:0"}
+            else {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"nf:ps:{short_hash}"}
         )
         markup = {
             "inline_keyboard": [
                 [
+                    {"text": f"📋 {self._tr.t('btn_detail')}", "callback_data": f"nf:dt:{short_hash}"},
+                    {"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"nf:tm:{short_hash}"},
+                ],
+                [
                     first_btn,
-                    {"text": f"📋 {self._tr.t('btn_detail')}", "callback_data": f"dt:{short_hash}:all:0"},
-                    {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"ac:dl:{short_hash}:all:0"},
-                ]
+                    {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"nf:dl:{short_hash}"},
+                ],
             ]
         }
         self._broadcast(text, reply_markup=markup, critical=False)
@@ -418,8 +435,7 @@ class CompletionNotifier:
     def _send_seed_target_notification(
         self, torrent: dict, target_hours: float, auto_paused: bool = False
     ) -> None:
-        t_hash = str(torrent.get("hash", ""))
-        short_hash = t_hash[:12]
+        short_hash = str(torrent.get("hash", "")).strip()[:12]
         time_active = int(torrent.get("time_active", 0) or 0)
         seeding_time = int(torrent.get("seeding_time", 0) or 0)
         leech_time = max(0, time_active - seeding_time)
@@ -445,17 +461,20 @@ class CompletionNotifier:
             text += "\n" + self._tr.t("notify_seed_autopaused")
 
         first_btn = (
-            {"text": f"▶️ {self._tr.t('btn_resume')}", "callback_data": f"ac:rs:{short_hash}:all:0"}
+            {"text": f"▶️ {self._tr.t('btn_resume')}", "callback_data": f"nf:rs:{short_hash}"}
             if auto_paused
-            else {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"ac:ps:{short_hash}:all:0"}
+            else {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"nf:ps:{short_hash}"}
         )
         markup = {
             "inline_keyboard": [
                 [
+                    {"text": f"📋 {self._tr.t('btn_detail')}", "callback_data": f"nf:dt:{short_hash}"},
+                    {"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"nf:tm:{short_hash}"},
+                ],
+                [
                     first_btn,
-                    {"text": f"📋 {self._tr.t('btn_detail')}", "callback_data": f"dt:{short_hash}:all:0"},
-                    {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"ac:dl:{short_hash}:all:0"},
-                ]
+                    {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"nf:dl:{short_hash}"},
+                ],
             ]
         }
         self._broadcast(text, reply_markup=markup, critical=False)

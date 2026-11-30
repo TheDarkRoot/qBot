@@ -314,6 +314,26 @@ class BotRouter:
         self._executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="qbot-worker")
         self._v25 = V25Panels(self)
         self._v26 = V26Panels(self)
+        if not getattr(self._tg, "_qbot_tracked", False):
+            _orig_send = self._tg.send_message
+            def _tracked_send(*args: Any, **kwargs: Any) -> Any:
+                res = _orig_send(*args, **kwargs)
+                if isinstance(res, dict) and res.get("message_id"):
+                    cid = (res.get("chat") or {}).get("id")
+                    if cid is not None:
+                        self._track_msg(int(cid), res["message_id"])
+                return res
+            self._tg.send_message = _tracked_send  # type: ignore[method-assign]
+            _orig_doc = self._tg.send_document
+            def _tracked_doc(*args: Any, **kwargs: Any) -> Any:
+                res = _orig_doc(*args, **kwargs)
+                if isinstance(res, dict) and res.get("message_id"):
+                    cid = (res.get("chat") or {}).get("id")
+                    if cid is not None:
+                        self._track_msg(int(cid), res["message_id"])
+                return res
+            self._tg.send_document = _tracked_doc  # type: ignore[method-assign]
+            setattr(self._tg, "_qbot_tracked", True)
 
     def shutdown(self) -> None:
         self._shutdown_event.set()
@@ -423,10 +443,9 @@ class BotRouter:
     ) -> int:
         with self._lock:
             last_id = self._last_msg_id.get(chat_id, 0)
-            is_tracked = self._active_panels.get(str(chat_id)) == msg_id
         if last_id > msg_id:
             new_id = self._send_msg(chat_id, text, reply_markup=reply_markup)
-            if new_id and is_tracked:
+            if new_id:
                 old_id = self._set_active_panel(chat_id, new_id)
                 if old_id and old_id != msg_id:
                     self._delete_or_clear(chat_id, old_id)
@@ -1364,7 +1383,6 @@ class BotRouter:
     def _render_menu(self, is_admin: bool) -> Tuple[str, Dict[str, Any]]:
         rows: List[List[Dict[str, str]]] = [
             [{"text": f"📊 {self._tr.t('menu_btn_status')}", "callback_data": "st:ref"}, {"text": f"📋 {self._tr.t('menu_btn_list')}", "callback_data": "ls:all:0"}],
-            [{"text": f"⬇️ {self._tr.t('filter_dl')}", "callback_data": "ls:dl:0"}, {"text": f"🌱 {self._tr.t('filter_up')}", "callback_data": "ls:up:0"}],
         ]
         if is_admin:
             pin_row: List[Dict[str, str]] = []
@@ -1903,6 +1921,9 @@ class BotRouter:
                 return
             if self._v26.handle_callback(kind, cb_id, chat_id, msg_id, int(user_id), parts, is_admin):
                 return
+            if kind == "nf" and len(parts) >= 3:
+                self._handle_notify_action_callback(cb_id, chat_id, parts[1], parts[2], is_admin)
+                return
 
             if kind == "cf" and len(parts) >= 2:
                 if not is_admin:
@@ -2345,7 +2366,22 @@ class BotRouter:
         sf, sr, sk = _SORT_MODES.get(sort_code, _SORT_MODES["ad"])
         torrents = self._qbt.get_torrents(filter_state=api_filter, sort=sf, reverse=sr)
         total = len(torrents)
-        rows: List[List[Dict[str, str]]] = [[{"text": f"{'• ' if c == flt else ''}{self._tr.t(_FILTERS[c][1])}", "callback_data": f"ls:{c}:0"} for c in ("all", "dl", "up", "ps", "er")]]
+        _flt_specs = (
+            ("all", "📋"),
+            ("dl", "⬇️"),
+            ("up", "🌱"),
+            ("cp", "✅"),
+            ("ps", "⏸"),
+            ("er", "❌"),
+        )
+        _flt_btns = [
+            {
+                "text": f"{'• ' if c == flt else ''}{ic} {self._tr.t(_FILTERS[c][1])}",
+                "callback_data": f"ls:{c}:0",
+            }
+            for c, ic in _flt_specs
+        ]
+        rows: List[List[Dict[str, str]]] = [_flt_btns[:3], _flt_btns[3:]]
         if total == 0:
             rows.append([{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:0"}])
             return self._tr.t("list_empty", title=title), {"inline_keyboard": rows}
@@ -2436,6 +2472,50 @@ class BotRouter:
         rows.append([lb, {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"ac:dl:{short_hash}:{flt}:{page}"}] if is_admin else [lb])
         rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}])
         return text, {"inline_keyboard": rows}
+
+    def _handle_notify_action_callback(
+        self, cb_id: str, chat_id: int, action: str, short_hash: str, is_admin: bool
+    ) -> None:
+        if action in ("tm", "ps", "rs", "dl") and not is_admin:
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
+            return
+        torrent = self._find_by_short_hash(short_hash)
+        if not torrent:
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            return
+        fh = str(torrent["hash"])
+        toast: Optional[str] = None
+        if action == "tm":
+            text, markup = self._v25.render_torrent_manage(torrent, short_hash, "all", 0)
+            self._send_panel(chat_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+            return
+        if action == "dl":
+            mk = {
+                "inline_keyboard": [
+                    [{"text": f"📄 {self._tr.t('btn_del_keep')}", "callback_data": f"dc:k:{short_hash}:all:0"}],
+                    [{"text": f"🔥 {self._tr.t('btn_del_files')}", "callback_data": f"dc:f:{short_hash}:all:0"}],
+                    [{"text": f"↩️ {self._tr.t('btn_cancel')}", "callback_data": f"dt:{short_hash}:all:0"}],
+                ]
+            }
+            self._send_panel(
+                chat_id,
+                self._tr.t("delete_confirm_msg", name=escape_html(str(torrent.get("name", "Unknown")))),
+                reply_markup=mk,
+            )
+            self._tg.answer_callback_query(cb_id)
+            return
+        if action == "ps":
+            self._qbt.pause_torrents(fh)
+            toast = self._tr.t("action_paused")
+            torrent = self._wait_torrent_state(short_hash, lambda t: is_paused_state(str(t.get("state", "")))) or torrent
+        elif action == "rs":
+            self._qbt.resume_torrents(fh)
+            toast = self._tr.t("action_resumed")
+            torrent = self._wait_torrent_state(short_hash, lambda t: not is_paused_state(str(t.get("state", "")))) or torrent
+        text, markup = self._build_detail_view(torrent, short_hash, "all", 0, is_admin)
+        self._send_panel(chat_id, text, reply_markup=markup)
+        self._tg.answer_callback_query(cb_id, text=toast)
 
     def _show_detail(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, is_admin: bool, toast: Optional[str] = None, torrent: Optional[Dict[str, Any]] = None) -> None:
         if torrent is None:
