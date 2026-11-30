@@ -567,6 +567,12 @@ class BotRouter:
             return text, {"inline_keyboard": rows}
         if cat == "dl":
             text = self._tr.t("settings_cat_dl_msg")
+            try:
+                t_on = self._qbt.get_speed_limits_mode()
+                ts = self._tr.t("turtle_on" if t_on else "turtle_off")
+                turtle_txt = f"🐢 {self._tr.t('btn_turtle_toggle')}: {ts}"
+            except QBittorrentError:
+                turtle_txt = f"🐢 {self._tr.t('btn_turtle_toggle')}"
             rows = [
                 [
                     {"text": f"🔎 {self._tr.t('menu_btn_search')}", "callback_data": "sr:m"},
@@ -574,16 +580,17 @@ class BotRouter:
                 ],
                 [
                     {"text": f"⚡ {self._tr.t('btn_speed')}", "callback_data": "sp:m"},
+                    {"text": turtle_txt, "callback_data": "cf:tu"},
+                ],
+                [
                     {"text": f"⏰ {self._tr.t('menu_btn_schedule')}", "callback_data": "sc:rf"},
-                ],
-                [
                     {"text": f"⚙️ {self._tr.t('settings_btn_sched')}", "callback_data": "ss:m"},
-                    {"text": f"📡 {self._tr.t('menu_btn_rss')}", "callback_data": "rs:fd"},
                 ],
                 [
+                    {"text": f"📡 {self._tr.t('menu_btn_rss')}", "callback_data": "rs:fd"},
                     {"text": f"🧠 {self._tr.t('settings_btn_rules')}", "callback_data": "rl:m"},
-                    {"text": f"🛠 {self._tr.t('settings_btn_general')}", "callback_data": "cf:gen"},
                 ],
+                [{"text": f"🛠 {self._tr.t('settings_btn_general')}", "callback_data": "cf:gen"}],
                 [
                     {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:m"},
                     {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
@@ -711,6 +718,16 @@ class BotRouter:
             text, markup = self._render_settings_general()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._tg.answer_callback_query(cb_id)
+            return
+
+        if sub == "tu":
+            self._qbt.toggle_speed_limits_mode()
+            toast = self._tr.t(
+                "turtle_toggled_on" if self._qbt.get_speed_limits_mode() else "turtle_toggled_off"
+            )
+            text, markup = self._render_settings_category("dl")
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id, text=toast)
             return
 
         if sub == "ap":
@@ -2256,6 +2273,10 @@ class BotRouter:
         with self._lock:
             self._batch_cats[chat_id] = cats[:8]
         rows: List[List[Dict[str, str]]] = [
+            [
+                {"text": f"⏸ {self._tr.t('btn_pause_all')}", "callback_data": f"ba:pa:{flt}:{page}"},
+                {"text": f"▶️ {self._tr.t('btn_resume_all')}", "callback_data": f"ba:rs:{flt}:{page}"},
+            ],
             [{"text": f"⏸ {self._tr.t('btn_batch_pause_done')} ({len(comp)})", "callback_data": f"ba:pc:{flt}:{page}"}],
             [{"text": f"🔍 {self._tr.t('btn_batch_recheck_err')} ({len(errs)})", "callback_data": f"ba:re:{flt}:{page}"}],
             [{"text": f"📡 {self._tr.t('btn_batch_reannounce_all')}", "callback_data": f"ba:ra:{flt}:{page}"}],
@@ -2273,7 +2294,17 @@ class BotRouter:
             self._tg.answer_callback_query(cb_id)
             return
         toast, flt, page = self._tr.t("batch_none_affected"), "all", 0
-        if sub == "pc" and len(parts) >= 4:
+        if sub == "pa" and len(parts) >= 4:
+            flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
+            self._qbt.pause_torrents("all")
+            time.sleep(0.4)
+            toast = self._tr.t("action_paused_all")
+        elif sub == "rs" and len(parts) >= 4:
+            flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
+            self._qbt.resume_torrents("all")
+            time.sleep(0.4)
+            toast = self._tr.t("action_resumed_all")
+        elif sub == "pc" and len(parts) >= 4:
             flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
             hs = [str(t["hash"]) for t in self._qbt.get_torrents() if float(t.get("progress", 0.0)) >= 1.0 and not is_paused_state(str(t.get("state", "")))]
             if hs:
@@ -2319,11 +2350,10 @@ class BotRouter:
         )
         cm = {"connected": self._tr.t("conn_connected"), "firewalled": self._tr.t("conn_firewalled"), "disconnected": self._tr.t("conn_disconnected")}
         text += "\n" + self._tr.t("status_net_line", conn=cm.get(str(transfer.get("connection_status") or "").lower(), "—"), dht=int(transfer.get("dht_nodes", 0) or 0))
-        rows: List[List[Dict[str, str]]] = [[{"text": f"📋 {self._tr.t('filter_all')}", "callback_data": "ls:all:0"}, {"text": f"⬇️ {self._tr.t('filter_dl')}", "callback_data": "ls:dl:0"}]]
-        if is_admin:
-            ts = self._tr.t("turtle_on" if turtle_on else "turtle_off")
-            rows.extend([[{"text": f"🐢 {self._tr.t('btn_turtle_toggle')}: {ts}", "callback_data": "gl:tu"}, {"text": f"⚡ {self._tr.t('btn_speed')}", "callback_data": "sp:m"}], [{"text": f"⏸ {self._tr.t('btn_pause_all')}", "callback_data": "gl:pa"}, {"text": f"▶️ {self._tr.t('btn_resume_all')}", "callback_data": "gl:ra"}]])
-        rows.append([{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "st:ref"}])
+        rows: List[List[Dict[str, str]]] = [
+            [{"text": f"📋 {self._tr.t('filter_all')}", "callback_data": "ls:all:0"}],
+            [{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "st:ref"}],
+        ]
         return text, {"inline_keyboard": rows}
 
     def _preset_label(self, kb: int) -> str:
