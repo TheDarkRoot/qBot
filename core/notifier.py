@@ -1,0 +1,695 @@
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+import urllib.parse
+from datetime import datetime
+from typing import Any, Callable, Dict, Iterable, Optional, Set
+
+from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core.formatters import format_size, is_paused_state, safe_category
+from core.i18n import Translator
+from core import notify_buttons as nb
+from core.state import StateStore
+from telegram.client import TelegramClient, TelegramError, escape_html
+
+
+def _format_ts(ts: Any) -> str:
+    try:
+        val = int(ts or 0)
+        if val <= 0:
+            return "—"
+        return datetime.fromtimestamp(val).strftime("%d.%m.%Y %H:%M")
+    except (ValueError, OSError, OverflowError):
+        return "—"
+
+
+def _format_hours_duration(seconds: Any) -> str:
+    try:
+        sec = int(seconds or 0)
+    except (TypeError, ValueError):
+        return "—"
+    if sec <= 0:
+        return "—"
+    total_hours, rem = divmod(sec, 3600)
+    mins, secs = divmod(rem, 60)
+    if total_hours >= 24:
+        days, rem_h = divmod(total_hours, 24)
+        return f"{total_hours}h {mins}m ({days}d {rem_h}h)"
+    if total_hours > 0:
+        return f"{total_hours}h {mins}m"
+    return f"{mins}m" if mins > 0 else f"{secs}s"
+
+
+class CompletionNotifier:
+    """Background watcher for completion, seed-time target (Auto-Pause), smart Ratio/Stalled rules, and watchdog."""
+
+    def __init__(
+        self,
+        qbt: QBittorrentClient,
+        tg: TelegramClient,
+        translator: Translator,
+        notify_chat_ids: Iterable[int],
+        stop_event: threading.Event,
+        interval_sec: int = 30,
+        notify_on_complete: bool = True,
+        notify_on_seed_target: bool = True,
+        seed_target_hours: float = 150,
+        auto_pause_on_seed_target: bool = False,
+        state: Optional[StateStore] = None,
+        watchdog_cfg: Optional[Dict[str, Any]] = None,
+        smart_rules_cfg: Optional[Dict[str, Any]] = None,
+        quiet_check: Optional[Callable[[], bool]] = None,
+        on_seed_target_reached: Optional[Callable[[dict], None]] = None,
+        auto_recover_cfg: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        self._qbt = qbt
+        self._tg = tg
+        self._tr = translator
+        self._chat_ids = list(notify_chat_ids)
+        self._stop_event = stop_event
+        self._interval = max(10, int(interval_sec))
+        self._lock = threading.RLock()
+        self._notify_on_complete = bool(notify_on_complete)
+        self._seed_target_hours = max(0.0, float(seed_target_hours or 0.0))
+        self._seed_target_sec = int(round(self._seed_target_hours * 3600))
+        self._notify_on_seed_target = bool(notify_on_seed_target) and self._seed_target_sec > 0
+        self._auto_pause_default = bool(auto_pause_on_seed_target)
+        self._state = state
+        self._quiet_check = quiet_check
+        self._on_seed_target_reached = on_seed_target_reached
+        self._logger = logging.getLogger("qbot.notifier")
+
+        sr = smart_rules_cfg or {}
+        act = str(sr.get("action") or "notify").strip().lower()
+        self._smart_rules: Dict[str, Any] = {
+            "enabled": bool(sr.get("enabled", False)),
+            "ratio_limit": max(0.0, float(sr.get("ratio_limit", 0.0) or 0.0)),
+            "stalled_days": max(0, int(sr.get("stalled_days", 0) or 0)),
+            "action": act if act in ("notify", "pause") else "notify",
+        }
+
+        self._notified: Set[str] = set()
+        self._initialized = False
+        # v2.14.0: "indirildi" bildirimi yalnizca bu surecte GERCEKTEN indirilirken
+        # gorulen (veya bot calisirken yeni eklenen) torrentler icin gonderilir.
+        # Yeniden dogrulama (recheck) ile %100'e cikan torrentler bildirim uretmez.
+        self._seen_downloading: Set[str] = set()
+        self._known_hashes: Set[str] = set()
+        self._started_at = time.time()
+
+        rc = auto_recover_cfg or {}
+        self._recover_enabled = bool(rc.get("enabled", False))
+        self._recover_wait = max(30, int(rc.get("resume_wait_sec", 90) or 90))
+        self._recover: Dict[str, Dict[str, Any]] = {}
+
+        saved_seed = (
+            self._state.get("seed_target_notified", [])
+            if self._state is not None
+            else []
+        )
+        self._seed_notified: Set[str] = (
+            {str(h) for h in saved_seed if h} if isinstance(saved_seed, list) else set()
+        )
+
+        saved_smart = (
+            self._state.get("smart_rule_notified", [])
+            if self._state is not None
+            else []
+        )
+        self._smart_notified: Set[str] = (
+            {str(h) for h in saved_smart if h} if isinstance(saved_smart, list) else set()
+        )
+
+        raw_ap = (
+            self._state.get("seed_autopause_map", {})
+            if self._state is not None
+            else {}
+        )
+        self._auto_pause_map: Dict[str, bool] = (
+            {str(k): bool(v) for k, v in raw_ap.items() if k}
+            if isinstance(raw_ap, dict)
+            else {}
+        )
+
+        wd = watchdog_cfg or {}
+        self._wd_enabled = bool(wd.get("enabled", True))
+        self._wd_threshold = max(1, int(wd.get("fail_threshold", 3)))
+        self._wd_cooldown_sec = max(300, int(wd.get("alert_cooldown_min", 30)) * 60)
+        self._wd_restart_cmd = str(wd.get("restart_command") or "").strip()
+        self._wd_fail_count = 0
+        self._wd_is_down = False
+        self._wd_last_alert_at = 0.0
+
+        self._thread = threading.Thread(
+            target=self._run, name="qbot-notifier", daemon=True
+        )
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def join(self, timeout: float = 5.0) -> None:
+        if self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+
+    def _is_quiet(self) -> bool:
+        if self._quiet_check is None:
+            return False
+        try:
+            return bool(self._quiet_check())
+        except Exception:
+            return False
+
+    # ---- Smart Seed / Olü Torrent Kurallari ----
+
+    def get_smart_rules_config(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self._smart_rules)
+
+    def update_smart_rules_config(self, **kwargs: Any) -> Dict[str, Any]:
+        with self._lock:
+            if "enabled" in kwargs:
+                self._smart_rules["enabled"] = bool(kwargs["enabled"])
+            if "ratio_limit" in kwargs:
+                self._smart_rules["ratio_limit"] = max(0.0, round(float(kwargs["ratio_limit"] or 0.0), 2))
+            if "stalled_days" in kwargs:
+                self._smart_rules["stalled_days"] = max(0, int(kwargs["stalled_days"] or 0))
+            if "action" in kwargs and kwargs["action"] in ("notify", "pause"):
+                self._smart_rules["action"] = kwargs["action"]
+            return dict(self._smart_rules)
+
+    @property
+    def global_auto_pause(self) -> bool:
+        with self._lock:
+            return self._auto_pause_default
+
+    def set_global_auto_pause(self, enabled: bool) -> None:
+        with self._lock:
+            self._auto_pause_default = bool(enabled)
+
+    def is_auto_pause_enabled(self, torrent_hash: str) -> bool:
+        with self._lock:
+            if torrent_hash in self._auto_pause_map:
+                return self._auto_pause_map[torrent_hash]
+            return self._auto_pause_default
+
+    def set_torrent_auto_pause(self, torrent_hash: str, enabled: bool) -> bool:
+        with self._lock:
+            self._auto_pause_map[str(torrent_hash)] = bool(enabled)
+            snapshot = dict(self._auto_pause_map)
+        if self._state is not None:
+            self._state.set("seed_autopause_map", snapshot)
+        return bool(enabled)
+
+    def toggle_torrent_auto_pause(self, torrent_hash: str) -> bool:
+        cur = self.is_auto_pause_enabled(torrent_hash)
+        return self.set_torrent_auto_pause(torrent_hash, not cur)
+
+    def set_seed_target_hours(self, hours: float) -> None:
+        with self._lock:
+            self._seed_target_hours = max(0.0, float(hours or 0.0))
+            self._seed_target_sec = int(round(self._seed_target_hours * 3600))
+            self._notify_on_seed_target = self._seed_target_sec > 0
+
+    def set_watchdog_restart_cmd(self, cmd: str) -> None:
+        with self._lock:
+            self._wd_restart_cmd = str(cmd or "").strip()
+
+    @staticmethod
+    def _is_completed(torrent: dict) -> bool:
+        size = int(torrent.get("size", 0) or 0)
+        progress = float(torrent.get("progress", 0.0) or 0.0)
+        amount_left = int(torrent.get("amount_left", 1) or 0)
+        return size > 0 and (progress >= 0.9999 or amount_left == 0)
+
+    def _broadcast(
+        self,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+        critical: bool = False,
+    ) -> None:
+        silent = False if critical else self._is_quiet()
+        for chat_id in self._chat_ids:
+            try:
+                self._tg.send_message(
+                    chat_id,
+                    text,
+                    reply_markup=reply_markup,
+                    disable_notification=silent,
+                )
+            except TelegramError as exc:
+                self._logger.warning("Failed to send alert to %s: %s", chat_id, exc)
+
+    def _poll_once(self) -> None:
+        torrents = self._qbt.get_torrents()
+        current_hashes: Set[str] = set()
+        seed_dirty = False
+        smart_dirty = False
+        sent_count = 0
+        now_ts = time.time()
+
+        with self._lock:
+            notify_complete = self._notify_on_complete
+            notify_seed = self._notify_on_seed_target
+            seed_target_sec = self._seed_target_sec
+            seed_target_hours = self._seed_target_hours
+            smart_cfg = dict(self._smart_rules)
+
+        for item in torrents:
+            t_hash = str(item.get("hash", ""))
+            if not t_hash:
+                continue
+            current_hashes.add(t_hash)
+            state_str = str(item.get("state", ""))
+            completed = self._is_completed(item)
+
+            is_new = (
+                self._initialized
+                and t_hash not in self._known_hashes
+                and int(item.get("added_on", 0) or 0) >= int(self._started_at) - 60
+            )
+            if not completed and (state_str in self._ACTIVE_DL_STATES or is_new):
+                self._seen_downloading.add(t_hash)
+
+            if completed:
+                eligible = t_hash in self._seen_downloading or is_new
+                self._seen_downloading.discard(t_hash)
+                if notify_complete and eligible and t_hash not in self._notified:
+                    self._notified.add(t_hash)
+                    self._send_completion_notification(item)
+                else:
+                    self._notified.add(t_hash)
+            else:
+                self._notified.discard(t_hash)
+
+                if notify_seed and t_hash not in self._seed_notified:
+                    seeding_time = int(item.get("seeding_time", 0) or 0)
+                    if seeding_time >= seed_target_sec:
+                        auto_paused = False
+                        if self.is_auto_pause_enabled(t_hash) and not is_paused_state(state_str):
+                            try:
+                                self._qbt.pause_torrents(t_hash)
+                                auto_paused = True
+                            except QBittorrentError as exc:
+                                self._logger.warning("Auto-pause failed for %s: %s", t_hash[:12], exc)
+
+                        if sent_count > 0:
+                            time.sleep(0.35)
+                        self._send_seed_target_notification(item, seed_target_hours, auto_paused=auto_paused)
+                        self._seed_notified.add(t_hash)
+                        seed_dirty = True
+                        sent_count += 1
+                        if self._on_seed_target_reached is not None:
+                            try:
+                                self._on_seed_target_reached(item)
+                            except Exception as exc:  # otomatik duraklatma hatasi bildirimi engellemesin
+                                self._logger.warning("Seed target callback failed: %s", exc)
+
+            # ---- Akilli Seed (Ratio) & Olu/Stalled Torrent Kurallari ----
+            if smart_cfg["enabled"] and not is_paused_state(state_str):
+                ratio_hit = (
+                    completed
+                    and smart_cfg["ratio_limit"] > 0.0
+                    and float(item.get("ratio", 0.0) or 0.0) >= smart_cfg["ratio_limit"]
+                )
+                ratio_key = f"r:{t_hash}"
+                if ratio_hit and ratio_key not in self._smart_notified:
+                    paused_now = False
+                    if smart_cfg["action"] == "pause":
+                        try:
+                            self._qbt.pause_torrents(t_hash)
+                            paused_now = True
+                        except QBittorrentError:
+                            pass
+                    if sent_count > 0:
+                        time.sleep(0.35)
+                    self._send_smart_rule_notification(
+                        item,
+                        reason_key="smart_rule_reason_ratio",
+                        reason_val=f"{float(item.get('ratio', 0.0)):.2f} ≥ {smart_cfg['ratio_limit']:.2f}",
+                        auto_paused=paused_now,
+                    )
+                    self._smart_notified.add(ratio_key)
+                    smart_dirty = True
+                    sent_count += 1
+
+                if smart_cfg["stalled_days"] > 0:
+                    stall_sec = smart_cfg["stalled_days"] * 86400
+                    dls = int(item.get("dlspeed", 0) or 0)
+                    ups = int(item.get("upspeed", 0) or 0)
+                    added_on = int(item.get("added_on", 0) or 0)
+                    last_act = int(item.get("last_activity", 0) or 0) or added_on
+                    stall_key = f"s:{t_hash}"
+                    is_stalled_dead = (
+                        dls == 0
+                        and ups == 0
+                        and added_on > 0
+                        and (now_ts - added_on) >= stall_sec
+                        and (now_ts - last_act) >= stall_sec
+                    )
+                    if is_stalled_dead and stall_key not in self._smart_notified:
+                        paused_now = False
+                        if smart_cfg["action"] == "pause":
+                            try:
+                                self._qbt.pause_torrents(t_hash)
+                                paused_now = True
+                            except QBittorrentError:
+                                pass
+                        idle_days = int((now_ts - last_act) // 86400)
+                        if sent_count > 0:
+                            time.sleep(0.35)
+                        self._send_smart_rule_notification(
+                            item,
+                            reason_key="smart_rule_reason_stalled",
+                            reason_val=f"{idle_days}d (0 B/s)",
+                            auto_paused=paused_now,
+                        )
+                        self._smart_notified.add(stall_key)
+                        smart_dirty = True
+                        sent_count += 1
+                    elif not is_stalled_dead and stall_key in self._smart_notified:
+                        self._smart_notified.discard(stall_key)
+                        smart_dirty = True
+
+        self._notified.intersection_update(current_hashes)
+        self._seen_downloading.intersection_update(current_hashes)
+        self._known_hashes = current_hashes
+        try:
+            self._auto_recover(torrents)
+        except QBittorrentError as exc:
+            self._logger.warning("Auto-recover step failed: %s", exc)
+        before_seed_len = len(self._seed_notified)
+        self._seed_notified.intersection_update(current_hashes)
+
+        before_smart_len = len(self._smart_notified)
+        self._smart_notified = {
+            k for k in self._smart_notified
+            if (k.split(":", 1)[1] if ":" in k else k) in current_hashes
+        }
+
+        ap_dirty = False
+        with self._lock:
+            stale = [h for h in self._auto_pause_map if h not in current_hashes]
+            for h in stale:
+                del self._auto_pause_map[h]
+                ap_dirty = True
+            ap_snapshot = dict(self._auto_pause_map)
+
+        if self._state is not None:
+            if seed_dirty or len(self._seed_notified) != before_seed_len:
+                self._state.set("seed_target_notified", sorted(self._seed_notified))
+            if smart_dirty or len(self._smart_notified) != before_smart_len:
+                self._state.set("smart_rule_notified", sorted(self._smart_notified))
+            if ap_dirty:
+                self._state.set("seed_autopause_map", ap_snapshot)
+
+        self._initialized = True
+
+    _ACTIVE_DL_STATES = ("downloading", "forcedDL", "stalledDL", "metaDL", "forcedMetaDL")
+    _ERROR_STATES = ("missingFiles", "error")
+
+    # ---- Otomatik Kurtarma (yeniden baslatma sonrasi hatali torrentler) ----
+
+    @property
+    def recover_enabled(self) -> bool:
+        with self._lock:
+            return self._recover_enabled
+
+    def set_recover_enabled(self, value: bool) -> None:
+        with self._lock:
+            self._recover_enabled = bool(value)
+            if not value:
+                self._recover.clear()
+
+    def qbt_is_local(self) -> bool:
+        try:
+            host = urllib.parse.urlparse(str(self._qbt.get_connection_info().get("url") or "")).hostname or ""
+        except Exception:
+            return False
+        return host in ("127.0.0.1", "localhost", "::1") or host.startswith("127.")
+
+    @staticmethod
+    def _torrent_path(item: dict) -> str:
+        return str(item.get("content_path") or item.get("save_path") or "").strip()
+
+    def recover_now(self) -> int:
+        """Hatali torrentleri hemen devam ettirmeyi dene (dosyalari yerinde olanlar)."""
+        if not self.qbt_is_local():
+            return 0
+        torrents = self._qbt.get_torrents()
+        targets = [
+            str(t["hash"]) for t in torrents
+            if str(t.get("state", "")) in self._ERROR_STATES and os.path.exists(self._torrent_path(t))
+        ]
+        if targets:
+            self._qbt.resume_torrents(targets)
+            now = time.monotonic()
+            with self._lock:
+                for h in targets:
+                    self._recover[h] = {"step": 1, "ts": now, "name": "", "missing_since": None, "missing_sent": False}
+        return len(targets)
+
+    def _auto_recover(self, torrents: list) -> None:
+        if not self.recover_enabled or not self.qbt_is_local():
+            return
+        now = time.monotonic()
+        errored = {str(t["hash"]): t for t in torrents if t.get("hash") and str(t.get("state", "")) in self._ERROR_STATES}
+        recovered: list = []
+        to_resume: list = []
+        to_recheck: list = []
+        failed: list = []
+        missing: list = []
+        with self._lock:
+            for h in list(self._recover):
+                if h not in errored:
+                    if self._recover[h]["step"] >= 1:
+                        recovered.append(self._recover[h]["name"] or h[:10])
+                    del self._recover[h]
+            for h, t in errored.items():
+                name = str(t.get("name") or h[:10])
+                e = self._recover.setdefault(h, {"step": 0, "ts": now, "name": name, "missing_since": None, "missing_sent": False})
+                e["name"] = name
+                if not os.path.exists(self._torrent_path(t)):
+                    # Disk henuz baglanmamis olabilir: dosyalar yokken DOGRULAMA YAPMA
+                    # (yapilirsa torrent %0'a duser ve bastan iner).
+                    e["missing_since"] = e["missing_since"] or now
+                    if not e["missing_sent"] and now - e["missing_since"] >= 600:
+                        e["missing_sent"] = True
+                        missing.append(name)
+                    continue
+                e["missing_since"] = None
+                if e["step"] == 0:
+                    to_resume.append(h)
+                    e.update(step=1, ts=now)
+                elif e["step"] == 1 and now - e["ts"] >= self._recover_wait:
+                    to_recheck.append(h)
+                    e.update(step=2, ts=now)
+                elif e["step"] == 2 and now - e["ts"] >= 1800:
+                    e["step"] = 3
+                    failed.append(name)
+        if to_resume:
+            self._logger.info("Auto-recover: resuming %d errored torrent(s)", len(to_resume))
+            self._qbt.resume_torrents(to_resume)
+        if to_recheck:
+            self._logger.info("Auto-recover: rechecking %d torrent(s)", len(to_recheck))
+            self._qbt.recheck_torrents(to_recheck)
+
+        def _names(items: list) -> str:
+            shown = "\n".join(f"• {escape_html(n[:60])}" for n in items[:10])
+            return shown + (f"\n<i>… +{len(items) - 10}</i>" if len(items) > 10 else "")
+
+        if recovered:
+            self._broadcast(
+                self._tr.t("rc_recovered_msg", count=len(recovered), names=_names(recovered)),
+                reply_markup=nb.with_nav(self._tr, [nb.LIST_ALL, nb.RECOVER]),
+            )
+        if failed:
+            self._broadcast(
+                self._tr.t("rc_failed_msg", count=len(failed), names=_names(failed)),
+                reply_markup=nb.with_nav(self._tr, [nb.LIST_ERR, nb.LOGS_QBT]),
+                critical=True,
+            )
+        if missing:
+            self._broadcast(
+                self._tr.t("rc_missing_msg", count=len(missing), names=_names(missing)),
+                reply_markup=nb.with_nav(self._tr, [nb.LIST_ERR, nb.DISKS]),
+                critical=True,
+            )
+
+    def _send_completion_notification(self, torrent: dict) -> None:
+        short_hash = str(torrent.get("hash", "")).strip()[:12]
+        text = self._tr.t(
+            "notify_completed",
+            name=escape_html(torrent.get("name", "Unknown")),
+            size=format_size(torrent.get("size", 0)),
+            ratio=f"{float(torrent.get('ratio', 0.0)):.2f}",
+            save_path=escape_html(torrent.get("save_path", "")),
+        )
+        markup = None
+        if short_hash:
+            markup = {
+                "inline_keyboard": [
+                    [
+                        {"text": f"📋 {self._tr.t('btn_detail')}", "callback_data": f"nf:dt:{short_hash}"},
+                        {"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"nf:tm:{short_hash}"},
+                    ],
+                    [
+                        {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"nf:ps:{short_hash}"},
+                        {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"nf:dl:{short_hash}"},
+                    ],
+                ]
+            }
+        self._broadcast(text, reply_markup=markup, critical=False)
+
+    def _send_smart_rule_notification(
+        self, torrent: dict, reason_key: str, reason_val: str, auto_paused: bool = False
+    ) -> None:
+        short_hash = str(torrent.get("hash", "")).strip()[:12]
+        reason_txt = self._tr.t(reason_key, val=escape_html(reason_val))
+        text = self._tr.t(
+            "smart_rule_alert_msg",
+            reason=reason_txt,
+            name=escape_html(torrent.get("name", "Unknown")),
+            size=format_size(torrent.get("size", 0)),
+            ratio=f"{float(torrent.get('ratio', 0.0)):.2f}",
+            action=self._tr.t("smart_rule_action_paused" if auto_paused else "smart_rule_action_notified"),
+        )
+        first_btn = (
+            {"text": f"▶️ {self._tr.t('btn_resume')}", "callback_data": f"nf:rs:{short_hash}"}
+            if auto_paused
+            else {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"nf:ps:{short_hash}"}
+        )
+        markup = {
+            "inline_keyboard": [
+                [
+                    {"text": f"📋 {self._tr.t('btn_detail')}", "callback_data": f"nf:dt:{short_hash}"},
+                    {"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"nf:tm:{short_hash}"},
+                ],
+                [
+                    first_btn,
+                    {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"nf:dl:{short_hash}"},
+                ],
+            ]
+        }
+        self._broadcast(text, reply_markup=markup, critical=False)
+
+    def _send_seed_target_notification(
+        self, torrent: dict, target_hours: float, auto_paused: bool = False
+    ) -> None:
+        short_hash = str(torrent.get("hash", "")).strip()[:12]
+        time_active = int(torrent.get("time_active", 0) or 0)
+        seeding_time = int(torrent.get("seeding_time", 0) or 0)
+        leech_time = max(0, time_active - seeding_time)
+        hours_lbl = (
+            str(int(target_hours)) if target_hours.is_integer() else f"{target_hours:.1f}"
+        )
+
+        text = self._tr.t(
+            "notify_seed_target",
+            hours=hours_lbl,
+            name=escape_html(torrent.get("name", "Unknown")),
+            size=format_size(torrent.get("size", 0)),
+            uploaded=format_size(torrent.get("uploaded", 0)),
+            ratio=f"{float(torrent.get('ratio', 0.0)):.2f}",
+            category=safe_category(torrent.get("category")),
+            save_path=escape_html(torrent.get("save_path", "")),
+            added=_format_ts(torrent.get("added_on")),
+            completed=_format_ts(torrent.get("completion_on")),
+            leech=_format_hours_duration(leech_time),
+            seed=_format_hours_duration(seeding_time),
+        )
+        if auto_paused:
+            text += "\n" + self._tr.t("notify_seed_autopaused")
+
+        first_btn = (
+            {"text": f"▶️ {self._tr.t('btn_resume')}", "callback_data": f"nf:rs:{short_hash}"}
+            if auto_paused
+            else {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"nf:ps:{short_hash}"}
+        )
+        markup = {
+            "inline_keyboard": [
+                [
+                    {"text": f"📋 {self._tr.t('btn_detail')}", "callback_data": f"nf:dt:{short_hash}"},
+                    {"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"nf:tm:{short_hash}"},
+                ],
+                [
+                    first_btn,
+                    {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"nf:dl:{short_hash}"},
+                ],
+            ]
+        }
+        self._broadcast(text, reply_markup=markup, critical=False)
+
+    def _handle_poll_error(self, exc: Exception) -> None:
+        self._wd_fail_count += 1
+        self._logger.debug(
+            "Notifier poll failed (%s/%s): %s",
+            self._wd_fail_count,
+            self._wd_threshold,
+            exc,
+        )
+        if not self._wd_enabled or self._wd_fail_count < self._wd_threshold:
+            return
+
+        now = time.monotonic()
+        if self._wd_is_down and (now - self._wd_last_alert_at) < self._wd_cooldown_sec:
+            return
+
+        self._wd_is_down = True
+        self._wd_last_alert_at = now
+        text = self._tr.t(
+            "watchdog_down",
+            fails=self._wd_fail_count,
+            error=escape_html(str(exc)[:180]),
+        )
+        with self._lock:
+            has_cmd = bool(self._wd_restart_cmd)
+        markup: Optional[Dict[str, Any]] = None
+        if has_cmd:
+            markup = {
+                "inline_keyboard": [
+                    [
+                        {
+                            "text": f"🔄 {self._tr.t('btn_watchdog_restart')}",
+                            "callback_data": "wd:rs",
+                        }
+                    ]
+                ]
+            }
+        markup = nb.with_nav(self._tr, [nb.LOGS_QBT, nb.SERVICES], markup)
+        self._broadcast(text, reply_markup=markup, critical=True)
+
+    def _handle_poll_success(self) -> None:
+        was_down = self._wd_is_down
+        self._wd_fail_count = 0
+        self._wd_is_down = False
+        if was_down and self._wd_enabled:
+            self._broadcast(
+                self._tr.t("watchdog_recovered"),
+                reply_markup=nb.with_nav(self._tr, [nb.STATUS, nb.LIST_ERR]),
+                critical=True,
+            )
+
+    def _run(self) -> None:
+        self._logger.info(
+            "Notifier started (interval: %ss, complete: %s, seed_target: %sh [%s], smart_rules: %s, watchdog: %s).",
+            self._interval,
+            self._notify_on_complete,
+            self._seed_target_hours,
+            self._notify_on_seed_target,
+            self._smart_rules["enabled"],
+            self._wd_enabled,
+        )
+        while not self._stop_event.is_set():
+            try:
+                self._poll_once()
+                self._handle_poll_success()
+            except QBittorrentError as exc:
+                self._handle_poll_error(exc)
+            except Exception as exc:
+                self._logger.error("Unexpected notifier error: %s", exc)
+
+            self._stop_event.wait(self._interval)
+        self._logger.info("Notifier stopped.")

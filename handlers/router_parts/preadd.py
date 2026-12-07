@@ -1,0 +1,593 @@
+"""Ekleme sihirbazi: magnet / .torrent on-izleme, kategori, dosya ve klasor secimi."""
+
+from __future__ import annotations
+
+import base64
+import math
+import os
+import re
+import shutil
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import unquote_plus
+
+from api.qbittorrent import QBittorrentError
+from core.auth import Role
+from core.bencode import BencodeError, parse_torrent_bytes
+from core.formatters import format_size, truncate
+from core.magnet import build_magnet
+from handlers.router_parts.base import RouterContext
+from handlers.router_parts.common import (
+    _FILES_PER_PAGE,
+)
+from telegram.client import TelegramError, escape_html
+
+_BTIH_RE = re.compile(r"xt=urn:btih:([A-Za-z0-9]{32,40})", re.IGNORECASE)
+
+_VIDEO_EXTS = {
+    ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".wmv",
+    ".webm", ".ts", ".m2ts", ".flv", ".mpg", ".mpeg",
+}
+
+_JUNK_EXTS = {
+    ".nfo", ".txt", ".jpg", ".jpeg", ".png", ".gif", ".bmp",
+    ".url", ".htm", ".html", ".sfv", ".md5", ".exe", ".diz",
+}
+
+_FOLDERS_PER_PAGE = 8
+
+_PENDING_TTL_SEC = 600
+
+_MAX_PENDING_ADDS = 10
+
+def _is_video_file(file_entry: Dict[str, Any]) -> bool:
+    return Path(str(file_entry.get("name") or "").lower()).suffix in _VIDEO_EXTS
+
+
+def _is_junk_or_sample(file_entry: Dict[str, Any]) -> bool:
+    name = str(file_entry.get("name") or "").lower()
+    folder = str(file_entry.get("folder") or "").lower()
+    if Path(name).suffix in _JUNK_EXTS or "sample" in name:
+        return True
+    return bool(folder and any("sample" in seg for seg in folder.split("/")))
+
+
+def _extract_magnet_hash(link: str) -> str:
+    m = _BTIH_RE.search(link or "")
+    if not m:
+        return ""
+    raw = m.group(1).strip()
+    if len(raw) == 40:
+        return raw.lower()
+    if len(raw) == 32:
+        try:
+            return base64.b32decode(raw.upper()).hex().lower()
+        except Exception:
+            return ""
+    return ""
+
+
+def _get_free_bytes(path_str: str) -> Optional[int]:
+    cleaned = str(path_str or "").strip()
+    if not cleaned:
+        return None
+    p = Path(cleaned)
+    while not p.exists() and p.parent != p:
+        p = p.parent
+    if not p.exists():
+        return None
+    try:
+        if hasattr(os, "statvfs"):
+            st = os.statvfs(str(p))
+            return int(st.f_bavail * st.f_frsize)
+        return int(shutil.disk_usage(str(p)).free)
+    except OSError:
+        return None
+
+
+
+
+class PreaddMixin(RouterContext):
+    """Ekleme sihirbazi: magnet / .torrent on-izleme, kategori, dosya ve klasor secimi."""
+
+
+    # =========================================================================
+    # EKLEME ONCESI SIHIRBAZ + AKILLI FILTRELER + KLASOR GEZGINI
+    # =========================================================================
+
+    def _prune_pending(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            for pid in [k for k, v in self._pending_adds.items() if (now - v["created_at"]) > _PENDING_TTL_SEC]:
+                del self._pending_adds[pid]
+            while len(self._pending_adds) >= _MAX_PENDING_ADDS:
+                del self._pending_adds[min(self._pending_adds, key=lambda k: self._pending_adds[k]["created_at"])]
+
+    def _create_pending(
+        self, user_id: int, kind: str, label: str, links: Optional[List[str]] = None, filename: str = "", content: bytes = b""
+    ) -> str:
+        self._prune_pending()
+        pid = uuid.uuid4().hex[:8]
+        cat_paths: Dict[str, str] = {}
+        try:
+            raw_cats = self._qbt.get_categories()
+            cats = sorted(raw_cats.keys())
+            for cname, cinfo in raw_cats.items():
+                if isinstance(cinfo, dict) and cinfo.get("savePath"):
+                    cat_paths[cname] = str(cinfo["savePath"]).strip()
+        except QBittorrentError:
+            cats = []
+
+        info_hash, files, folders, selected = "", [], [], set()
+        trackers: List[str] = []
+        if kind == "file" and content:
+            try:
+                parsed = parse_torrent_bytes(content)
+                info_hash, files, folders = parsed["info_hash"], parsed["files"], parsed["folders"]
+                trackers = list(parsed.get("trackers") or [])
+                selected = {int(f["index"]) for f in files}
+                if parsed.get("name"):
+                    label = truncate(str(parsed["name"]), 54)
+            except BencodeError:
+                pass
+        elif kind == "links" and links and len(links) == 1:
+            info_hash = _extract_magnet_hash(links[0])
+
+        is_dup = False
+        if info_hash:
+            try:
+                is_dup = self._qbt.get_torrent(info_hash) is not None
+            except QBittorrentError:
+                pass
+
+        with self._lock:
+            self._pending_adds[pid] = {
+                "user_id": user_id, "kind": kind, "label": label, "links": links or [], "filename": filename,
+                "content": content, "info_hash": info_hash, "is_duplicate": is_dup, "already_added_hash": "",
+                "fetching": False, "files": files, "folders": folders, "selected": selected, "category": "",
+                "categories": cats[:16], "cat_paths": cat_paths, "sequential": False, "paused": False,
+                "trackers": trackers, "created_at": time.monotonic(),
+            }
+        return pid
+
+    def _open_preadd_for_links(self, chat_id: int, user_id: int, links: List[str]) -> None:
+        label = self._extract_magnet_name(links[0]) if len(links) == 1 else f"{len(links)} link"
+        pid = self._create_pending(user_id=user_id, kind="links", label=label, links=links)
+        text, markup = self._render_preadd(pid)
+        self._send_msg(chat_id, text, reply_markup=markup)
+
+    @staticmethod
+    def _extract_magnet_name(link: str) -> str:
+        m = re.search(r"[?&]dn=([^&]+)", link)
+        return truncate(unquote_plus(m.group(1)), 54) if m else truncate(link, 54)
+
+    def _handle_document_upload(self, chat_id: int, user_id: int, is_admin: bool, document: Dict[str, Any]) -> None:
+        filename = str(document.get("file_name") or "")
+        if filename.lower().endswith(".json"):
+            if not is_admin:
+                self._send_msg(chat_id, self._tr.t("admin_only"))
+                return
+            if int(document.get("file_size") or 0) > 2_097_152:
+                self._send_msg(chat_id, self._tr.t("file_too_large"))
+                return
+            try:
+                file_path = str(self._tg.get_file(str(document["file_id"])).get("file_path") or "")
+                if not file_path:
+                    return
+                content = self._tg.download_file(file_path, max_size_bytes=2_097_152)
+                self.handle_json_backup_document(chat_id, user_id, filename, content)
+            except TelegramError as exc:
+                self._send_msg(chat_id, self._tr.t("api_error", error=escape_html(str(exc))))
+            return
+        self._handle_torrent_document(chat_id, user_id, document)
+
+    def _handle_torrent_document(self, chat_id: int, user_id: int, document: Dict[str, Any]) -> None:
+        filename = str(document.get("file_name") or "file.torrent")
+        if not (filename.lower().endswith(".torrent") or str(document.get("mime_type") or "") == "application/x-bittorrent"):
+            return
+        if int(document.get("file_size") or 0) > 2_097_152:
+            self._send_msg(chat_id, self._tr.t("file_too_large"))
+            return
+        try:
+            file_path = str(self._tg.get_file(str(document["file_id"])).get("file_path") or "")
+            if not file_path:
+                self._send_msg(chat_id, self._tr.t("add_failed"))
+                return
+            content = self._tg.download_file(file_path, max_size_bytes=2_097_152)
+            pid = self._create_pending(user_id=user_id, kind="file", label=truncate(filename, 54), filename=filename, content=content)
+            text, markup = self._render_preadd(pid)
+            self._send_msg(chat_id, text, reply_markup=markup)
+        except TelegramError as exc:
+            self._send_msg(chat_id, self._tr.t("api_error", error=escape_html(str(exc))))
+
+    def _preadd_target_dir(self, item: Dict[str, Any]) -> str:
+        cat = item.get("category") or ""
+        if cat and (item.get("cat_paths") or {}).get(cat):
+            return item["cat_paths"][cat]
+        return self._default_save_path
+
+    def _render_preadd(self, pid: str) -> Tuple[str, Dict[str, Any]]:
+        item = self._pending_adds[pid]
+        target_dir = self._preadd_target_dir(item)
+        text = self._tr.t(
+            "preadd_msg",
+            label=escape_html(item["label"]),
+            category=escape_html(item["category"]) if item["category"] else self._tr.t("cat_none"),
+            sequential=self._tr.t("on_label" if item["sequential"] else "off_label"),
+            paused=self._tr.t("on_label" if item["paused"] else "off_label"),
+            save_path=escape_html(target_dir) if target_dir else "qBittorrent default",
+        )
+        files, selected = item["files"], item["selected"]
+        if files:
+            sel_b = sum(int(f["size"]) for f in files if f["index"] in selected)
+            tot_b = sum(int(f["size"]) for f in files)
+            f_info = f" • {len(item['folders'])} 📁" if item["folders"] else ""
+            text += f"\n📂 <b>{len(selected)}/{len(files)}</b>{f_info} (<b>{format_size(sel_b)}</b> / {format_size(tot_b)})"
+            free_b = _get_free_bytes(target_dir)
+            if free_b is not None and sel_b > free_b:
+                text += "\n" + self._tr.t("preadd_low_space_warn", needed=format_size(sel_b), free=format_size(free_b))
+        if item.get("is_duplicate"):
+            text += "\n" + self._tr.t("preadd_duplicate_warn")
+
+        rows: List[List[Dict[str, str]]] = [
+            [{"text": f"🏷 {self._tr.t('btn_category')}: {item['category'] or '—'}", "callback_data": f"pa:{pid}:cm"}]
+        ]
+        if len(files) > 1:
+            pr = [{"text": f"📂 {self._tr.t('btn_preadd_files')} ({len(selected)}/{len(files)})", "callback_data": f"pa:{pid}:fm:0"}]
+            if item["folders"]:
+                pr.append({"text": f"📁 {self._tr.t('btn_folders')} ({len(item['folders'])})", "callback_data": f"pa:{pid}:dr:0"})
+            rows.append(pr)
+        elif item["kind"] == "links" and len(item["links"]) == 1 and item["info_hash"] and not item["already_added_hash"]:
+            rows.append([{"text": f"📂 {self._tr.t('btn_preadd_magnet_files')}", "callback_data": f"pa:{pid}:mg"}])
+        if item["kind"] == "file" and item.get("info_hash"):
+            rows.append([{"text": f"🧲 {self._tr.t('btn_magnet')}", "callback_data": f"pa:{pid}:mx"}])
+
+        rows.append([
+            {"text": f"{'✅' if item['sequential'] else '⬜'} {self._tr.t('btn_sequential')}", "callback_data": f"pa:{pid}:sq"},
+            {"text": f"{'✅' if item['paused'] else '⬜'} {self._tr.t('btn_start_paused')}", "callback_data": f"pa:{pid}:ps"},
+        ])
+        rows.append([
+            {"text": f"🚀 {self._tr.t('btn_confirm_add')}", "callback_data": f"pa:{pid}:ok"},
+            {"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"pa:{pid}:no"},
+        ])
+        return text, {"inline_keyboard": rows}
+
+    def _render_preadd_files(self, pid: str, fpage: int) -> Tuple[str, Dict[str, Any]]:
+        item = self._pending_adds[pid]
+        files, folders, selected = item["files"], item["folders"], item["selected"]
+        total_pages = max(1, math.ceil(len(files) / _FILES_PER_PAGE))
+        fpage = max(0, min(fpage, total_pages - 1))
+        start = fpage * _FILES_PER_PAGE
+        sel_b = sum(int(f["size"]) for f in files if f["index"] in selected)
+        tot_b = sum(int(f["size"]) for f in files)
+        lines = [self._tr.t("preadd_files_header", name=escape_html(truncate(item["label"], 46)), selected=len(selected), total=len(files), sel_size=format_size(sel_b), tot_size=format_size(tot_b), page=fpage + 1, pages=total_pages)]
+        free_b = _get_free_bytes(self._preadd_target_dir(item))
+        if free_b is not None and sel_b > free_b:
+            lines.append(self._tr.t("preadd_low_space_warn", needed=format_size(sel_b), free=format_size(free_b)))
+        lines.append("")
+        rows: List[List[Dict[str, str]]] = [[
+            {"text": f"🎬 {self._tr.t('btn_filter_video')}", "callback_data": f"pa:{pid}:fv:{fpage}"},
+            {"text": f"🚫 {self._tr.t('btn_filter_nojunk')}", "callback_data": f"pa:{pid}:fj:{fpage}"},
+        ]]
+        if folders:
+            rows.append([{"text": f"📁 {self._tr.t('btn_folders')} ({len(folders)})", "callback_data": f"pa:{pid}:dr:0"}])
+        for pos, f in enumerate(files[start : start + _FILES_PER_PAGE], start=start):
+            idx = int(f["index"])
+            ic = "✅" if idx in selected else "⬜"
+            sz = format_size(f["size"])
+            dp = f"{f['folder'].split('/')[-1]}/" if f["folder"] else ""
+            lines.append(f"{ic} <b>{pos + 1}.</b> {escape_html(truncate(dp + f['name'], 42))} ({sz})")
+            rows.append([{"text": f"{ic} {pos + 1}. {truncate(f['name'], 24)} ({sz})", "callback_data": f"pa:{pid}:ft:{fpage}:{idx}"}])
+        rows.append([{"text": f"✅ {self._tr.t('btn_select_all')}", "callback_data": f"pa:{pid}:fa:1:{fpage}"}, {"text": f"⬜ {self._tr.t('btn_deselect_all')}", "callback_data": f"pa:{pid}:fa:0:{fpage}"}])
+        nav: List[Dict[str, str]] = []
+        if fpage > 0:
+            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"pa:{pid}:fm:{fpage - 1}"})
+        nav.append({"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"pa:{pid}:bk"})
+        if fpage + 1 < total_pages:
+            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"pa:{pid}:fm:{fpage + 1}"})
+        rows.append(nav)
+        rows.append([{"text": f"🚀 {self._tr.t('btn_confirm_add')}", "callback_data": f"pa:{pid}:ok"}, {"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"pa:{pid}:no"}])
+        return "\n".join(lines), {"inline_keyboard": rows}
+
+    def _render_preadd_folders(self, pid: str, dpage: int) -> Tuple[str, Dict[str, Any]]:
+        item = self._pending_adds[pid]
+        files, folders, selected = item["files"], item["folders"], item["selected"]
+        total_pages = max(1, math.ceil(len(folders) / _FOLDERS_PER_PAGE))
+        dpage = max(0, min(dpage, total_pages - 1))
+        start = dpage * _FOLDERS_PER_PAGE
+        sel_b = sum(int(f["size"]) for f in files if f["index"] in selected)
+        tot_b = sum(int(f["size"]) for f in files)
+        lines = [self._tr.t("preadd_folders_header", name=escape_html(truncate(item["label"], 46)), selected=len(selected), total=len(files), sel_size=format_size(sel_b), tot_size=format_size(tot_b), page=dpage + 1, pages=total_pages)]
+        free_b = _get_free_bytes(self._preadd_target_dir(item))
+        if free_b is not None and sel_b > free_b:
+            lines.append(self._tr.t("preadd_low_space_warn", needed=format_size(sel_b), free=format_size(free_b)))
+        lines.append("")
+        rows: List[List[Dict[str, str]]] = []
+        btn_row: List[Dict[str, str]] = []
+        for off, fn in enumerate(folders[start : start + _FOLDERS_PER_PAGE]):
+            fidx = start + off
+            inf = [f for f in files if f["folder"] == fn]
+            dids = [int(f["index"]) for f in inf]
+            si = sum(1 for i in dids if i in selected)
+            ic = "✅" if si == len(dids) else ("⬜" if si == 0 else "◐")
+            lines.append(f"{ic} <b>{fidx + 1}.</b> 📁 {escape_html(truncate(fn, 38))} ({si}/{len(dids)} • {format_size(sum(int(f['size']) for f in inf))})")
+            btn_row.append({"text": f"{ic} {fidx + 1}. {truncate(fn.split('/')[-1], 14)} ({si}/{len(dids)})", "callback_data": f"pa:{pid}:dt:{dpage}:{fidx}"})
+            if len(btn_row) == 2:
+                rows.append(btn_row)
+                btn_row = []
+        if btn_row:
+            rows.append(btn_row)
+        rows.append([{"text": f"✅ {self._tr.t('btn_select_all')}", "callback_data": f"pa:{pid}:da:1:{dpage}"}, {"text": f"⬜ {self._tr.t('btn_deselect_all')}", "callback_data": f"pa:{pid}:da:0:{dpage}"}])
+        nav: List[Dict[str, str]] = []
+        if dpage > 0:
+            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"pa:{pid}:dr:{dpage - 1}"})
+        nav.append({"text": f"📄 {self._tr.t('btn_files_list')}", "callback_data": f"pa:{pid}:fm:0"})
+        if dpage + 1 < total_pages:
+            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"pa:{pid}:dr:{dpage + 1}"})
+        rows.append(nav)
+        rows.append([{"text": f"🚀 {self._tr.t('btn_confirm_add')}", "callback_data": f"pa:{pid}:ok"}, {"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"pa:{pid}:no"}])
+        return "\n".join(lines), {"inline_keyboard": rows}
+
+    def _render_preadd_categories(self, pid: str) -> Tuple[str, Dict[str, Any]]:
+        item = self._pending_adds[pid]
+        rows: List[List[Dict[str, str]]] = [[{"text": f"{'• ' if not item['category'] else ''}{self._tr.t('cat_none')}", "callback_data": f"pa:{pid}:cs:-1"}]]
+        row: List[Dict[str, str]] = []
+        for idx, cat in enumerate(item["categories"]):
+            row.append({"text": f"{'• ' if item['category'] == cat else ''}{truncate(cat, 22)}", "callback_data": f"pa:{pid}:cs:{idx}"})
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"pa:{pid}:bk"}])
+        return self._tr.t("preadd_cat_msg"), {"inline_keyboard": rows}
+
+    def _wait_for_torrent_files(self, info_hash: str, timeout_sec: float = 4.0) -> Tuple[str, List[Dict[str, Any]]]:
+        deadline = time.monotonic() + timeout_sec
+        target = info_hash.lower()
+        while time.monotonic() < deadline:
+            t = self._qbt.get_torrent(target) if len(target) == 40 else None
+            if t is not None:
+                h = str(t.get("hash", ""))
+                self._remember_hash(h)
+                files = self._qbt.get_torrent_files(h)
+                if files:
+                    return h, files
+            else:
+                for cand in self._qbt.get_torrents():
+                    h = str(cand.get("hash", ""))
+                    if target and h.lower().startswith(target):
+                        self._remember_hash(h)
+                        files = self._qbt.get_torrent_files(h)
+                        if files:
+                            return h, files
+            time.sleep(0.4)
+        return "", []
+
+    def _apply_preadd_selection_to_qbt(self, full_hash: str, qbt_files: List[Dict[str, Any]], item: Dict[str, Any]) -> None:
+        sel = item["selected"]
+        pf = item["files"]
+        off_rel = {f["rel_path"].replace("\\", "/").lstrip("/") for f in pf if f["index"] not in sel}
+        on_rel = {f["rel_path"].replace("\\", "/").lstrip("/") for f in pf if f["index"] in sel}
+        off_ids, on_ids = [], []
+        for pos, qf in enumerate(qbt_files):
+            qidx = int(qf.get("index", pos))
+            qn = str(qf.get("name", "")).replace("\\", "/").lstrip("/")
+            mo = any(qn == rp or qn.endswith("/" + rp) for rp in off_rel)
+            mn = any(qn == rp or qn.endswith("/" + rp) for rp in on_rel)
+            if mo and not mn:
+                off_ids.append(qidx)
+            elif mn and not mo:
+                on_ids.append(qidx)
+            elif len(qbt_files) == len(pf):
+                (on_ids if pos in sel else off_ids).append(qidx)
+        if off_ids:
+            self._qbt.set_file_priority(full_hash, off_ids, 0)
+        if on_ids:
+            self._qbt.set_file_priority(full_hash, on_ids, 1)
+
+    def _fetch_magnet_metadata_for_picker(self, chat_id: int, msg_id: int, pid: str) -> None:
+        with self._lock:
+            item = self._pending_adds.get(pid)
+            if not item:
+                return
+            info_hash, links, cat, seq = item["info_hash"], list(item["links"]), item["category"], item["sequential"]
+        msg_id = self._update_msg(chat_id, msg_id, self._tr.t("preadd_fetching_meta"))
+        ok = self._qbt.add_magnet(urls="\n".join(links), save_path="" if cat else self._default_save_path, category=cat, paused=False, sequential=seq, first_last_piece_prio=seq)
+        if not ok:
+            with self._lock:
+                self._pending_adds.pop(pid, None)
+            self._update_msg(chat_id, msg_id, self._tr.t("add_failed"))
+            return
+        full_hash, qbt_files = self._wait_for_torrent_files(info_hash, timeout_sec=15.0)
+        if not full_hash or not qbt_files:
+            t = self._find_by_short_hash(info_hash[:12]) if info_hash else None
+            if t:
+                self._qbt.pause_torrents(str(t["hash"]))
+            with self._lock:
+                self._pending_adds.pop(pid, None)
+            self._update_msg(chat_id, msg_id, self._tr.t("preadd_meta_timeout"))
+            return
+        self._qbt.pause_torrents(full_hash)
+        parsed_files: List[Dict[str, Any]] = []
+        folders: List[str] = []
+        seen_f: Set[str] = set()
+        for pos, qf in enumerate(qbt_files):
+            qidx = int(qf.get("index", pos))
+            rp = str(qf.get("name", f"file_{qidx}")).replace("\\", "/").lstrip("/")
+            pts = [p for p in rp.split("/") if p]
+            rel_p = pts[1:] if len(pts) > 1 else pts
+            folder = "/".join(rel_p[:-1]) if len(rel_p) > 1 else ""
+            if folder and folder not in seen_f:
+                seen_f.add(folder)
+                folders.append(folder)
+            parsed_files.append({"index": qidx, "name": pts[-1] if pts else rp, "rel_path": rp, "folder": folder, "size": int(qf.get("size", 0) or 0)})
+        with self._lock:
+            item = self._pending_adds.get(pid)
+            if not item:
+                return
+            item.update({"already_added_hash": full_hash, "fetching": False, "files": parsed_files, "folders": folders, "selected": {int(f["index"]) for f in parsed_files}})
+            text, markup = self._render_preadd_files(pid, 0)
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+
+    def _toggle_preadd_folder(self, item: Dict[str, Any], didx: int) -> None:
+        if 0 <= didx < len(item["folders"]):
+            td = item["folders"][didx]
+            dids = [int(f["index"]) for f in item["files"] if f["folder"] == td]
+            if all(i in item["selected"] for i in dids):
+                item["selected"].difference_update(dids)
+            else:
+                item["selected"].update(dids)
+
+    def _handle_preadd_callback(self, cb_id: str, chat_id: int, msg_id: int, user_id: int, role: Role, parts: List[str]) -> None:
+        self._prune_pending()
+        pid, act = parts[1], parts[2]
+        with self._lock:
+            item = self._pending_adds.get(pid)
+        if not item:
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("preadd_expired"), show_alert=True)
+            return
+        if item["user_id"] != user_id and role is not Role.ADMIN:
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
+            return
+        if item.get("fetching"):
+            self._tg.answer_callback_query(cb_id)
+            return
+
+        if act == "sq":
+            item["sequential"] = not item["sequential"]
+            text, markup = self._render_preadd(pid)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "ps":
+            item["paused"] = not item["paused"]
+            text, markup = self._render_preadd(pid)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "cm":
+            text, markup = self._render_preadd_categories(pid)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "cs" and len(parts) >= 4:
+            item["category"] = "" if parts[3] == "-1" else (item["categories"][int(parts[3])] if parts[3].isdigit() and int(parts[3]) < len(item["categories"]) else item["category"])
+            text, markup = self._render_preadd(pid)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "fm" and len(parts) >= 4:
+            text, markup = self._render_preadd_files(pid, int(parts[3]) if parts[3].isdigit() else 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "ft" and len(parts) >= 5:
+            fp, fi = (int(parts[3]) if parts[3].isdigit() else 0), (int(parts[4]) if parts[4].isdigit() else -1)
+            item["selected"].discard(fi) if fi in item["selected"] else item["selected"].add(fi)
+            text, markup = self._render_preadd_files(pid, fp)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "fv" and len(parts) >= 4:
+            vids = {int(f["index"]) for f in item["files"] if _is_video_file(f)}
+            if not vids:
+                self._tg.answer_callback_query(cb_id, text=self._tr.t("preadd_no_video"), show_alert=True)
+                return
+            item["selected"] = vids
+            text, markup = self._render_preadd_files(pid, int(parts[3]) if parts[3].isdigit() else 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("preadd_video_applied", count=len(vids)))
+        elif act == "fj" and len(parts) >= 4:
+            jids = {int(f["index"]) for f in item["files"] if _is_junk_or_sample(f)}
+            rem = len(item["selected"] & jids)
+            if rem == 0:
+                self._tg.answer_callback_query(cb_id, text=self._tr.t("preadd_nojunk_none"))
+                return
+            item["selected"] -= jids
+            text, markup = self._render_preadd_files(pid, int(parts[3]) if parts[3].isdigit() else 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("preadd_nojunk_applied", count=rem))
+        elif act == "dr" and len(parts) >= 4:
+            text, markup = self._render_preadd_folders(pid, int(parts[3]) if parts[3].isdigit() else 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "dt" and len(parts) >= 5:
+            dp, di = (int(parts[3]) if parts[3].isdigit() else 0), (int(parts[4]) if parts[4].isdigit() else -1)
+            self._toggle_preadd_folder(item, di)
+            text, markup = self._render_preadd_folders(pid, dp)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "da" and len(parts) >= 5:
+            item["selected"] = {int(f["index"]) for f in item["files"]} if parts[3] == "1" else set()
+            text, markup = self._render_preadd_folders(pid, int(parts[4]) if parts[4].isdigit() else 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "fd" and len(parts) >= 5:
+            self._toggle_preadd_folder(item, int(parts[4]) if parts[4].isdigit() else -1)
+            text, markup = self._render_preadd_files(pid, int(parts[3]) if parts[3].isdigit() else 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "fa" and len(parts) >= 5:
+            item["selected"] = {int(f["index"]) for f in item["files"]} if parts[3] == "1" else set()
+            text, markup = self._render_preadd_files(pid, int(parts[4]) if parts[4].isdigit() else 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "mx":
+            try:
+                full = build_magnet(item["info_hash"], str(item.get("label") or ""), item.get("trackers") or [])
+            except ValueError:
+                self._tg.answer_callback_query(cb_id, text=self._tr.t("tx_no_meta"), show_alert=True)
+                return
+            self._send_magnet_message(chat_id, str(item.get("label") or ""), item["info_hash"], full)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "mg":
+            item["fetching"] = True
+            self._tg.answer_callback_query(cb_id)
+            self._run_bg(self._fetch_magnet_metadata_for_picker, chat_id, msg_id, pid)
+        elif act == "bk":
+            text, markup = self._render_preadd(pid)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._tg.answer_callback_query(cb_id)
+        elif act == "no":
+            ah = item.get("already_added_hash", "")
+            with self._lock:
+                self._pending_adds.pop(pid, None)
+            if ah:
+                try:
+                    self._qbt.delete_torrents(ah, delete_files=True)
+                except QBittorrentError:
+                    pass
+            self._update_msg(chat_id, msg_id, self._tr.t("preadd_cancelled"))
+            self._tg.answer_callback_query(cb_id)
+        elif act == "ok":
+            files, selected = item["files"], item["selected"]
+            if files and not selected:
+                self._tg.answer_callback_query(cb_id, text=self._tr.t("preadd_select_one"), show_alert=True)
+                return
+            with self._lock:
+                self._pending_adds.pop(pid, None)
+            ah = item.get("already_added_hash", "")
+            if ah:
+                self._apply_preadd_selection_to_qbt(ah, self._qbt.get_torrent_files(ah), item)
+                if not item["paused"]:
+                    self._qbt.resume_torrents(ah)
+                self._update_msg(chat_id, msg_id, self._tr.t("preadd_added_selective", selected=len(selected), total=len(files)))
+                self._tg.answer_callback_query(cb_id)
+                return
+            save_path = "" if item["category"] else self._default_save_path
+            partial = bool(files) and (len(selected) < len(files))
+            if item["kind"] == "links":
+                ok = self._qbt.add_magnet(urls="\n".join(item["links"]), save_path=save_path, category=item["category"], paused=item["paused"], sequential=item["sequential"], first_last_piece_prio=item["sequential"])
+                done = self._tr.t("added_magnet", count=len(item["links"])) if ok else self._tr.t("add_failed")
+            else:
+                ok = self._qbt.add_torrent_file(filename=item["filename"], content=item["content"], save_path=save_path, category=item["category"], paused=True if partial else item["paused"], sequential=item["sequential"], first_last_piece_prio=item["sequential"])
+                if ok and partial and item["info_hash"]:
+                    fh, qf = self._wait_for_torrent_files(item["info_hash"], timeout_sec=5.0)
+                    if fh and qf:
+                        self._apply_preadd_selection_to_qbt(fh, qf, item)
+                        if not item["paused"]:
+                            self._qbt.resume_torrents(fh)
+                        done = self._tr.t("preadd_added_selective", selected=len(selected), total=len(files))
+                    else:
+                        done = self._tr.t("added_file", filename=escape_html(item["filename"]))
+                else:
+                    done = self._tr.t("added_file", filename=escape_html(item["filename"])) if ok else self._tr.t("add_failed")
+            self._update_msg(chat_id, msg_id, done)
+            self._tg.answer_callback_query(cb_id)

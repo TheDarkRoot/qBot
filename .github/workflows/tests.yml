@@ -1,0 +1,105 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Shell betikleri sozdizimi
+        run: |
+          for f in install.sh deploy/S99qbot deploy/qbot_update.sh; do
+            sh -n "$f" && echo "OK  $f"
+          done
+
+      - name: Birim ve uctan uca testler
+        if: matrix.python != '3.13'
+        run: python -m unittest discover -s tests -t . -v
+
+      - name: Testler + kapsama olcumu (Python 3.13)
+        if: matrix.python == '3.13'
+        run: |
+          python -m pip install --quiet "coverage==7.*" cryptography  # cryptography: imza dogrulayicisinin capraz kontrolu
+          python -m coverage run -m unittest discover -s tests -t . -v
+          python -m coverage report --sort=cover > coverage.txt || status=$?
+          cat coverage.txt
+          {
+            echo "### Test kapsami"
+            echo '```'
+            tail -n 1 coverage.txt
+            echo '```'
+            echo "<details><summary>Dosya bazinda</summary>"
+            echo
+            echo '```'
+            cat coverage.txt
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit ${status:-0}
+
+      - name: Etiket imzasi (deploy/allowed_signers'da anahtar varsa)
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.python == '3.13'
+        run: |
+          git fetch --force --no-tags origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          rc=0
+          python -B -m core.release_verify . "${GITHUB_REF_NAME}" deploy/allowed_signers || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::Surum imzalama yapilandirilmamis (deploy/allowed_signers bos)"
+            exit 0
+          fi
+          exit "$rc"
+
+      - name: Tag ile APP_VERSION eslesiyor mu
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(python -c "import main; print(main.APP_VERSION)")
+          if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} ile main.py APP_VERSION (v$v) eslesmiyor"
+            exit 1
+          fi
+          echo "Tag ${GITHUB_REF_NAME} = APP_VERSION v$v"
+
+  lint:
+    name: Ruff + mypy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Araclari kur (yalnizca CI'da; bot paket kullanmaz)
+        run: python -m pip install --quiet "ruff==0.16.*" "mypy==2.3.*"
+
+      - name: Ruff (hata ve guvenlik kurallari)
+        run: ruff check --output-format=github .
+
+      - name: Mypy (tip denetimi)
+        run: mypy .
+

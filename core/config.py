@@ -1,0 +1,327 @@
+from __future__ import annotations
+
+import copy
+import json
+import os
+import stat
+import threading
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Tuple
+
+_CONFIG_WRITE_LOCK = threading.RLock()
+
+
+class ConfigError(Exception):
+    """Raised when configuration is missing or invalid."""
+
+
+def _parse_int_list(value: str) -> List[int]:
+    result: List[int] = []
+    for item in value.split(","):
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        try:
+            result.append(int(cleaned))
+        except ValueError as exc:
+            raise ConfigError(
+                f"Invalid integer ID in environment variable: '{cleaned}'"
+            ) from exc
+    return result
+
+
+def _parse_bool(value: str) -> bool:
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    """Ic ice birlestir; sonuc base ile hicbir alt sozlugu paylasmaz (varsayilanlar degismesin)."""
+    merged = copy.deepcopy(base)
+    for key, val in override.items():
+        if isinstance(val, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], val)
+        else:
+            merged[key] = val
+    return merged
+
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "telegram": {
+        "bot_token": "",
+        "admin_ids": [],
+        "user_ids": [],
+        "poll_timeout": 30,
+        "allow_groups": False,
+    },
+    "qbittorrent": {
+        "url": "http://127.0.0.1:9080",
+        "username": "admin",
+        "password": "",
+        "verify_ssl": True,
+        "timeout": 15,
+        "default_save_path": "",
+    },
+    "servers": {
+        "active": "default",
+        "profiles": [],
+    },
+    "bot": {
+        "language": "tr",
+        "items_per_page": 5,
+        "notify_on_complete": True,
+        "notify_on_seed_target": True,
+        "seed_target_hours": 150,
+        "auto_pause_on_seed_target": False,
+        "tracker_list_url": "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
+        "notify_interval": 30,
+        "log_level": "INFO",
+        "log_to_file": False,
+        "log_file": "logs/qbot.log",
+    },
+    "scheduler": {
+        "enabled": False,
+        "check_interval": 60,
+        "night_start": "01:00",
+        "night_end": "07:00",
+        "night_dl_limit_kb": 0,
+        "night_ul_limit_kb": 0,
+        "day_dl_limit_kb": 3072,
+        "day_ul_limit_kb": 512,
+        "notify_on_switch": False,
+    },
+    "monitor": {
+        "enabled": False,
+        "check_interval": 300,
+        "disk_paths": [],
+        "smart_devices": ["auto"],
+        "disk_warn_percent": 90,
+        "temp_warn_celsius": 50,
+        "alert_cooldown_min": 60,
+    },
+    "watchdog": {
+        "enabled": True,
+        "fail_threshold": 3,
+        "alert_cooldown_min": 30,
+        "restart_command": "",
+        "allow_custom_command": False,
+    },
+    "security": {
+        "pin_hash": "",
+        "pin_grace_min": 5,
+        "pin_max_attempts": 5,
+        "pin_lock_min": 15,
+    },
+    "oom_guardian": {
+        "enabled": False,
+        "check_interval": 60,
+        "qbt_rss_limit_mb": 90,
+        "ram_warn_percent": 90,
+        "ram_warn_mb": 0,
+        "swap_warn_percent": 85,
+        "swap_warn_mb": 0,
+        "auto_restart_qbt": False,
+        "cooldown_min": 30,
+    },
+    "digest": {
+        "enabled": False,
+        "frequency": "weekly",
+        "weekday": 6,
+        "time": "21:00",
+    },
+    "quiet_hours": {
+        "enabled": False,
+        "start": "00:00",
+        "end": "08:00",
+    },
+    "smart_rules": {
+        "enabled": False,
+        "ratio_limit": 0.0,
+        "stalled_days": 0,
+        "action": "notify",
+    },
+    "auto_tasks": {
+        "opkg_enabled": False,
+        "opkg_frequency": "weekly",
+        "opkg_weekday": 6,
+        "opkg_time": "04:00",
+        "smart_enabled": False,
+        "smart_day_of_month": 1,
+        "smart_time": "05:00",
+        "wan_ip_enabled": False,
+        "wan_ip_interval_min": 15,
+    },
+    "disk_guard": {
+        "enabled": False,
+        "min_free_gb": 5,
+        "resume_margin_gb": 2,
+        "check_interval": 120,
+        "path": "",
+    },
+    "traffic": {
+        "enabled": False,
+    },
+    "computer": {
+        "name": "",
+        "mac": "",
+        "ip": "",
+        "broadcast": "",
+        "ssh_user": "",
+        "ssh_port": 22,
+    },
+    "terminal": {
+        "enabled": False,
+        "idle_minutes": 5,
+        "command_timeout": 60,
+    },
+    "auto_recover": {
+        "enabled": False,
+        "resume_wait_sec": 90,
+    },
+    "wan_monitor": {
+        "enabled": False,
+        "check_interval": 20,
+        "fail_threshold": 3,
+        "min_outage_sec": 60,
+        "targets": ["1.1.1.1:443", "8.8.8.8:53", "9.9.9.9:443"],
+    },
+    "search": {
+        "engines": ["qbt", "apibay", "torrentscsv", "yts", "nyaa", "knaben"],
+        "max_results": 25,
+    },
+    "menu": {
+        "pinned": [],
+    },
+}
+
+
+def update_config_values(
+    config_path: Path, updates: Dict[Tuple[str, str], Any]
+) -> None:
+    """Thread-safely update selected section/key fields in config.json with chmod 600."""
+    cfg_path = Path(config_path)
+    with _CONFIG_WRITE_LOCK:
+        data: Dict[str, Any] = {}
+        if cfg_path.exists():
+            try:
+                raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    data = raw
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ConfigError(f"Could not read '{cfg_path}': {exc}") from exc
+        else:
+            data = _deep_merge(DEFAULT_CONFIG, {})
+
+        for (section, field), value in updates.items():
+            sec_obj = data.get(section)
+            if not isinstance(sec_obj, dict):
+                sec_obj = {}
+                data[section] = sec_obj
+            sec_obj[field] = value
+
+        tmp_path = cfg_path.with_name(cfg_path.name + ".tmp")
+        payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        try:
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            with tmp_path.open("w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            if os.name == "posix":
+                os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, cfg_path)
+        except OSError as exc:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            raise ConfigError(f"Failed to save '{cfg_path}': {exc}") from exc
+
+
+def load_config(config_path: Path) -> Tuple[Dict[str, Any], List[str]]:
+    """Load config from JSON file and apply QBOT_* ENV overrides."""
+    warnings: List[str] = []
+    file_data: Dict[str, Any] = {}
+
+    if config_path.exists():
+        if os.name == "posix":
+            file_mode = stat.S_IMODE(config_path.stat().st_mode)
+            if file_mode & 0o077:
+                warnings.append(
+                    f"Security warning: '{config_path}' is readable by group/others "
+                    f"(mode {oct(file_mode)}). Run: chmod 600 {config_path}"
+                )
+        try:
+            with config_path.open("r", encoding="utf-8") as fh:
+                file_data = json.load(fh)
+        except json.JSONDecodeError as exc:
+            raise ConfigError(f"Invalid JSON in '{config_path}': {exc}") from exc
+    elif not os.getenv("QBOT_BOT_TOKEN"):
+        raise ConfigError(
+            f"Config file '{config_path}' not found. Run 'python3 setup.py' to create it "
+            f"or set QBOT_* environment variables."
+        )
+
+    cfg = _deep_merge(DEFAULT_CONFIG, file_data)
+
+    env_map: List[Tuple[str, Tuple[str, str], Callable[[str], Any]]] = [
+        ("QBOT_BOT_TOKEN", ("telegram", "bot_token"), str),
+        ("QBOT_ADMIN_IDS", ("telegram", "admin_ids"), _parse_int_list),
+        ("QBOT_USER_IDS", ("telegram", "user_ids"), _parse_int_list),
+        ("QBOT_QBT_URL", ("qbittorrent", "url"), str),
+        ("QBOT_QBT_USERNAME", ("qbittorrent", "username"), str),
+        ("QBOT_QBT_PASSWORD", ("qbittorrent", "password"), str),
+        ("QBOT_QBT_VERIFY_SSL", ("qbittorrent", "verify_ssl"), _parse_bool),
+        ("QBOT_DEFAULT_SAVE_PATH", ("qbittorrent", "default_save_path"), str),
+        ("QBOT_LANGUAGE", ("bot", "language"), str),
+        ("QBOT_LOG_LEVEL", ("bot", "log_level"), str),
+        ("QBOT_SEED_TARGET_HOURS", ("bot", "seed_target_hours"), int),
+    ]
+    for env_key, (section, field), parser in env_map:
+        raw_val = os.getenv(env_key)
+        if raw_val is not None and raw_val.strip() != "":
+            try:
+                cfg[section][field] = parser(raw_val)
+            except ValueError as exc:
+                raise ConfigError(
+                    f"Invalid value for environment variable '{env_key}': '{raw_val}'"
+                ) from exc
+
+    _validate_config(cfg)
+    return cfg, warnings
+
+
+def _validate_config(cfg: Dict[str, Any]) -> None:
+    token = str(cfg["telegram"].get("bot_token", "")).strip()
+    if (
+        not token
+        or "PUT_YOUR_BOT_TOKEN" in token
+        or "YOUR_TELEGRAM_BOT_TOKEN" in token
+        or ":" not in token
+    ):
+        raise ConfigError("A valid Telegram 'bot_token' is required.")
+
+    admin_ids = cfg["telegram"].get("admin_ids", [])
+    if not isinstance(admin_ids, list) or not admin_ids:
+        raise ConfigError("At least one numeric ID must be set in 'telegram.admin_ids'.")
+    if not all(isinstance(uid, int) and not isinstance(uid, bool) for uid in admin_ids):
+        raise ConfigError("All entries in 'telegram.admin_ids' must be integers.")
+
+    user_ids = cfg["telegram"].get("user_ids", [])
+    if not isinstance(user_ids, list) or not all(
+        isinstance(uid, int) and not isinstance(uid, bool) for uid in user_ids
+    ):
+        raise ConfigError("All entries in 'telegram.user_ids' must be integers.")
+
+    poll_timeout = cfg["telegram"].get("poll_timeout", 30)
+    if not isinstance(poll_timeout, int) or not (5 <= poll_timeout <= 60):
+        raise ConfigError("'telegram.poll_timeout' must be an integer between 5 and 60.")
+
+    qbt_url = str(cfg["qbittorrent"].get("url", "")).strip().rstrip("/")
+    if not (qbt_url.startswith("http://") or qbt_url.startswith("https://")):
+        raise ConfigError("'qbittorrent.url' must start with http:// or https://")
+    cfg["qbittorrent"]["url"] = qbt_url
+
+    seed_hours = cfg["bot"].get("seed_target_hours", 150)
+    if not isinstance(seed_hours, (int, float)) or isinstance(seed_hours, bool) or seed_hours < 0:
+        raise ConfigError("'bot.seed_target_hours' must be a non-negative number.")

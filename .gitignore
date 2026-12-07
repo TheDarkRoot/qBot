@@ -1,0 +1,43 @@
+# Gercek yapilandirma ve gizli anahtarlar (ASLA GitHub'a gitmez)
+config.json
+.env
+*.pem
+*.key
+
+# Loglar ve gecici dosyalar
+logs/
+*.log
+*.tmp
+
+# Python onbellek ve sanal ortam dosyalari
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editor ve isletim sistemi dosyalari
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+state.json
+state.json.tmp
+
+# Geri yukleme oncesi otomatik yedekler (sifre/token icerir)
+*.bak
+
+# Guvenli guncelleyici calisma dosyalari
+.qbot_ready
+.update_prev
+.update_result.json
+.update_result.json.tmp
+
+# Bilgisayarim icin router'da olusturulan SSH anahtari (gizli)
+.ssh/
+
+# Gelistirme araclari (ruff, mypy, coverage) onbellekleri
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.txt
+htmlcov/

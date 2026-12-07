@@ -1,0 +1,75 @@
+# Contributing to qBot
+
+Contributions, bug reports, and new locale translations are welcome.
+
+## Design Principles
+
+1. **Zero external Python dependencies:** runtime code stays strictly within the Python 3 standard library so qBot remains lightweight on Entware, OpenWrt, and SBCs.
+2. **Python 3.11+ compatible syntax:** no backslashes or reused quotes inside f-string expressions (PEP 701 syntax is 3.12-only).
+3. **Low RAM footprint:** avoid loading large modules or buffering big files in memory.
+4. **Security hygiene:** never log bot tokens, WebUI passwords, or private tracker passkeys. Keep `config.json`, `state.json`, and `*.bak` out of commits.
+5. **Opt-in automations:** new background features default to OFF.
+6. **Navigable UI:** every panel has a back or menu button, and every notification carries buttons to the related menus (`core/notify_buttons.py`).
+7. **Settings defaults** live in `core/config.py` (`DEFAULT_CONFIG`); `setup.py` creates `config.json` from them.
+
+## Project Layout
+
+- `handlers/router.py` — `BotRouter`: constructor and message/callback dispatch.
+- `handlers/router_parts/` — topic mixins (menus/dashboard, settings, torrents, pre-add, updates, security, monitoring, exports, system, computer, terminal, ops_panels, tools_panels). Add new panels here, not to `router.py` (it must stay under 1200 lines; `tests/test_structure.py` checks this).
+- `core/`, `monitor/`, `api/`, `telegram/` — services, system helpers, and stdlib HTTP clients.
+- `locales/*.json` — 13 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh).
+
+## Running the Tests and Checks
+
+```bash
+python3 -m unittest discover -s tests -t . -v
+```
+
+GitHub Actions runs, for every push, pull request and tag:
+
+| Check | What it catches | Config |
+|---|---|---|
+| **Tests** on Python 3.11 / 3.12 / 3.13 | behavior regressions | `tests/` |
+| **Coverage** (Python 3.13) | untested code; fails below `fail_under` | `[tool.coverage]` in `pyproject.toml` |
+| **Ruff** | bugs and security issues (pyflakes, bugbear, bandit, pylint errors), not style | `[tool.ruff]` |
+| **Mypy** | type mismatches, `None` handling | `[tool.mypy]` |
+
+To run the checks locally (these tools are for development only; the bot itself needs no packages):
+
+```bash
+pip install ruff mypy coverage
+ruff check .
+mypy .
+coverage run -m unittest discover -s tests -t . && coverage report
+```
+
+Rules: new features come with tests; never lower `fail_under`, raise it as coverage grows. Router mixins inherit `RouterContext` (`handlers/router_parts/base.py`), which declares the shared attributes for mypy — add new shared attributes there. If a security rule fires on intentional code, fix it or add `# noqa: <rule> - <reason>` with a reason.
+
+## Release Signing (maintainers)
+
+Release tags are signed with an SSH Ed25519 key; `deploy/qbot_update.sh` refuses a release whose tag is not signed by a key in `deploy/allowed_signers` **of the installed version** (`core/release_verify.py`, stdlib only).
+
+One-time setup (Windows PowerShell, inside the repository):
+
+```powershell
+ssh-keygen -t ed25519 -C "qBot release signing" -f "$HOME\.ssh\qbot_release"
+git config gpg.format ssh
+git config user.signingkey (($HOME -replace '\\','/') + "/.ssh/qbot_release")
+git config gpg.ssh.allowedSignersFile deploy/allowed_signers
+Add-Content deploy\allowed_signers ("{0} namespaces=`"git`" {1}" -f (git config user.email), (Get-Content "$HOME\.ssh\qbot_release.pub" -Raw).Trim()) -Encoding ascii
+gh auth refresh -h github.com -s admin:ssh_signing_key
+gh ssh-key add "$HOME\.ssh\qbot_release.pub" --type signing --title "qBot release signing"
+```
+
+For every release: `git tag -s vX.Y.Z -m "qBot vX.Y.Z"`, check with `git tag -v vX.Y.Z`, then push. Keep a backup of the private key. **Key rotation:** add the new key to `deploy/allowed_signers`, release a version signed with the old key, then remove the old key in a later release. **Lost key:** devices can be updated only after `touch <install dir>/.allow_unsigned_update` on the device (or by re-running the installer); then ship a release with the new key.
+
+## Adding or Changing Text
+
+Every key must exist in **all** `locales/*.json` files with the same `{placeholders}`; `tests/test_locales.py` enforces this.
+
+## Adding a New Language
+
+1. Copy `locales/en.json` to `locales/<lang_code>.json`.
+2. Translate all values while keeping `{placeholders}` and HTML tags intact.
+3. Register the language in `core/i18n.py` and run the tests.
+4. Open a Pull Request describing your changes.
