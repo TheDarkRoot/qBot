@@ -429,6 +429,8 @@ def protection_pack(cfg: Dict[str, Any], save_path: str, wd_cmd: str) -> List[st
     cfg["oom_guardian"]["enabled"] = True
     cfg["oom_guardian"]["auto_restart_qbt"] = False
     enabled.append("oom_guardian")
+    cfg["auto_tasks"]["qbot_update_enabled"] = True
+    enabled.append("update_notify")
     return enabled
 
 
@@ -436,7 +438,7 @@ def step_protection(cfg: Dict[str, Any], save_path: str, wd_cmd: str) -> Tuple[L
     print("\n[4/4] Koruma paketi")
     print("  Watchdog (qBittorrent coker ise yeniden baslat), Otomatik Kurtarma (router yeniden basladiktan sonra")
     print("  hatali torrentleri duzelt), Disk Korumasi (yer azalinca duraklat), RAM uyarisi ve gerekiyorsa")
-    print("  qBittorrent'in indirme diskini beklemesi.")
+    print("  qBittorrent'in indirme diskini beklemesi, yeni qBot surumu cikinca gunluk bildirim.")
     env = os.environ.get("QBOT_PROTECT", "")
     answer = env if env else _prompt("  Onerilen koruma paketi acilsin mi? (E/h)", default="E")
     if not _yes(answer):

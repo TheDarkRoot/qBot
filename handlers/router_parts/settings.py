@@ -18,7 +18,7 @@ _INPUT_TTL_SEC = 180
 
 
 
-_SETUP_PROTECTIONS = ("watchdog", "auto_recover", "disk_guard", "oom_guardian")
+_SETUP_PROTECTIONS = ("watchdog", "auto_recover", "disk_guard", "oom_guardian", "update_notify")
 
 
 class SettingsMixin(RouterContext):

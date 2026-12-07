@@ -1,5 +1,5 @@
 <p align="center"><a href="https://turkhackteam.org"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.24.0</b></h2>
+<h2 align="center"><b>qBot v2.25.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -21,7 +21,7 @@
 # Description
 
 - Lightweight, zero-dependency Telegram control bot for managing **qBittorrent** and **Entware** remotely via WebUI API v2, optimized for 24/7 operation on memory-constrained devices such as **Keenetic (Entware)**, **OpenWrt**, **Raspberry Pi**, and standard **Linux / Windows** hosts.
-- Built using the **Python 3 standard library only** (no `pip` packages) with a very low RAM footprint, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live status dashboard, categorized in-bot `/settings` (no `config.json` editing needed) and full **13-language** localization (**756 synchronized keys per language**).
+- Built using the **Python 3 standard library only** (no `pip` packages) with a very low RAM footprint, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live status dashboard, categorized in-bot `/settings` (no `config.json` editing needed) and full **13-language** localization (**760 synchronized keys per language**).
 - Beyond torrents it can **wake, shut down, sleep and restart your Windows PC**, open a **PIN-protected shell on the router**, guard your disk, watch your internet connection and update itself safely from GitHub with automatic rollback.
 - Developer of this software: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Official social media accounts: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
@@ -81,13 +81,13 @@
 [19] > System & Entware: live system info (/sysinfo: RAM/Swap/zRAM, storage, S.M.A.R.T. health & temperatures, short self-test,
        disk standby), service manager (/services), package updater (/opkg) with old → new version report, logs, orphan file cleanup.
 [20] > Reports & quiet time: Digest reports (/digest), Quiet Hours (/quiet) that keep critical alerts audible, scheduled
-       tasks (/autotasks: opkg check, monthly S.M.A.R.T. test, WAN IP change monitor).
+       tasks (/autotasks: daily "new qBot version" alert, opkg check, monthly S.M.A.R.T. test, WAN IP change monitor).
 [21] > Autonomous installer: one command + bot token. Admin ID & language captured from a /start deep link, qBittorrent
        auto-detected, one-question protection pack incl. a "wait for the download disk" boot patch, git-based install pinned to
        the latest release, fully unattended mode and a localized "qBot is ready" report in Telegram.
-[22] > Quality gate on every push: 123 automated tests on Python 3.11 / 3.12 / 3.13 (incl. end-to-end updater & signature tests,
-       a crawler that presses every reachable panel button and HTML/placeholder checks for all 13 languages), coverage report
-       with a minimum threshold, ruff bug & security rules and mypy.
+[22] > Quality gate on every push: 149 automated tests on Python 3.11 / 3.12 / 3.13 (incl. end-to-end updater & signature tests,
+       a crawler that sends every command and presses 1,200+ reachable buttons, simulated router /proc & /sys, opkg and
+       smartctl, and HTML/placeholder checks for all 13 languages), coverage report with a minimum threshold, ruff and mypy.
 ```
 
 # Commands
@@ -122,7 +122,7 @@ Most features are reachable from the buttons of `/menu`; the commands below are 
 /services     — Entware service manager (/opt/etc/init.d/S*)                [/servisler]
 /opkg         — Check & upgrade Entware packages
 /oom          — RAM & Swap OOM Guardian
-/autotasks    — Scheduled opkg check, monthly S.M.A.R.T. test, WAN IP monitor
+/autotasks    — Daily qBot update alert, scheduled opkg check, monthly S.M.A.R.T. test, WAN IP monitor
 /digest       — Daily / weekly summary report                               [/ozet]
 /quiet        — Quiet hours (silent routine notifications)
 /backup       — Torrent export, Safe or Encrypted Full Backup               [/import]
@@ -155,7 +155,7 @@ The installer then:
 1. installs Python, certificates and `git` (so the bot can update itself safely with `/update`) and checks out the latest release;
 2. asks for the **bot token** (hidden input) and shows a `t.me/<your_bot>?start=…` link — tap it and press **Start**: your admin ID **and language** are detected automatically;
 3. finds qBittorrent by itself (`qBittorrent.conf`: WebUI port, user name, download folder, init script) and asks for the WebUI password only if the saved / default one does not work;
-4. asks **one** question — the recommended protection pack: Watchdog, Auto Recovery, Disk Guard, RAM alert and, if downloads live on a separate disk, a "wait for the disk" patch for the qBittorrent init script (backup kept as `*.qbot.bak`);
+4. asks **one** question — the recommended protection pack: Watchdog, Auto Recovery, Disk Guard, RAM alert, a daily "new qBot version" alert and, if downloads live on a separate disk, a "wait for the disk" patch for the qBittorrent init script (backup kept as `*.qbot.bak`);
 5. starts the service; the bot greets you in Telegram with a "qBot is ready" summary.
 
 > ***Fully unattended (no questions at all):***
@@ -194,6 +194,7 @@ The service log is written to `/tmp/qbot.log`.
 - **Signed releases:** release tags are signed with the maintainer's SSH key (shown as *Verified* on GitHub). Before switching versions, the updater checks the signature against `deploy/allowed_signers` from the version **already installed** — a tampered, unsigned or foreign-signed release is refused even if the GitHub account were compromised. The Update panel shows whether verification is active and which key is trusted. Emergency override on the device only: `touch /opt/share/qbot/.allow_unsigned_update`.
 - **From the router shell:** run the installation command again; your settings are kept.
 - The dashboard shows whether qBot and Entware are up to date; press **🔄 Refresh** to check immediately.
+- **New version alert:** Settings → Automations → Auto Tasks (`/autotasks`) → **qBot Update** checks GitHub once a day at the time you choose and sends a single notification per new release (turned on by the installer's protection pack).
 
 # Optional Features
 

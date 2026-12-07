@@ -32,7 +32,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.24.0"
+APP_VERSION = "2.25.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -257,6 +257,8 @@ def main() -> int:
         disk_paths=mon_cfg.get("disk_paths", []),
         smart_devices=mon_cfg.get("smart_devices", ["auto"]),
         default_save_path=qbt_cfg.get("default_save_path", ""),
+        app_version=APP_VERSION,
+        github_repo=GITHUB_REPO,
     )
     automation.start()
 

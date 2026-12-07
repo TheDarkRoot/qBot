@@ -525,6 +525,9 @@ class ToolsPanelsMixin(RouterContext):
             wan_int=f"{cfg['wan_ip_interval_min']}m",
             wan_ip=escape_html(last_ip),
         )
+        text += "\n" + self._tr.t(
+            "at_upd_line", state=on_l if cfg.get("qbot_update_enabled") else off_l, time=cfg.get("qbot_update_time", "12:00")
+        )
         rows: List[List[Dict[str, str]]] = [
             [
                 {"text": f"{'✅' if cfg['opkg_enabled'] else '⬜'} {self._tr.t('btn_at_opkg')}", "callback_data": "at:ot"},
@@ -549,6 +552,10 @@ class ToolsPanelsMixin(RouterContext):
                     {"text": f"{'✅' if cfg['wan_ip_enabled'] else '⬜'} {self._tr.t('btn_at_wan')}", "callback_data": "at:wt"},
                     {"text": f"⏱ {cfg['wan_ip_interval_min']}m", "callback_data": "at:wi"},
                     {"text": f"🌐 {self._tr.t('btn_at_wan_now')}", "callback_data": "at:wn"},
+                ],
+                [
+                    {"text": f"{'✅' if cfg.get('qbot_update_enabled') else '⬜'} {self._tr.t('btn_at_upd')}", "callback_data": "at:ut"},
+                    {"text": f"🕒 {cfg.get('qbot_update_time', '12:00')}", "callback_data": "at:um"},
                 ],
                 [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:aut"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}],
             ]
@@ -905,8 +912,8 @@ class ToolsPanelsMixin(RouterContext):
                 t, mk = self.render_auto_tasks_panel()
                 self._update_msg(chat_id, msg_id, t, reply_markup=mk)
                 self._tg.answer_callback_query(cb_id)
-            elif sub in ("ot", "st", "wt"):
-                fmap: Dict[str, Any] = {"ot": "opkg_enabled", "st": "smart_enabled", "wt": "wan_ip_enabled"}
+            elif sub in ("ot", "st", "wt", "ut"):
+                fmap: Dict[str, Any] = {"ot": "opkg_enabled", "st": "smart_enabled", "wt": "wan_ip_enabled", "ut": "qbot_update_enabled"}
                 f = fmap[sub]
                 nv = not bool(cur[f])
                 if auto is not None:
@@ -931,8 +938,8 @@ class ToolsPanelsMixin(RouterContext):
                 t, mk = self.render_auto_tasks_panel()
                 self._update_msg(chat_id, msg_id, t, reply_markup=mk)
                 self._tg.answer_callback_query(cb_id, text=self._tr.t("settings_saved"))
-            elif sub in ("om", "sm", "sd", "wi"):
-                fmap = {"om": ("opkg_time", "at_prompt_time"), "sm": ("smart_time", "at_prompt_time"), "sd": ("smart_day_of_month", "at_prompt_day"), "wi": ("wan_ip_interval_min", "at_prompt_int")}
+            elif sub in ("om", "sm", "sd", "wi", "um"):
+                fmap = {"um": ("qbot_update_time", "at_prompt_time"), "om": ("opkg_time", "at_prompt_time"), "sm": ("smart_time", "at_prompt_time"), "sd": ("smart_day_of_month", "at_prompt_day"), "wi": ("wan_ip_interval_min", "at_prompt_int")}
                 f, pk = fmap[sub]
                 self._set_pending(chat_id, user_id, f"v26:at:{f}", msg_id)
                 mk = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": "at:m"}]]}
@@ -1184,7 +1191,7 @@ class ToolsPanelsMixin(RouterContext):
                 subf = field.split(":", 2)[2]
                 banner = ""
                 if not cancelled:
-                    if subf in ("opkg_time", "smart_time"):
+                    if subf in ("opkg_time", "smart_time", "qbot_update_time"):
                         m = _HHMM_RE.match(val)
                         if not m:
                             raise ValueError("Format: HH:MM (e.g. 04:00)")

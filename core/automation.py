@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core.release_check import fetch_latest_version, is_newer
 from core.security import safe_command_argv
 from core.formatters import format_size, is_paused_state
 from core.i18n import Translator
@@ -172,8 +173,12 @@ class AutomationService:
         disk_paths: Optional[List[str]] = None,
         smart_devices: Optional[List[str]] = None,
         default_save_path: str = "",
+        app_version: str = "",
+        github_repo: str = "",
     ) -> None:
         self._qbt = qbt
+        self._app_version = str(app_version or "")
+        self._github_repo = str(github_repo or "")
         self._tg = tg
         self._tr = translator
         self._chat_ids = list(notify_chat_ids)
@@ -223,6 +228,8 @@ class AutomationService:
             "smart_time": self._normalize_hhmm(str(atc.get("smart_time") or "05:00"), "05:00"),
             "wan_ip_enabled": bool(atc.get("wan_ip_enabled", False)),
             "wan_ip_interval_min": max(5, min(1440, int(atc.get("wan_ip_interval_min", 15)))),
+            "qbot_update_enabled": bool(atc.get("qbot_update_enabled", False)),
+            "qbot_update_time": self._normalize_hhmm(str(atc.get("qbot_update_time") or "12:00"), "12:00"),
         }
 
         dgc = disk_guard_cfg or {}
@@ -371,6 +378,10 @@ class AutomationService:
                 self._auto_tasks["wan_ip_enabled"] = bool(kwargs["wan_ip_enabled"])
             if "wan_ip_interval_min" in kwargs:
                 self._auto_tasks["wan_ip_interval_min"] = max(5, min(1440, int(kwargs["wan_ip_interval_min"])))
+            if "qbot_update_enabled" in kwargs:
+                self._auto_tasks["qbot_update_enabled"] = bool(kwargs["qbot_update_enabled"])
+            if "qbot_update_time" in kwargs:
+                self._auto_tasks["qbot_update_time"] = self._normalize_hhmm(str(kwargs["qbot_update_time"]), self._auto_tasks["qbot_update_time"])
             return dict(self._auto_tasks)
 
     def set_watchdog_restart_cmd(self, cmd: str) -> None:
@@ -813,6 +824,33 @@ class AutomationService:
         mk = nb.with_nav(self._tr, [nb.OPKG, nb.SERVICES], mk)
         self._broadcast("\n".join(lines), reply_markup=mk, critical=False)
 
+    # ---- Gunluk qBot Surum Denetimi ----
+
+    def _check_qbot_update_once(self) -> None:
+        """Gunde bir kez GitHub'daki en yeni surume bak; yeni surum icin yalnizca BIR kez bildir."""
+        cfg = self.get_auto_tasks_config()
+        if not cfg["qbot_update_enabled"] or not self._app_version or not self._github_repo:
+            return
+        now_dt = datetime.now()
+        hh, mm = map(int, cfg["qbot_update_time"].split(":"))
+        if (now_dt.hour, now_dt.minute) < (hh, mm):
+            return
+        today_key = now_dt.strftime("%Y-%m-%d")
+        if self._state is None or str(self._state.get("auto_upd_last_run") or "") == today_key:
+            return
+        self._state.set("auto_upd_last_run", today_key)
+
+        latest, err = fetch_latest_version(self._github_repo, self._app_version)
+        prev = self._state.get("update_cache")
+        prev_latest = str(prev.get("latest") or "") if isinstance(prev, dict) else ""
+        # Ana menudeki durum paneli bu sonucu da kullanir
+        self._state.set("update_cache", {"latest": latest or prev_latest, "error": err, "checked_at": time.time()})
+        if not is_newer(latest, self._app_version) or str(self._state.get("auto_upd_notified") or "") == latest:
+            return
+        self._state.set("auto_upd_notified", latest)
+        text = self._tr.t("auto_upd_notify", latest=escape_html(str(latest)), current=escape_html(f"v{self._app_version}"))
+        self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.UPDATE]), critical=False)
+
     # ---- Aylik Otomatik S.M.A.R.T. Kisa Testi ----
 
     def _run_scheduled_smart_bg(self) -> None:
@@ -960,6 +998,7 @@ class AutomationService:
                 self._check_disk_guard_once()
                 self._check_digest_once()
                 self._check_auto_opkg_once()
+                self._check_qbot_update_once()
                 self._check_auto_smart_once()
                 self._check_wan_ip_once()
                 self.traffic.sample()

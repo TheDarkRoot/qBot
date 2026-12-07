@@ -149,6 +149,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "smart_time": "05:00",
         "wan_ip_enabled": False,
         "wan_ip_interval_min": 15,
+        "qbot_update_enabled": False,
+        "qbot_update_time": "12:00",
     },
     "disk_guard": {
         "enabled": False,

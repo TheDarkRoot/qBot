@@ -4,19 +4,16 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
-import ssl
 import subprocess
 import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import notify_buttons as nb
+from core.release_check import TAG_RE, fetch_latest_version, parse_semver
 from core.release_verify import fingerprint, load_allowed_signers
 from handlers.router_parts.base import RouterContext
 from handlers.router_parts.common import (
@@ -32,7 +29,7 @@ _UPDATE_RESULT_FILE = _BASE_DIR / ".update_result.json"
 
 _UPDATE_PREV_FILE = _BASE_DIR / ".update_prev"
 
-_TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+$")
+_TAG_RE = TAG_RE
 
 def _git_update_supported() -> bool:
     """Git ile kurulmus Entware kurulumu ve guvenli guncelleyici mevcut mu?"""
@@ -59,17 +56,7 @@ def _read_update_result(remove: bool = False) -> Optional[Dict[str, Any]]:
     return data if isinstance(data, dict) else None
 
 
-def _parse_semver(ver: str) -> Tuple[int, ...]:
-    nums: List[int] = []
-    for part in str(ver or "").strip().lstrip("vV").split("."):
-        digits = "".join(ch for ch in part if ch.isdigit())
-        if digits:
-            nums.append(int(digits))
-        else:
-            break
-    return tuple(nums) if nums else (0, 0, 0)
-
-
+_parse_semver = parse_semver
 
 
 class UpdateMixin(RouterContext):
@@ -135,33 +122,7 @@ class UpdateMixin(RouterContext):
         Eski bir "Latest Release" (orn. v2.6.0) daha yeni bir tag'i (v2.7.x)
         gizleyemez; sadece vX.Y.Z bicimindeki tag'ler dikkate alinir.
         """
-        ctx = ssl.create_default_context()
-        headers = {"User-Agent": f"qbot/{self._app_version}", "Accept": "application/vnd.github+json"}
-        candidates: List[str] = []
-        last_err = ""
-        for url in (
-            f"https://api.github.com/repos/{self._github_repo}/releases/latest",
-            f"https://api.github.com/repos/{self._github_repo}/tags?per_page=100",
-        ):
-            req = urllib.request.Request(url=url, headers=headers)
-            try:
-                with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                if exc.code != 404:
-                    last_err = f"HTTP {exc.code}"
-                continue
-            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-                last_err = str(exc)[:140]
-                continue
-            if isinstance(data, dict) and data.get("tag_name"):
-                candidates.append(str(data["tag_name"]).strip())
-            elif isinstance(data, list):
-                candidates.extend(str(x.get("name", "")).strip() for x in data if isinstance(x, dict) and x.get("name"))
-        valid = [c for c in candidates if _TAG_RE.match(c)]
-        if valid:
-            return max(valid, key=_parse_semver), ""
-        return None, last_err or "No tags/releases found"
+        return fetch_latest_version(self._github_repo, self._app_version)
 
     def _render_update_panel(self) -> Tuple[str, Dict[str, Any]]:
         latest_tag, err = self._fetch_latest_github_version()

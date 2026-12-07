@@ -131,7 +131,8 @@ class WizardTests(unittest.TestCase):
     def test_protection_pack(self):
         cfg = W.load_config(tmpdir() / "none.json")
         on = W.protection_pack(cfg, "/tmp/mnt/x/dl", "/opt/etc/init.d/S89qbittorrent restart")
-        self.assertEqual(on, ["watchdog", "auto_recover", "disk_guard", "oom_guardian"])
+        self.assertEqual(on, ["watchdog", "auto_recover", "disk_guard", "oom_guardian", "update_notify"])
+        self.assertTrue(cfg["auto_tasks"]["qbot_update_enabled"])
         self.assertTrue(cfg["disk_guard"]["enabled"])
         self.assertEqual(cfg["disk_guard"]["path"], "/tmp/mnt/x/dl")
         self.assertFalse(cfg["oom_guardian"]["auto_restart_qbt"])
