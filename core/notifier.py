@@ -9,7 +9,8 @@ from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, Optional, Set
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
-from core.formatters import format_size, is_paused_state, safe_category
+from core.localize import per_recipient_language, recipients
+from core.formatters import fmt_num, format_hours_total, format_size, is_paused_state, safe_category
 from core.i18n import Translator
 from core import notify_buttons as nb
 from core.state import StateStore
@@ -27,20 +28,7 @@ def _format_ts(ts: Any) -> str:
 
 
 def _format_hours_duration(seconds: Any) -> str:
-    try:
-        sec = int(seconds or 0)
-    except (TypeError, ValueError):
-        return "—"
-    if sec <= 0:
-        return "—"
-    total_hours, rem = divmod(sec, 3600)
-    mins, secs = divmod(rem, 60)
-    if total_hours >= 24:
-        days, rem_h = divmod(total_hours, 24)
-        return f"{total_hours}h {mins}m ({days}d {rem_h}h)"
-    if total_hours > 0:
-        return f"{total_hours}h {mins}m"
-    return f"{mins}m" if mins > 0 else f"{secs}s"
+    return format_hours_total(seconds)
 
 
 class CompletionNotifier:
@@ -231,7 +219,7 @@ class CompletionNotifier:
         critical: bool = False,
     ) -> None:
         silent = False if critical else self._is_quiet()
-        for chat_id in self._chat_ids:
+        for chat_id in recipients(self):
             try:
                 self._tg.send_message(
                     chat_id,
@@ -328,7 +316,7 @@ class CompletionNotifier:
                     self._send_smart_rule_notification(
                         item,
                         reason_key="smart_rule_reason_ratio",
-                        reason_val=f"{float(item.get('ratio', 0.0)):.2f} ≥ {smart_cfg['ratio_limit']:.2f}",
+                        reason_val=f"{fmt_num(float(item.get('ratio', 0.0)), 2)} ≥ {fmt_num(smart_cfg['ratio_limit'], 2)}",
                         auto_paused=paused_now,
                     )
                     self._smart_notified.add(ratio_key)
@@ -496,6 +484,10 @@ class CompletionNotifier:
             self._logger.info("Auto-recover: rechecking %d torrent(s)", len(to_recheck))
             self._qbt.recheck_torrents(to_recheck)
 
+        self._send_recover_report(recovered, failed, missing)
+
+    @per_recipient_language
+    def _send_recover_report(self, recovered: list, failed: list, missing: list) -> None:
         def _names(items: list) -> str:
             shown = "\n".join(f"• {escape_html(n[:60])}" for n in items[:10])
             return shown + (f"\n<i>… +{len(items) - 10}</i>" if len(items) > 10 else "")
@@ -518,13 +510,14 @@ class CompletionNotifier:
                 critical=True,
             )
 
+    @per_recipient_language
     def _send_completion_notification(self, torrent: dict) -> None:
         short_hash = str(torrent.get("hash", "")).strip()[:12]
         text = self._tr.t(
             "notify_completed",
             name=escape_html(torrent.get("name", "Unknown")),
             size=format_size(torrent.get("size", 0)),
-            ratio=f"{float(torrent.get('ratio', 0.0)):.2f}",
+            ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2),
             save_path=escape_html(torrent.get("save_path", "")),
         )
         markup = None
@@ -543,6 +536,7 @@ class CompletionNotifier:
             }
         self._broadcast(text, reply_markup=markup, critical=False)
 
+    @per_recipient_language
     def _send_smart_rule_notification(
         self, torrent: dict, reason_key: str, reason_val: str, auto_paused: bool = False
     ) -> None:
@@ -553,7 +547,7 @@ class CompletionNotifier:
             reason=reason_txt,
             name=escape_html(torrent.get("name", "Unknown")),
             size=format_size(torrent.get("size", 0)),
-            ratio=f"{float(torrent.get('ratio', 0.0)):.2f}",
+            ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2),
             action=self._tr.t("smart_rule_action_paused" if auto_paused else "smart_rule_action_notified"),
         )
         first_btn = (
@@ -575,6 +569,7 @@ class CompletionNotifier:
         }
         self._broadcast(text, reply_markup=markup, critical=False)
 
+    @per_recipient_language
     def _send_seed_target_notification(
         self, torrent: dict, target_hours: float, auto_paused: bool = False
     ) -> None:
@@ -583,7 +578,7 @@ class CompletionNotifier:
         seeding_time = int(torrent.get("seeding_time", 0) or 0)
         leech_time = max(0, time_active - seeding_time)
         hours_lbl = (
-            str(int(target_hours)) if target_hours.is_integer() else f"{target_hours:.1f}"
+            str(int(target_hours)) if target_hours.is_integer() else fmt_num(target_hours, 1)
         )
 
         text = self._tr.t(
@@ -592,7 +587,7 @@ class CompletionNotifier:
             name=escape_html(torrent.get("name", "Unknown")),
             size=format_size(torrent.get("size", 0)),
             uploaded=format_size(torrent.get("uploaded", 0)),
-            ratio=f"{float(torrent.get('ratio', 0.0)):.2f}",
+            ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2),
             category=safe_category(torrent.get("category")),
             save_path=escape_html(torrent.get("save_path", "")),
             added=_format_ts(torrent.get("added_on")),
@@ -639,13 +634,17 @@ class CompletionNotifier:
 
         self._wd_is_down = True
         self._wd_last_alert_at = now
-        text = self._tr.t(
-            "watchdog_down",
-            fails=self._wd_fail_count,
-            error=escape_html(str(exc)[:180]),
-        )
         with self._lock:
             has_cmd = bool(self._wd_restart_cmd)
+        self._send_watchdog_down(self._wd_fail_count, str(exc), has_cmd)
+
+    @per_recipient_language
+    def _send_watchdog_down(self, fails: int, error: str, has_cmd: bool) -> None:
+        text = self._tr.t(
+            "watchdog_down",
+            fails=fails,
+            error=escape_html(error[:180]),
+        )
         markup: Optional[Dict[str, Any]] = None
         if has_cmd:
             markup = {
@@ -666,11 +665,15 @@ class CompletionNotifier:
         self._wd_fail_count = 0
         self._wd_is_down = False
         if was_down and self._wd_enabled:
-            self._broadcast(
-                self._tr.t("watchdog_recovered"),
-                reply_markup=nb.with_nav(self._tr, [nb.STATUS, nb.LIST_ERR]),
-                critical=True,
-            )
+            self._send_watchdog_recovered()
+
+    @per_recipient_language
+    def _send_watchdog_recovered(self) -> None:
+        self._broadcast(
+            self._tr.t("watchdog_recovered"),
+            reply_markup=nb.with_nav(self._tr, [nb.STATUS, nb.LIST_ERR]),
+            critical=True,
+        )
 
     def _run(self) -> None:
         self._logger.info(

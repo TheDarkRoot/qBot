@@ -9,6 +9,7 @@ from core.config import ConfigError, update_config_values
 from core.terminal import Result, Session, classify
 from handlers.router_parts.base import RouterContext
 from telegram.client import TelegramError, escape_html
+from core.formatters import fmt_num
 
 _IDLE_STEPS = (5, 10, 15)
 _TIMEOUT_STEPS = (30, 60, 120, 300)
@@ -209,7 +210,7 @@ class TerminalMixin(RouterContext):
                 fn(*args)
             except Exception as exc:  # is parcacigi sessizce olmesin
                 self._logger.exception("Terminal task %s failed: %s", fn.__name__, exc)
-        threading.Thread(target=_safe, name=f"qbot-{fn.__name__}", daemon=True).start()
+        threading.Thread(target=self._lang_bound(_safe), name=f"qbot-{fn.__name__}", daemon=True).start()
 
     # ---- bosta kapanma ----
     def _sh_watch_start(self, sess: Session) -> None:
@@ -339,7 +340,7 @@ class TerminalMixin(RouterContext):
         else:
             body = f"<i>{t('sh_no_output')}</i>"
         icon = "✅" if res.rc == 0 and not res.timed_out else "⚠️"
-        footer = f"{icon} " + t("sh_footer", rc=res.rc, secs=f"{res.secs:.1f}", cwd=escape_html(res.cwd))
+        footer = f"{icon} " + t("sh_footer", rc=res.rc, secs=fmt_num(res.secs, 1), cwd=escape_html(res.cwd))
         text = "\n".join([header, body, footer] + [f"<i>{n}</i>" for n in notes])
         try:
             self._update_msg(chat_id, msg_id, text, reply_markup=self._sh_kb_session())

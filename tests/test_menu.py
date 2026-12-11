@@ -76,7 +76,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("🟢 Bağlı", text)
         for gone in ("DHT", "🐢", "Port", "AÇIK", "KAPALI", "⚪ <b>"):
             self.assertNotIn(gone, text)  # port/DHT/kaplumbaga yok; yalnizca acik sistemler, etiketsiz
-        self.assertIn("🟢 <b>Disk Koruması</b> — eşik 5.00 GB", text)
+        self.assertIn("🟢 <b>Disk Koruması</b> — eşik 5,00 GB", text)
         self.assertIn("🟢 <b>Otomatik Kurtarma</b> — şu an 1 hatalı", text)
         self.assertIn("🟢 <b>Watchdog</b> — komut: <code>S89qbittorrent</code>", text)
         self.assertIn("🟢 <b>Sessiz Saatler</b> — 00:00–08:00", text)
@@ -145,7 +145,7 @@ class DashboardTests(unittest.TestCase):
         for frm in (None, {}, {"id": None}, {"id": "7"}):
             r._handle_callback({"id": "c1", "from": frm, "data": "mn:home",
                                 "message": {"message_id": 5, "chat": {"id": 7, "type": "private"}}})
-        self.assertEqual(answers, [("Unauthorized", True)] * 4)
+        self.assertEqual(answers, [(r._tr.t("unauthorized_toast"), True)] * 4)
 
     def test_user_dashboard_is_limited(self):
         r = self._router()
@@ -180,7 +180,7 @@ class DashboardTests(unittest.TestCase):
                          {"cf:c:sec", "cf:c:aut", "cf:c:ntf", "cf:c:mnt", "mn:home", "cf:m"})
         r._remember_profile({"id": 7, "first_name": "Ali", "username": "ali_k"})
         info, _mk = r._render_settings_home(7)
-        for needle in ("Ali", "@ali_k", "<code>7</code>", "Yönetici", "1 yönetici", "Router", "qBittorrent"):
+        for needle in ("Ali", "@ali_k", "<code>7</code>", "Yönetici", "1 yönetici", "Yönlendirici", "qBittorrent"):
             self.assertIn(needle, info)
         self.assertRegex(info, r"• \w+.*: <code>\d+\.\d+\.\d+\.\d+</code>")  # en az bir arayuz IP'si
         for cat in ("sec", "aut", "ntf", "mnt"):

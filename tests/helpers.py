@@ -109,3 +109,52 @@ def bencode(obj: Any) -> bytes:
     if isinstance(obj, dict):
         return b"d" + b"".join(bencode(k) + bencode(v) for k, v in sorted(obj.items())) + b"e"
     raise TypeError(type(obj))
+
+
+# ---- Telegram HTML dogrulayicisi (parse_mode=HTML kurallari) ----
+
+TELEGRAM_TAGS = frozenset({"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "code", "pre", "a",
+                           "tg-spoiler", "span", "blockquote", "tg-emoji"})
+
+
+def telegram_html_errors(text: str) -> List[str]:
+    """Telegram'in HTML ayristiricisinin reddedecegi durumlari listele (bos liste = gecerli)."""
+    import re
+    from html.parser import HTMLParser
+
+    errors: List[str] = []
+
+    class _V(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=False)
+            self.stack: List[str] = []
+
+        def handle_starttag(self, tag: str, attrs: Any) -> None:
+            if tag not in TELEGRAM_TAGS:
+                errors.append(f"unsupported tag <{tag}>")
+            self.stack.append(tag)
+
+        def handle_endtag(self, tag: str) -> None:
+            if not self.stack or self.stack[-1] != tag:
+                errors.append(f"unbalanced </{tag}>")
+            else:
+                self.stack.pop()
+
+        def handle_entityref(self, name: str) -> None:
+            if name not in ("lt", "gt", "amp", "quot"):
+                errors.append(f"unsupported entity &{name};")
+
+    v = _V()
+    v.feed(text)
+    v.close()
+    if v.stack:
+        errors.append("unclosed " + ",".join(v.stack))
+    if re.search(r"&(?!lt;|gt;|amp;|quot;|#\d+;|#x[0-9a-fA-F]+;)", text):
+        errors.append("raw '&' (must be &amp;)")
+    if re.search(r"<(?![a-zA-Z/])", text):
+        errors.append("raw '<' (must be &lt;)")
+    return errors
+
+
+def utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2

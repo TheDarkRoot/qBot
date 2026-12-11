@@ -14,6 +14,8 @@ import socket
 import threading
 import time
 from datetime import datetime
+
+from core.formatters import format_duration
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 _ACTIVE_KEY = "wan_outage_active"
@@ -23,14 +25,7 @@ DEFAULT_TARGETS = ["1.1.1.1:443", "8.8.8.8:53", "9.9.9.9:443"]
 
 
 def fmt_duration(seconds: float) -> str:
-    sec = max(0, int(round(seconds)))
-    hours, rem = divmod(sec, 3600)
-    mins, secs = divmod(rem, 60)
-    if hours:
-        return f"{hours}h {mins:02d}m"
-    if mins:
-        return f"{mins}m {secs:02d}s"
-    return f"{secs}s"
+    return format_duration(seconds, 2, empty="", pad=True)
 
 
 def fmt_range(start: float, end: float) -> str:

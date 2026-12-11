@@ -42,7 +42,16 @@ from core.config import DEFAULT_CONFIG, _deep_merge  # noqa: E402
 from core.i18n import is_supported_language  # noqa: E402
 from telegram.client import TelegramClient, TelegramError  # noqa: E402
 
-VERSION = "2.19.0"
+def _app_version() -> str:
+    """Surum tek yerde (main.py APP_VERSION) tutulur; guncelleyici de oradan okur."""
+    try:
+        found = re.search(r'^APP_VERSION = "([0-9.]+)"', (BASE_DIR / "main.py").read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return "?"
+    return found.group(1) if found else "?"
+
+
+VERSION = _app_version()
 _PLACEHOLDER_TOKENS = ("YOUR_TELEGRAM_BOT_TOKEN", "PUT_YOUR_BOT_TOKEN")
 _TOKEN_RE = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
 _QBT_CONF_CANDIDATES = (
@@ -62,6 +71,92 @@ _EXTERNAL_MOUNT_PREFIXES = ("/tmp/mnt/", "/mnt/", "/media/", "/run/media/", "/sr
 # ---------------------------------------------------------------------------
 # Kucuk yardimcilar
 # ---------------------------------------------------------------------------
+
+# Kurulum sihirbazinin konsol metinleri (English / Turkce). Dil: QBOT_LANG=en|tr; yoksa
+# LANG/LC_ALL "tr" ile basliyorsa Turkce, degilse etkilesimli oturumda sorulur (varsayilan English).
+_MSG: Dict[str, Tuple[str, str]] = {
+    "title": ("qBot v{version} - Setup", "qBot v{version} - Otomatik Kurulum"),
+    "s1": ("[1/4] Telegram", "[1/4] Telegram"),
+    "s2": ("[2/4] Administrator", "[2/4] Yönetici"),
+    "s3": ("[3/4] qBittorrent", "[3/4] qBittorrent"),
+    "s4": ("[4/4] Protection pack", "[4/4] Koruma paketi"),
+    "open_link": ("Open this link on your phone and tap START:", "Telefonunuzda şu bağlantıyı açın ve BAŞLAT'a dokunun:"),
+    "or_start": ("(or open @{bot} in Telegram and send /start; waiting up to {mins} min)",
+                 "(ya da Telegram'da @{bot} sohbetini açıp /start yazın; bekleme: {mins} dk)"),
+    "no_token": ("No bot token. Run it like this: QBOT_TOKEN=123456:ABC... sh install.sh",
+                 "Bot token yok. Şu şekilde çalıştırın: QBOT_TOKEN=123456:ABC... sh install.sh"),
+    "ask_token": ("  Bot token (from @BotFather; hidden while typing)", "  Bot token (@BotFather'dan; yazarken görünmez)"),
+    "bad_token": ("  [!] This does not look like a bot token (e.g. 123456789:AAH...).",
+                  "  [!] Bu bir bot token'ı gibi görünmüyor (örn: 123456789:AAH...)."),
+    "bot_ok": ("  [OK] Bot: @{bot}", "  [OK] Bot: @{bot}"),
+    "token_err": ("  [ERROR] Token could not be verified: {err}", "  [HATA] Token doğrulanamadı: {err}"),
+    "token_fail": ("Token could not be verified.", "Token doğrulanamadı."),
+    "admin_kept": ("  [OK] Existing administrator kept: {ids}", "  [OK] Mevcut yönetici korundu: {ids}"),
+    "admin_ok": ("  [OK] Administrator: {name} ({id})", "  [OK] Yönetici: {name} ({id})"),
+    "admin_lang": (", language: {lang}", ", dil: {lang}"),
+    "ask_id": ("  Time is up. Type your Telegram ID (@userinfobot shows it)",
+               "  Süre doldu. Telegram ID'nizi yazın (@userinfobot gösterir)"),
+    "no_admin": ("Could not get an administrator ID. Run again with QBOT_ADMIN_ID=...",
+                 "Yönetici ID'si alınamadı. QBOT_ADMIN_ID=... ile tekrar çalıştırın."),
+    "digits": ("  [!] Digits only.", "  [!] Yalnızca rakam girin."),
+    "qbt_found": ("  Detected: {url} (user: {user})", "  Algılandı: {url} (kullanıcı: {user})"),
+    "qbt_conf": (", settings file: {conf}", ", ayar dosyası: {conf}"),
+    "qbt_down": ("  [!] qBittorrent is not reachable ({url}). Make sure it is running or fix the address.",
+                 "  [!] qBittorrent'e ulaşılamadı ({url}). Çalıştığından emin olun ya da adresi düzeltin."),
+    "ask_url": ("  WebUI address", "  WebUI adresi"),
+    "ask_qbt_pw": ("  qBittorrent WebUI password (user: {user})", "  qBittorrent WebUI parolası (kullanıcı: {user})"),
+    "qbt_auth": ("  [ERROR] Wrong user name or password.", "  [HATA] Kullanıcı adı ya da parola yanlış."),
+    "ask_user": ("  User name", "  Kullanıcı adı"),
+    "qbt_later": ("  [!] Could not sign in to qBittorrent; you can enter the details later in Telegram (Settings > Security).",
+                  "  [!] qBittorrent'e giriş yapılamadı; bilgiler sonra Telegram'dan girilebilir (Ayarlar > Güvenlik)."),
+    "qbt_ok": ("  [OK] Connected to qBittorrent {ver}", "  [OK] qBittorrent {ver} bağlandı"),
+    "prot_desc": (
+        "  Watchdog (restart qBittorrent if it crashes), Auto Recovery (fix errored torrents after a router\n"
+        "  reboot), Disk Guard (pause when space runs low), RAM alert, a daily \"new qBot version\" alert and,\n"
+        "  if needed, making qBittorrent wait for its download disk at boot.",
+        "  Watchdog (qBittorrent çökerse yeniden başlat), Otomatik Kurtarma (yönlendirici yeniden başladıktan\n"
+        "  sonra hatalı torrentleri düzelt), Disk Koruması (yer azalınca duraklat), RAM uyarısı, yeni qBot\n"
+        "  sürümü çıkınca günlük bildirim ve gerekiyorsa qBittorrent'in indirme diskini beklemesi."),
+    "ask_prot": ("  Enable the recommended protection pack? (Y/n)", "  Önerilen koruma paketi açılsın mı? (E/h)"),
+    "prot_skip": ("  Skipped (everything can be enabled later in Telegram).", "  Atlandı (hepsi sonra Telegram'dan açılabilir)."),
+    "prot_on": ("  [OK] Enabled: {items}", "  [OK] Açıldı: {items}"),
+    "wait_ok": ("  [OK] qBittorrent will now wait for the {mount} disk at boot (backup: *.qbot.bak)",
+                "  [OK] qBittorrent artık açılışta {mount} diskini bekleyecek (yedek: *.qbot.bak)"),
+    "wait_already": ("  [OK] qBittorrent disk wait is already configured", "  [OK] qBittorrent disk bekleme ayarı zaten var"),
+    "starting": ("Starting qBot...", "qBot başlatılıyor..."),
+    "to_start": ("To start: {cmd}", "Başlatmak için: {cmd}"),
+    "saved": ("[OK] Settings saved: {path} (chmod 600)", "[OK] Ayarlar kaydedildi: {path} (chmod 600)"),
+    "done": ("Setup complete. @{bot} will send you a \"qBot is ready\" message in Telegram.",
+             "Kurulum tamamlandı. Telegram'da @{bot} size bir 'qBot hazır' mesajı gönderecek."),
+    "cancelled": ("Setup cancelled.", "Kurulum iptal edildi."),
+    "ask_lang": ("Language / Dil:  1) English   2) Türkçe  [1]", "Language / Dil:  1) English   2) Türkçe  [1]"),
+}
+_UI: Dict[str, str] = {"lang": "en"}
+
+
+def detect_console_language(env: Optional[Dict[str, str]] = None) -> str:
+    """QBOT_LANG, yoksa LANG/LC_ALL/LC_MESSAGES'tan 'tr' ya da 'en'; belirsizse ''."""
+    e = os.environ if env is None else env
+    explicit = str(e.get("QBOT_LANG") or "").strip().lower()
+    if explicit in ("tr", "en"):
+        return explicit
+    loc = str(e.get("LC_ALL") or e.get("LC_MESSAGES") or e.get("LANG") or "").lower()
+    return "tr" if loc.startswith("tr") else ""
+
+
+def _m(key: str, **kwargs: Any) -> str:
+    en, tr = _MSG[key]
+    text = tr if _UI["lang"] == "tr" else en
+    return text.format(**kwargs) if kwargs else text
+
+
+def choose_console_language() -> str:
+    lang = detect_console_language()
+    if not lang and _interactive():
+        lang = "tr" if _prompt(_m("ask_lang")).strip().lower() in ("2", "tr", "t") else "en"
+    _UI["lang"] = lang or "en"
+    return _UI["lang"]
+
 
 def _interactive() -> bool:
     try:
@@ -294,8 +389,8 @@ def apply_wait_mount(save_path: str) -> str:
 
 def capture_admin(tg: TelegramClient, bot_username: str, code: str, timeout_sec: int = 300) -> Optional[Dict[str, Any]]:
     """Kurulum baglantisiyla gelen /start'i yakala: {'id', 'name', 'lang'}."""
-    print(f"\n  Telefonunuzda su baglantiyi acin ve BASLAT'a dokunun:\n\n      https://t.me/{bot_username}?start={code}\n")
-    print(f"  (ya da Telegram'da @{bot_username} sohbetini acip /start yazin; bekleme: {timeout_sec // 60} dk)")
+    print(f"\n  {_m('open_link')}\n\n      https://t.me/{bot_username}?start={code}\n")
+    print("  " + _m("or_start", bot=bot_username, mins=timeout_sec // 60))
     offset: Optional[int] = None
     try:
         old = tg.get_updates(timeout=0)
@@ -331,7 +426,7 @@ def capture_admin(tg: TelegramClient, bot_username: str, code: str, timeout_sec:
 
 
 def step_telegram(cfg: Dict[str, Any], token_arg: str) -> Tuple[TelegramClient, str, str]:
-    print("\n[1/4] Telegram")
+    print("\n" + _m("s1"))
     existing = str(cfg["telegram"].get("bot_token") or "").strip()
     candidate = (token_arg or os.environ.get("QBOT_TOKEN", "")).strip()
     if is_placeholder_token(candidate) and not is_placeholder_token(existing):
@@ -339,76 +434,76 @@ def step_telegram(cfg: Dict[str, Any], token_arg: str) -> Tuple[TelegramClient, 
     for _attempt in range(5):
         if is_placeholder_token(candidate):
             if not _interactive():
-                raise SystemExit("Bot token yok. Su sekilde calistirin: QBOT_TOKEN=123456:ABC... sh install.sh")
-            candidate = _prompt_secret("  Bot token (@BotFather'dan; yazarken gorunmez)")
+                raise SystemExit(_m("no_token"))
+            candidate = _prompt_secret(_m("ask_token"))
             if is_placeholder_token(candidate):
-                print("  [!] Bu bir bot token'i gibi gorunmuyor (orn: 123456789:AAH...).")
+                print(_m("bad_token"))
                 candidate = ""
                 continue
         client = TelegramClient(bot_token=candidate, request_timeout=15)
         try:
             me = client.get_me()
             username = str(me.get("username") or "qbot")
-            print(f"  [OK] Bot: @{username}")
+            print(_m("bot_ok", bot=username))
             return client, candidate, username
         except TelegramError as exc:
-            print(f"  [HATA] Token dogrulanamadi: {exc}")
+            print(_m("token_err", err=exc))
             candidate = ""
-    raise SystemExit("Token dogrulanamadi.")
+    raise SystemExit(_m("token_fail"))
 
 
 def step_admin(cfg: Dict[str, Any], tg: TelegramClient, username: str) -> Tuple[List[int], str, str]:
     """(admin_ids, dil, ad)."""
-    print("\n[2/4] Yonetici")
+    print("\n" + _m("s2"))
     existing = [int(x) for x in cfg["telegram"].get("admin_ids", []) if isinstance(x, int) and x != 123456789]
     if existing:
-        print(f"  [OK] Mevcut yonetici korundu: {existing}")
+        print(_m("admin_kept", ids=existing))
         return existing, "", ""
     env_id = os.environ.get("QBOT_ADMIN_ID", "").strip()
     if env_id.isdigit():
         return [int(env_id)], "", ""
     found = capture_admin(tg, username, secrets.token_hex(4))
     if found:
-        print(f"  [OK] Yonetici: {found['name']} ({found['id']})" + (f", dil: {found['lang']}" if found["lang"] else ""))
+        print(_m("admin_ok", name=found["name"], id=found["id"]) + (_m("admin_lang", lang=found["lang"]) if found["lang"] else ""))
         return [found["id"]], found["lang"], found["name"]
     while True:
-        raw = _prompt("  Sure doldu. Telegram ID'nizi yazin (@userinfobot gosterir)")
+        raw = _prompt(_m("ask_id"))
         if raw.isdigit():
             return [int(raw)], "", ""
         if not _interactive():
-            raise SystemExit("Yonetici ID'si alinamadi. QBOT_ADMIN_ID=... ile tekrar calistirin.")
-        print("  [!] Yalnizca rakam girin.")
+            raise SystemExit(_m("no_admin"))
+        print(_m("digits"))
 
 
 def step_qbittorrent(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    print("\n[3/4] qBittorrent")
+    print("\n" + _m("s3"))
     q = cfg["qbittorrent"]
     det = discover_qbt()
     cur_url = str(q.get("url") or "").strip()
     url = cur_url if cur_url and cur_url != DEFAULT_CONFIG["qbittorrent"]["url"] else det["url"]
     user = str(q.get("username") or "").strip() if q.get("password") else det["username"]
     user = user or det["username"]
-    print(f"  Algilandi: {url} (kullanici: {user})" + (f", ayar dosyasi: {det['conf']}" if det["conf"] else ""))
+    print(_m("qbt_found", url=url, user=user) + (_m("qbt_conf", conf=det["conf"]) if det["conf"] else ""))
     candidates = [p for p in (str(q.get("password") or ""), os.environ.get("QBOT_QBT_PASS", ""), "adminadmin") if p]
     status, pw, ver, save = try_qbt_login(url, user, candidates) if candidates else ("auth", None, "", "")
     tries = 0
     while status != "ok" and _interactive() and tries < 4:
         tries += 1
         if status == "down":
-            print(f"  [!] qBittorrent'e ulasilamadi ({url}). Calistigindan emin olun ya da adresi duzeltin.")
-            url = _prompt("  WebUI adresi", default=url).rstrip("/")
+            print(_m("qbt_down", url=url))
+            url = _prompt(_m("ask_url"), default=url).rstrip("/")
             status, pw, ver, save = try_qbt_login(url, user, candidates or ["-"])
             continue
-        entered = _prompt_secret(f"  qBittorrent WebUI parolasi (kullanici: {user})")
+        entered = _prompt_secret(_m("ask_qbt_pw", user=user))
         status, pw, ver, save = try_qbt_login(url, user, [entered])
         if status == "auth":
-            print("  [HATA] Kullanici adi ya da parola yanlis.")
-            user = _prompt("  Kullanici adi", default=user)
+            print(_m("qbt_auth"))
+            user = _prompt(_m("ask_user"), default=user)
     if status != "ok" or pw is None:
-        print("  [!] qBittorrent'e giris yapilamadi; bilgiler sonra Telegram'dan girilebilir (Ayarlar > Guvenlik).")
+        print(_m("qbt_later"))
         pw = str(q.get("password") or "")
     else:
-        print(f"  [OK] qBittorrent {ver} baglandi")
+        print(_m("qbt_ok", ver=ver))
     return {"url": url, "username": user, "password": pw, "save_path": save or det["save_path"],
             "version": ver, "verify_ssl": not url.startswith("https://127.0.0.1")}
 
@@ -435,25 +530,23 @@ def protection_pack(cfg: Dict[str, Any], save_path: str, wd_cmd: str) -> List[st
 
 
 def step_protection(cfg: Dict[str, Any], save_path: str, wd_cmd: str) -> Tuple[List[str], str]:
-    print("\n[4/4] Koruma paketi")
-    print("  Watchdog (qBittorrent coker ise yeniden baslat), Otomatik Kurtarma (router yeniden basladiktan sonra")
-    print("  hatali torrentleri duzelt), Disk Korumasi (yer azalinca duraklat), RAM uyarisi ve gerekiyorsa")
-    print("  qBittorrent'in indirme diskini beklemesi, yeni qBot surumu cikinca gunluk bildirim.")
+    print("\n" + _m("s4"))
+    print(_m("prot_desc"))
     env = os.environ.get("QBOT_PROTECT", "")
-    answer = env if env else _prompt("  Onerilen koruma paketi acilsin mi? (E/h)", default="E")
+    answer = env if env else _prompt(_m("ask_prot"), default="E" if _UI["lang"] == "tr" else "Y")
     if not _yes(answer):
-        print("  Atlandi (hepsi sonra Telegram'dan acilabilir).")
+        print(_m("prot_skip"))
         return [], "skipped"
     enabled = protection_pack(cfg, save_path, wd_cmd)
     try:
         wait = apply_wait_mount(save_path)
     except OSError as exc:
         wait = f"error:{exc}"
-    print(f"  [OK] Acildi: {', '.join(enabled)}")
+    print(_m("prot_on", items=", ".join(enabled)))
     if wait.startswith("patched:"):
-        print(f"  [OK] qBittorrent artik acilista {wait.split(':', 1)[1]} diskini bekleyecek (yedek: *.qbot.bak)")
+        print(_m("wait_ok", mount=wait.split(":", 1)[1]))
     elif wait == "already":
-        print("  [OK] qBittorrent disk bekleme ayari zaten var")
+        print(_m("wait_already"))
     return enabled, wait
 
 
@@ -503,17 +596,18 @@ def write_state(state_path: Path, lang: str, report: Dict[str, Any]) -> None:
 def start_service() -> None:
     script = Path("/opt/etc/init.d/S99qbot")
     if script.exists():
-        print("\nqBot baslatiliyor...")
+        print("\n" + _m("starting"))
         subprocess.run([str(script), "restart"], check=False)
     elif shutil.which("systemctl") and Path("/etc/systemd/system/qbot.service").exists():
         subprocess.run(["systemctl", "restart", "qbot"], check=False)
     else:
-        print(f"\nBaslatmak icin: {sys.executable} {BASE_DIR / 'main.py'}")
+        print("\n" + _m("to_start", cmd=f"{sys.executable} {BASE_DIR / 'main.py'}"))
 
 
 def run_wizard(config_path: Path, token_arg: str = "", no_start: bool = False) -> int:
+    choose_console_language()
     print("==========================================")
-    print(f"   qBot v{VERSION} - Otomatik Kurulum")
+    print("   " + _m("title", version=VERSION))
     print("==========================================")
     cfg = load_config(config_path)
     tg, token, username = step_telegram(cfg, token_arg)
@@ -536,23 +630,31 @@ def run_wizard(config_path: Path, token_arg: str = "", no_start: bool = False) -
     report = {"qbt_version": qbt["version"], "qbt_ok": bool(qbt["version"]), "save_path": qbt["save_path"],
               "protection": enabled, "wait_mount": wait, "at": int(time.time())}
     write_state(config_path.parent / "state.json", lang, report)
-    print(f"\n[OK] Ayarlar kaydedildi: {config_path} (chmod 600)")
+    print("\n" + _m("saved", path=config_path))
     if not no_start:
         start_service()
-    print(f"\nKurulum tamamlandi. Telegram'da @{username} size bir 'qBot hazir' mesaji gonderecek.")
+    print("\n" + _m("done", bot=username))
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="qBot otomatik kurulum")
+    parser = argparse.ArgumentParser(description="qBot setup wizard")
     parser.add_argument("--config", default=str(BASE_DIR / "config.json"))
-    parser.add_argument("--token", default="", help="Bot token (ya da QBOT_TOKEN ortam degiskeni)")
-    parser.add_argument("--no-start", action="store_true", help="Sonunda servisi baslatma")
+    parser.add_argument("--token", default="", help="Bot token (or the QBOT_TOKEN environment variable)")
+    parser.add_argument("--no-start", action="store_true", help="Do not start the service at the end")
+    parser.add_argument("--lang", choices=("en", "tr"), default="", help="Console language (or QBOT_LANG)")
     args = parser.parse_args()
+    if args.lang:
+        os.environ["QBOT_LANG"] = args.lang
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
     try:
         return run_wizard(Path(args.config), args.token, args.no_start)
     except KeyboardInterrupt:
-        print("\nKurulum iptal edildi.")
+        print("\n" + _m("cancelled"))
         return 130
 
 

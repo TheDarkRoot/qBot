@@ -3,11 +3,23 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import re
 import ssl
+import time
 import urllib.error
 import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
+
+# Telegram sinirlari (UTF-16 kod birimi): mesaj metni 4096, belge aciklamasi 1024.
+MESSAGE_LIMIT = 4096
+CAPTION_LIMIT = 1024
+# Tekrarlanmasi guvenli (ayni sonucu veren) cagrilar: ag hatasi / 5xx'te bir kez daha denenir.
+_IDEMPOTENT = frozenset({
+    "editMessageText", "editMessageReplyMarkup", "deleteMessage", "setMyCommands", "getFile", "getMe",
+})
+_MAX_RETRY_AFTER = 30
+_TAG_OR_ENTITY = re.compile(r"<[^<>]*>|&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);")
 
 
 class TelegramError(Exception):
@@ -42,6 +54,59 @@ def escape_html(text: Any) -> str:
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
+
+
+def _u16len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def truncate_html(text: str, limit: int = MESSAGE_LIMIT, suffix: str = "\n…") -> str:
+    """HTML'i bozmadan kisalt: etiket/varlik ortasindan kesmez, acik kalan etiketleri kapatir.
+
+    Uzunluk UTF-16 kod birimiyle (Telegram'in saydigi gibi) ve ham metin uzerinden olculur;
+    bu, Telegram'in etiketsiz saydigi uzunluktan her zaman buyuk ya da esittir (guvenli taraf).
+    """
+    if _u16len(text) <= limit:
+        return text
+    stack: List[str] = []
+    out: List[str] = []
+    used = 0
+    budget = limit - _u16len(suffix) - 64  # kapanis etiketleri icin pay
+    pos = 0
+    for m in _TAG_OR_ENTITY.finditer(text):
+        for ch in text[pos:m.start()]:
+            w = _u16len(ch)
+            if used + w > budget:
+                return _close("".join(out), stack, suffix)
+            out.append(ch)
+            used += w
+        token = m.group(0)
+        w = _u16len(token)
+        if used + w > budget:
+            return _close("".join(out), stack, suffix)
+        if token.startswith("</"):
+            name = token[2:-1].strip().split()[0].lower() if len(token) > 3 else ""
+            if stack and stack[-1] == name:
+                stack.pop()
+        elif token.startswith("<") and not token.endswith("/>"):
+            name = token[1:-1].strip().split()[0].lower() if len(token) > 2 else ""
+            if name:
+                stack.append(name)
+        out.append(token)
+        used += w
+        pos = m.end()
+    for ch in text[pos:]:
+        w = _u16len(ch)
+        if used + w > budget:
+            break
+        out.append(ch)
+        used += w
+    return _close("".join(out), stack, suffix)
+
+
+def _close(body: str, stack: List[str], suffix: str) -> str:
+    closers = "".join(f"</{name}>" for name in reversed(stack))
+    return body.rstrip() + closers + suffix
 
 
 def _encode_multipart(
@@ -81,9 +146,10 @@ class TelegramClient:
 
     _API_BASE = "https://api.telegram.org"
 
-    def __init__(self, bot_token: str, request_timeout: int = 20) -> None:
+    def __init__(self, bot_token: str, request_timeout: int = 20, user_agent: str = "qBot") -> None:
         self._token = bot_token.strip()
         self._request_timeout = request_timeout
+        self._user_agent = str(user_agent or "qBot")
         self._logger = logging.getLogger("qbot.telegram")
         self._ssl_context = ssl.create_default_context()
         self._opener = urllib.request.build_opener(
@@ -170,19 +236,55 @@ class TelegramClient:
             data=body,
             headers={
                 "Content-Type": "application/json; charset=utf-8",
-                "User-Agent": "qbot/2.2",
+                "User-Agent": self._user_agent,
             },
             method="POST",
         )
-        return self._execute_request(method, req, timeout=timeout)
+        return self._execute_with_retry(method, req, timeout=timeout)
+
+    def _execute_with_retry(self, method: str, req: urllib.request.Request, timeout: Optional[int] = None) -> Any:
+        """429'da Telegram'in istedigi kadar (en fazla 30 sn) bekleyip tekrar dene; ayni sonucu
+        veren cagrilari ag hatasi ya da 5xx sonrasinda bir kez daha dene. getUpdates denenmez."""
+        attempts = 0
+        while True:
+            try:
+                return self._execute_request(method, req, timeout=timeout)
+            except TelegramAPIError as exc:
+                attempts += 1
+                if method == "getUpdates" or attempts > 2:
+                    raise
+                if exc.retry_after is not None and 0 < exc.retry_after <= _MAX_RETRY_AFTER:
+                    self._logger.warning("Telegram rate limit on %s; retrying in %ss", method, exc.retry_after)
+                    time.sleep(exc.retry_after)
+                    continue
+                if exc.error_code >= 500 and method in _IDEMPOTENT and attempts == 1:
+                    time.sleep(1.0)
+                    continue
+                raise
+            except TelegramNetworkError:
+                attempts += 1
+                if method in _IDEMPOTENT and attempts == 1:
+                    time.sleep(1.0)
+                    continue
+                raise
 
     # ---- Temel Bot ve Polling Metotlari ----
 
     def get_me(self) -> Dict[str, Any]:
         return self._call("getMe")
 
-    def set_my_commands(self, commands: List[Dict[str, str]]) -> bool:
-        return bool(self._call("setMyCommands", {"commands": commands}))
+    def set_my_commands(
+        self,
+        commands: List[Dict[str, str]],
+        scope: Optional[Dict[str, Any]] = None,
+        language_code: Optional[str] = None,
+    ) -> bool:
+        payload: Dict[str, Any] = {"commands": commands}
+        if scope:
+            payload["scope"] = scope
+        if language_code:
+            payload["language_code"] = language_code
+        return bool(self._call("setMyCommands", payload))
 
     def get_updates(
         self,
@@ -212,7 +314,7 @@ class TelegramClient:
         disable_notification: bool = False) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "chat_id": chat_id,
-            "text": text,
+            "text": truncate_html(text) if parse_mode == "HTML" else text[:MESSAGE_LIMIT],
             "parse_mode": parse_mode,
             "reply_markup": reply_markup,
             "disable_web_page_preview": disable_web_page_preview,
@@ -234,7 +336,7 @@ class TelegramClient:
         url = f"{self._API_BASE}/bot{self._token}/sendDocument"
         fields: Dict[str, str] = {"chat_id": str(chat_id)}
         if caption:
-            fields["caption"] = caption
+            fields["caption"] = truncate_html(caption, CAPTION_LIMIT) if parse_mode == "HTML" else caption[:CAPTION_LIMIT]
             if parse_mode:
                 fields["parse_mode"] = parse_mode
 
@@ -247,11 +349,11 @@ class TelegramClient:
             data=body,
             headers={
                 "Content-Type": content_type,
-                "User-Agent": "qbot/2.2",
+                "User-Agent": self._user_agent,
             },
             method="POST",
         )
-        return self._execute_request("sendDocument", req, timeout=max(30, self._request_timeout))
+        return self._execute_with_retry("sendDocument", req, timeout=max(30, self._request_timeout))
 
     def edit_message_text(
         self,
@@ -265,7 +367,7 @@ class TelegramClient:
         payload: Dict[str, Any] = {
             "chat_id": chat_id,
             "message_id": message_id,
-            "text": text,
+            "text": truncate_html(text) if parse_mode == "HTML" else text[:MESSAGE_LIMIT],
             "parse_mode": parse_mode,
             "reply_markup": reply_markup,
             "disable_web_page_preview": disable_web_page_preview,
@@ -334,7 +436,7 @@ class TelegramClient:
         """Download a file from Telegram servers into RAM with a strict size cap."""
         clean_path = file_path.lstrip("/")
         url = f"{self._API_BASE}/file/bot{self._token}/{clean_path}"
-        req = urllib.request.Request(url=url, headers={"User-Agent": "qbot/2.2"})
+        req = urllib.request.Request(url=url, headers={"User-Agent": self._user_agent})
 
         try:
             with self._opener.open(req, timeout=self._request_timeout) as resp:

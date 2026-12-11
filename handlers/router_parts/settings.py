@@ -201,7 +201,7 @@ class SettingsMixin(RouterContext):
         return text, {"inline_keyboard": rows}
 
     def _render_settings_general(self) -> Tuple[str, Dict[str, Any]]:
-        save_lbl = escape_html(self._default_save_path) if self._default_save_path else "qBittorrent default"
+        save_lbl = escape_html(self._default_save_path) if self._default_save_path else self._tr.t("qbt_default_path")
         seed_lbl = (
             f"{int(self._seed_target_hours)}h"
             if self._seed_target_hours > 0
@@ -424,7 +424,7 @@ class SettingsMixin(RouterContext):
                 t_out, mk = self._render_settings_security()
             elif field == "url":
                 if not (val.startswith("http://") or val.startswith("https://")):
-                    raise ValueError("URL must start with http:// or https://")
+                    raise ValueError(self._tr.t("err_url_scheme"))
                 clean_url = val.rstrip("/")
                 ver = self._qbt.test_and_update_credentials(base_url=clean_url)
                 if self._config_path is not None:
@@ -537,6 +537,20 @@ class SettingsMixin(RouterContext):
         report = self._state.get("setup_report")
         if not isinstance(report, dict) or not self._state.get_bool("language_selected", False):
             return False
+        sent = False
+        for chat_id in admin_ids:
+            with self._tr.for_user(int(chat_id)):
+                text, markup = self._render_setup_report(report)
+                try:
+                    self._send_msg(int(chat_id), text, reply_markup=markup)
+                    sent = True
+                except TelegramError as exc:
+                    self._logger.warning("Failed to send setup report to %s: %s", chat_id, exc)
+        if sent:
+            self._state.set("setup_report", None)
+        return sent
+
+    def _render_setup_report(self, report: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         t = self._tr.t
         lines = [t("setup_ready_title")]
         if report.get("qbt_ok"):
@@ -556,16 +570,7 @@ class SettingsMixin(RouterContext):
             {"text": f"🔐 {t('btn_pin')}", "callback_data": "cf:pin"},
             {"text": f"🏠 {t('btn_menu')}", "callback_data": "mn:home"},
         ]]}
-        sent = False
-        for chat_id in admin_ids:
-            try:
-                self._send_msg(int(chat_id), "\n".join(lines), reply_markup=markup)
-                sent = True
-            except TelegramError as exc:
-                self._logger.warning("Failed to send setup report to %s: %s", chat_id, exc)
-        if sent:
-            self._state.set("setup_report", None)
-        return sent
+        return "\n".join(lines), markup
 
     def _render_lang_picker(self) -> Tuple[str, Dict[str, Any]]:
         return (
@@ -574,7 +579,7 @@ class SettingsMixin(RouterContext):
         )
 
     def _handle_lang_callback(
-        self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]
+        self, cb_id: str, chat_id: int, msg_id: int, parts: List[str], user_id: int = 0, is_admin: bool = True
     ) -> None:
         sub = parts[1]
         if sub == "open":
@@ -587,24 +592,31 @@ class SettingsMixin(RouterContext):
             if not is_supported_language(code):
                 self._tg.answer_callback_query(cb_id)
                 return
-            applied = self._tr.set_language(code)
+            applied = self._tr.set_user_language(user_id, code) if user_id else code
             if self._state is not None:
-                self._state.set("language", applied)
-                self._state.set("language_selected", True)
+                self._state.set("user_languages", self._tr.export_user_languages())
+            if is_admin:
+                # Yoneticinin secimi, dil secmemis kullanicilar ve gunlukler icin varsayilan olur.
+                self._tr.set_language(applied)
+                if self._state is not None:
+                    self._state.set("language", applied)
+                    self._state.set("language_selected", True)
             if self._on_language_change is not None:
                 self._run_bg(self._on_language_change)
-            label = get_language_label(applied)
-            text = self._tr.t("lang_changed", label=escape_html(label))
-            markup = {
-                "inline_keyboard": [
-                    [
-                        {"text": f"🌐 {self._tr.t('menu_btn_lang')}", "callback_data": "ln:open"},
-                        {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+            with self._tr.using(applied):
+                label = get_language_label(applied)
+                text = self._tr.t("lang_changed", label=escape_html(label))
+                markup = {
+                    "inline_keyboard": [
+                        [
+                            {"text": f"🌐 {self._tr.t('menu_btn_lang')}", "callback_data": "ln:open"},
+                            {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+                        ]
                     ]
-                ]
-            }
-            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-            self._tg.answer_callback_query(cb_id, text=label)
-            self.send_setup_report([chat_id])
+                }
+                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+                self._tg.answer_callback_query(cb_id, text=label)
+            if is_admin:
+                self.send_setup_report([chat_id])
             return
         self._tg.answer_callback_query(cb_id)

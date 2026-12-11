@@ -8,11 +8,18 @@ class BencodeError(ValueError):
     """Raised when a .torrent file cannot be decoded."""
 
 
+# Gercek .torrent dosyalari 5-6 seviyeden derin degildir; kotu niyetli/bozuk bir dosyanin
+# Python'un ozyineleme sinirina carpip botu cevapsiz birakmasini onlemek icin ust sinir.
+MAX_DEPTH = 64
+
+
 def _decode_item(
-    data: bytes, pos: int, capture_info: bool = False
+    data: bytes, pos: int, capture_info: bool = False, depth: int = 0
 ) -> Tuple[Any, int, Optional[Tuple[int, int]]]:
     if pos >= len(data):
         raise BencodeError("Unexpected end of bencoded data.")
+    if depth > MAX_DEPTH:
+        raise BencodeError("Bencode structure is nested too deeply.")
 
     token = data[pos : pos + 1]
     if token == b"i":
@@ -23,7 +30,7 @@ def _decode_item(
         items: List[Any] = []
         cur = pos + 1
         while cur < len(data) and data[cur : cur + 1] != b"e":
-            val, cur, _ = _decode_item(data, cur, False)
+            val, cur, _ = _decode_item(data, cur, False, depth + 1)
             items.append(val)
         if cur >= len(data):
             raise BencodeError("Unterminated bencode list.")
@@ -34,11 +41,11 @@ def _decode_item(
         cur = pos + 1
         info_span: Optional[Tuple[int, int]] = None
         while cur < len(data) and data[cur : cur + 1] != b"e":
-            key, cur, _ = _decode_item(data, cur, False)
+            key, cur, _ = _decode_item(data, cur, False, depth + 1)
             if not isinstance(key, bytes):
                 raise BencodeError("Dictionary key must be bytes.")
             val_start = cur
-            val, cur, _ = _decode_item(data, cur, False)
+            val, cur, _ = _decode_item(data, cur, False, depth + 1)
             if capture_info and key == b"info":
                 info_span = (val_start, cur)
             result[key] = val
@@ -58,6 +65,15 @@ def _decode_item(
     raise BencodeError(f"Invalid bencode token at offset {pos}.")
 
 
+def _length(raw: Any) -> int:
+    """Dosya boyutu: negatif ya da sayi olmayan degerler bozuk dosya demektir."""
+    if raw is None:
+        return 0
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw < 0:
+        raise BencodeError("Invalid file length in .torrent file.")
+    return raw
+
+
 def _decode_str(raw: Any, fallback: str = "") -> str:
     if isinstance(raw, bytes):
         return raw.decode("utf-8", errors="replace")
@@ -68,9 +84,13 @@ def _decode_str(raw: Any, fallback: str = "") -> str:
 
 def parse_torrent_bytes(content: bytes) -> Dict[str, Any]:
     """Parse a .torrent file using stdlib only and extract info_hash, folders, and files."""
+    if not isinstance(content, (bytes, bytearray)) or not content:
+        raise BencodeError("Empty .torrent payload.")
     try:
-        root, _, info_span = _decode_item(content, 0, capture_info=True)
-    except (ValueError, IndexError) as exc:
+        root, _, info_span = _decode_item(bytes(content), 0, capture_info=True)
+    except BencodeError:
+        raise
+    except (ValueError, IndexError, TypeError, RecursionError) as exc:
         raise BencodeError(f"Malformed .torrent payload: {exc}") from exc
 
     if not isinstance(root, dict) or b"info" not in root or not isinstance(root[b"info"], dict):
@@ -115,7 +135,7 @@ def parse_torrent_bytes(content: bytes) -> Dict[str, Any]:
                     "name": parts[-1],
                     "rel_path": rel_path,
                     "folder": folder,
-                    "size": int(entry.get(b"length", 0) or 0),
+                    "size": _length(entry.get(b"length")),
                 }
             )
             idx += 1
@@ -126,7 +146,7 @@ def parse_torrent_bytes(content: bytes) -> Dict[str, Any]:
                 "name": torrent_name,
                 "rel_path": torrent_name,
                 "folder": "",
-                "size": int(info.get(b"length", 0) or 0),
+                "size": _length(info.get(b"length")),
             }
         )
 

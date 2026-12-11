@@ -30,11 +30,17 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Shell betikleri sozdizimi
+      - name: Shell betikleri sozdizimi ve shellcheck
         run: |
           for f in install.sh deploy/S99qbot deploy/qbot_update.sh; do
             sh -n "$f" && echo "OK  $f"
           done
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck --version | head -n 2
+            shellcheck -s sh -S error install.sh deploy/S99qbot deploy/qbot_update.sh
+          else
+            echo "::warning::shellcheck bulunamadi; adim atlandi"
+          fi
 
       - name: Birim ve uctan uca testler
         if: matrix.python != '3.13'

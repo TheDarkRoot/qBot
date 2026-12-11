@@ -180,7 +180,7 @@ class SignedUpdaterEndToEnd(UpdaterEndToEnd):
         tag, res = self.run_updater("update", "v2.7.7")   # cihazdaki acil durum dosyasi
         self.assertEqual(tag, "v2.7.7")
         log = (self.dir / "logs" / "update.log").read_text()
-        self.assertIn(".allow_unsigned_update mevcut", log)
+        self.assertIn(".allow_unsigned_update exists", log)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from api.qbittorrent import QBittorrentError
 from core.formatters import (
+    fmt_num,
+    fmt_pct_sign,
     format_eta,
+    format_hours_total,
     format_limit,
     format_size,
     format_speed,
@@ -67,20 +70,7 @@ def _colored_torrent_bar(progress: float, state: str, width: int = 8) -> str:
 
 
 def _format_hours_duration(seconds: Any) -> str:
-    try:
-        sec = int(seconds or 0)
-    except (TypeError, ValueError):
-        return "—"
-    if sec <= 0:
-        return "—"
-    total_hours, rem = divmod(sec, 3600)
-    mins, secs = divmod(rem, 60)
-    if total_hours >= 24:
-        days, rem_h = divmod(total_hours, 24)
-        return f"{total_hours}h {mins}m ({days}d {rem_h}h)"
-    if total_hours > 0:
-        return f"{total_hours}h {mins}m"
-    return f"{mins}m" if mins > 0 else f"{secs}s"
+    return format_hours_total(seconds)
 
 
 
@@ -139,10 +129,10 @@ class TorrentViewMixin(RouterContext):
             pct = progress * 100.0
             st = str(t.get("state", ""))
             lines.append(f"<b>{idx}.</b> {escape_html(truncate(str(t.get('name', 'Unknown')), 48))}")
-            lines.append(f"   {format_state(st)} | {_colored_torrent_bar(progress, st, 8)} <b>{pct:.1f}%</b> ({format_size(t.get('size', 0))})")
+            lines.append(f"   {format_state(st)} | {_colored_torrent_bar(progress, st, 8)} <b>{fmt_pct_sign(pct, 1)}</b> ({format_size(t.get('size', 0))})")
             lines.append(f"   ⬇️ {format_speed(t.get('dlspeed', 0))}  ⬆️ {format_speed(t.get('upspeed', 0))}\n")
             short_hash = self._remember_hash(str(t.get("hash", "")))
-            rows.append([{"text": f"{idx}. {truncate(str(t.get('name', '')), 26)} ({pct:.1f}%)", "callback_data": f"dt:{short_hash}:all:0"}])
+            rows.append([{"text": f"{idx}. {truncate(str(t.get('name', '')), 26)} ({fmt_pct_sign(pct, 1)})", "callback_data": f"dt:{short_hash}:all:0"}])
         nav: List[Dict[str, str]] = []
         if page > 0:
             nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"fn:{sid}:{page - 1}"})
@@ -351,15 +341,15 @@ class TorrentViewMixin(RouterContext):
             p = float(t.get("progress", 0.0))
             pct, srw = p * 100.0, str(t.get("state", ""))
             lines.append(f"<b>{idx}.</b> {escape_html(truncate(str(t.get('name', 'Unknown')), 48))}")
-            lines.append(f"   {format_state(srw)} | {_colored_torrent_bar(p, srw, 8)} <b>{pct:.1f}%</b> ({format_size(t.get('size', 0))})")
+            lines.append(f"   {format_state(srw)} | {_colored_torrent_bar(p, srw, 8)} <b>{fmt_pct_sign(pct, 1)}</b> ({format_size(t.get('size', 0))})")
             sp = f"   ⬇️ {format_speed(t.get('dlspeed', 0))}  ⬆️ {format_speed(t.get('upspeed', 0))}"
             if sort_code == "sd":
                 sp += f"  🌱 <b>{_format_hours_duration(t.get('seeding_time', 0))}</b>"
             elif sort_code == "rt":
-                sp += f"  📊 <b>{float(t.get('ratio', 0.0)):.2f}</b>"
+                sp += f"  📊 <b>{fmt_num(float(t.get('ratio', 0.0)), 2)}</b>"
             lines.append(sp + "\n")
             sh = self._remember_hash(str(t.get("hash", "")))
-            rows.append([{"text": f"{idx}. {truncate(str(t.get('name', '')), 26)} ({pct:.1f}%)", "callback_data": f"dt:{sh}:{flt}:{page}"}])
+            rows.append([{"text": f"{idx}. {truncate(str(t.get('name', '')), 26)} ({fmt_pct_sign(pct, 1)})", "callback_data": f"dt:{sh}:{flt}:{page}"}])
         # 1. satir: Menu · Sirala · Toplu Islem
         ft = [
             {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
@@ -394,15 +384,15 @@ class TorrentViewMixin(RouterContext):
         full_hash = str(torrent.get("hash", ""))
         text = self._tr.t(
             "detail_msg", name=escape_html(str(torrent.get("name", "Unknown"))), state=format_state(state), bar=_colored_torrent_bar(progress, state, 10),
-            progress=f"{progress * 100.0:.1f}", downloaded=format_size(torrent.get("completed", 0)), size=format_size(torrent.get("size", 0)),
+            progress=fmt_num(progress * 100.0, 1), downloaded=format_size(torrent.get("completed", 0)), size=format_size(torrent.get("size", 0)),
             dl=format_speed(torrent.get("dlspeed", 0)), ul=format_speed(torrent.get("upspeed", 0)), eta=format_eta(int(torrent.get("eta", -1))),
-            ratio=f"{float(torrent.get('ratio', 0.0)):.2f}", seeds=f"{torrent.get('num_seeds', 0)}/{torrent.get('num_complete', 0)}",
+            ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2), seeds=f"{torrent.get('num_seeds', 0)}/{torrent.get('num_complete', 0)}",
             peers=f"{torrent.get('num_leechs', 0)}/{torrent.get('num_incomplete', 0)}", category=safe_category(torrent.get("category")), save_path=escape_html(str(torrent.get("save_path", ""))),
         )
         ta, st = int(torrent.get("time_active", 0) or 0), int(torrent.get("seeding_time", 0) or 0)
         sd_str = _format_hours_duration(st)
         if self._seed_target_hours > 0:
-            tl = str(int(self._seed_target_hours)) if self._seed_target_hours.is_integer() else f"{self._seed_target_hours:.1f}"
+            tl = str(int(self._seed_target_hours)) if self._seed_target_hours.is_integer() else fmt_num(self._seed_target_hours, 1)
             ap_tag = " [⏸ Auto]" if (self._notifier is not None and self._notifier.is_auto_pause_enabled(full_hash)) else ""
             sd_disp = f"{'✅ ' if (progress >= 0.9999 and st >= int(round(self._seed_target_hours * 3600))) else ''}{sd_str} / {tl}h{ap_tag}"
         else:
@@ -537,7 +527,7 @@ class TorrentViewMixin(RouterContext):
                     if cur and cur["token"] == tok:
                         self._live_tracks.pop(chat_id, None)
 
-        threading.Thread(target=_loop, name="qbot-live", daemon=True).start()
+        threading.Thread(target=self._lang_bound(_loop), name="qbot-live", daemon=True).start()
 
     def _show_files(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, fpage: int, is_admin: bool, toast: Optional[str] = None) -> None:
         torrent = self._find_by_short_hash(short_hash)
@@ -559,7 +549,7 @@ class TorrentViewMixin(RouterContext):
         for pos, f in enumerate(files[st : st + _FILES_PER_PAGE], start=st):
             fi, ic = int(f.get("index", pos)), _prio_icon(int(f.get("priority", 1)))
             rn, sz, pct = str(f.get("name", f"File {fi}")).split("/")[-1], format_size(f.get("size", 0)), float(f.get("progress", 0.0)) * 100.0
-            lines.append(f"{ic} <b>{pos + 1}.</b> {escape_html(truncate(rn, 40))} ({sz} • {pct:.0f}%)")
+            lines.append(f"{ic} <b>{pos + 1}.</b> {escape_html(truncate(rn, 40))} ({sz} • {fmt_pct_sign(pct, 0)})")
             if is_admin:
                 rows.append([{"text": f"{ic} {pos + 1}. {truncate(rn, 26)} ({sz})", "callback_data": f"ft:{short_hash}:{flt}:{page}:{fpage}:{fi}"}])
         if is_admin:

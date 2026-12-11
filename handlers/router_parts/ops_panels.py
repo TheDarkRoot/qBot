@@ -9,7 +9,15 @@ from typing import Any, Dict, List, Optional, Tuple
 from api.qbittorrent import QBittorrentError
 from core.automation import fetch_public_trackers, read_live_memory_stats
 from core.config import ConfigError, DEFAULT_CONFIG, _deep_merge, update_config_values
-from core.formatters import format_limit, safe_category, truncate
+from core.formatters import (
+    fmt_hours,
+    fmt_num,
+    fmt_pct_sign,
+    format_duration,
+    format_limit,
+    safe_category,
+    truncate,
+)
 from core.rss_match import collect_article_titles, preview_rule
 from monitor.entware_ops import (
     check_opkg_updates,
@@ -28,9 +36,7 @@ _WEEKDAY_KEYS = ("wd_mon", "wd_tue", "wd_wed", "wd_thu", "wd_fri", "wd_sat", "wd
 
 
 def _fmt_elapsed(seconds: int) -> str:
-    sec = max(0, int(seconds))
-    mins, rem = divmod(sec, 60)
-    return f"{mins}m {rem}s" if mins > 0 else f"{rem}s"
+    return format_duration(seconds, 2, empty="")
 
 
 def _fmt_limit_kb(kb: int, unlim: str) -> str:
@@ -898,7 +904,7 @@ class OpsPanelsMixin(RouterContext):
             hl = final_snap["health"]
             hl_disp = "🟢 PASSED" if hl == "PASSED" else ("🔴 FAILED" if hl == "FAILED" else "⚪ —")
             temp_disp = f"{final_snap['temp_c']}°C" if final_snap.get("temp_c") is not None else "—"
-            poh_disp = f"{final_snap['power_on_hours']:,}h" if final_snap.get("power_on_hours") is not None else "—"
+            poh_disp = fmt_hours(final_snap['power_on_hours']) if final_snap.get("power_on_hours") is not None else "—"
 
             report = self._tr.t(
                 "smart_test_report",
@@ -955,9 +961,9 @@ class OpsPanelsMixin(RouterContext):
             "oom_panel_msg",
             state=on_lbl if cfg["enabled"] else off_lbl,
             autorestart=on_lbl if cfg["auto_restart_qbt"] else off_lbl,
-            live_qbt=f"{live['qbt_rss_mb']:.1f} MB",
-            live_ram=f"{live['ram_used_mb']:.0f}/{live['ram_total_mb']:.0f} MB ({live['ram_pct']:.1f}%)",
-            live_swap=f"{live['swap_used_mb']:.0f}/{live['swap_total_mb']:.0f} MB ({live['swap_pct']:.1f}%)",
+            live_qbt=f"{fmt_num(live['qbt_rss_mb'], 1)} MB",
+            live_ram=f"{live['ram_used_mb']:.0f}/{live['ram_total_mb']:.0f} MB ({fmt_pct_sign(live['ram_pct'], 1)})",
+            live_swap=f"{live['swap_used_mb']:.0f}/{live['swap_total_mb']:.0f} MB ({fmt_pct_sign(live['swap_pct'], 1)})",
             qbt_mb=_v(cfg["qbt_rss_limit_mb"], " MB"),
             ram_pct=_v(cfg["ram_warn_percent"], "%"),
             ram_mb=_v(cfg["ram_warn_mb"], " MB"),
@@ -1431,7 +1437,7 @@ class OpsPanelsMixin(RouterContext):
                 if not cancelled:
                     toks = val.split(maxsplit=1)
                     if not toks[0].startswith(("http://", "https://")):
-                        raise ValueError("URL must start with http:// or https://")
+                        raise ValueError(self._tr.t("err_url_scheme"))
                     self._qbt.add_rss_feed(url=toks[0], path=toks[1].strip() if len(toks) > 1 else "")
                     banner = self._tr.t("rss_added", name=escape_html(toks[1].strip() if len(toks) > 1 else toks[0])) + "\n\n"
                 text, mk = self.render_rss_panel(chat_id, tab="feeds")

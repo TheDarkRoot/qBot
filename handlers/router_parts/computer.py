@@ -137,7 +137,7 @@ class ComputerMixin(RouterContext):
                 fn(*args)
             except Exception as exc:  # is parcacigi sessizce olmesin
                 self._logger.exception("Computer task %s failed: %s", fn.__name__, exc)
-        threading.Thread(target=_safe, name=f"qbot-{fn.__name__}", daemon=True).start()
+        threading.Thread(target=self._lang_bound(_safe), name=f"qbot-{fn.__name__}", daemon=True).start()
 
     def _pc_notify(self, chat_id: int, text: str) -> None:
         try:

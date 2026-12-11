@@ -15,9 +15,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core.localize import per_recipient_language, recipients
 from core.release_check import fetch_latest_version, is_newer
 from core.security import safe_command_argv
-from core.formatters import format_size, is_paused_state
+from core.formatters import fmt_hours, fmt_num, fmt_pct_sign, format_duration, format_size, is_paused_state
 from core.i18n import Translator
 from core import notify_buttons as nb
 from core.state import StateStore
@@ -49,9 +50,7 @@ _FALLBACK_TRACKERS = (
 
 
 def _fmt_elapsed(seconds: int) -> str:
-    sec = max(0, int(seconds))
-    mins, rem = divmod(sec, 60)
-    return f"{mins}m {rem}s" if mins > 0 else f"{rem}s"
+    return format_duration(seconds, 2, empty="")
 
 
 def fetch_public_trackers(url: str, max_count: int = 25) -> Tuple[List[str], bool]:
@@ -513,24 +512,32 @@ class AutomationService:
             self._set_disk_guard_paused(paused + targets)
             self._logger.warning("Disk guard paused %d torrent(s); free=%s < %s", len(targets), format_size(free), format_size(min_free))
             if first_trigger:
-                text = self._tr.t(
-                    "dg_alert_msg",
-                    path=escape_html(path),
-                    free=format_size(free),
-                    min_free=format_size(min_free),
-                    count=len(targets),
-                )
-                self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.DISK_GUARD, nb.LIST_DL, nb.CLEANUP]), critical=True)
+                self._send_dg_alert(path, free, min_free, len(targets))
             return
 
         if paused and free >= resume_at:
             count = self.resume_disk_guard_now()
             self._logger.info("Disk guard resumed %d torrent(s); free=%s", count, format_size(free))
-            self._broadcast(
-                self._tr.t("dg_resumed_msg", free=format_size(free), count=count),
-                reply_markup=nb.with_nav(self._tr, [nb.DISK_GUARD, nb.LIST_DL]),
-                critical=False,
-            )
+            self._send_dg_resumed(free, count)
+
+    @per_recipient_language
+    def _send_dg_alert(self, path: str, free: int, min_free: int, count: int) -> None:
+        text = self._tr.t(
+            "dg_alert_msg",
+            path=escape_html(path),
+            free=format_size(free),
+            min_free=format_size(min_free),
+            count=count,
+        )
+        self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.DISK_GUARD, nb.LIST_DL, nb.CLEANUP]), critical=True)
+
+    @per_recipient_language
+    def _send_dg_resumed(self, free: int, count: int) -> None:
+        self._broadcast(
+            self._tr.t("dg_resumed_msg", free=format_size(free), count=count),
+            reply_markup=nb.with_nav(self._tr, [nb.DISK_GUARD, nb.LIST_DL]),
+            critical=False,
+        )
 
     # ---- WAN Kesinti Izleme ----
 
@@ -542,6 +549,10 @@ class AutomationService:
             return
         count, total = self.wan.stats(30)
         self._logger.warning("WAN outage ended: %s", fmt_range(event["start"], event["end"]))
+        self._send_wan_restored(event, count, total)
+
+    @per_recipient_language
+    def _send_wan_restored(self, event: Dict[str, Any], count: int, total: float) -> None:
         text = self._tr.t(
             "wn_restored_msg",
             range=fmt_range(event["start"], event["end"]),
@@ -564,7 +575,7 @@ class AutomationService:
         critical: bool = False,
     ) -> None:
         silent = False if critical else self.is_quiet_now()
-        for cid in self._chat_ids:
+        for cid in recipients(self):
             try:
                 self._tg.send_message(
                     cid,
@@ -588,20 +599,7 @@ class AutomationService:
         self._last_oom_check = now
 
         stats = read_live_memory_stats()
-        reasons: List[str] = []
-
-        if cfg["qbt_rss_limit_mb"] > 0 and stats["qbt_rss_mb"] >= cfg["qbt_rss_limit_mb"]:
-            reasons.append(f"qBittorrent RSS: {stats['qbt_rss_mb']:.1f} MB ≥ {cfg['qbt_rss_limit_mb']} MB")
-        if cfg["ram_warn_percent"] > 0 and stats["ram_pct"] >= cfg["ram_warn_percent"]:
-            reasons.append(f"RAM: {stats['ram_pct']:.1f}% ≥ {cfg['ram_warn_percent']}%")
-        if cfg["ram_warn_mb"] > 0 and stats["ram_used_mb"] >= cfg["ram_warn_mb"]:
-            reasons.append(f"RAM: {stats['ram_used_mb']:.0f} MB ≥ {cfg['ram_warn_mb']} MB")
-        if cfg["swap_warn_percent"] > 0 and stats["swap_pct"] >= cfg["swap_warn_percent"]:
-            reasons.append(f"Swap: {stats['swap_pct']:.1f}% ≥ {cfg['swap_warn_percent']}%")
-        if cfg["swap_warn_mb"] > 0 and stats["swap_used_mb"] >= cfg["swap_warn_mb"]:
-            reasons.append(f"Swap: {stats['swap_used_mb']:.0f} MB ≥ {cfg['swap_warn_mb']} MB")
-
-        if not reasons:
+        if not self._oom_reasons(stats, cfg):
             return
 
         if (now - self._last_oom_alert) < (cfg["cooldown_min"] * 60):
@@ -611,15 +609,37 @@ class AutomationService:
         with self._lock:
             wd_cmd = self._wd_restart_cmd
 
+        self._send_oom_alert(stats, cfg, bool(wd_cmd and not cfg["auto_restart_qbt"]))
+
+        if cfg["auto_restart_qbt"] and wd_cmd:
+            self._auto_restart_qbt(wd_cmd)
+
+    @staticmethod
+    def _oom_reasons(stats: Dict[str, Any], cfg: Dict[str, Any]) -> List[str]:
+        reasons: List[str] = []
+        if cfg["qbt_rss_limit_mb"] > 0 and stats["qbt_rss_mb"] >= cfg["qbt_rss_limit_mb"]:
+            reasons.append(f"qBittorrent RSS: {fmt_num(stats['qbt_rss_mb'], 1)} MB ≥ {cfg['qbt_rss_limit_mb']} MB")
+        if cfg["ram_warn_percent"] > 0 and stats["ram_pct"] >= cfg["ram_warn_percent"]:
+            reasons.append(f"RAM: {fmt_pct_sign(stats['ram_pct'], 1)} ≥ {fmt_pct_sign(cfg['ram_warn_percent'], 0)}")
+        if cfg["ram_warn_mb"] > 0 and stats["ram_used_mb"] >= cfg["ram_warn_mb"]:
+            reasons.append(f"RAM: {stats['ram_used_mb']:.0f} MB ≥ {cfg['ram_warn_mb']} MB")
+        if cfg["swap_warn_percent"] > 0 and stats["swap_pct"] >= cfg["swap_warn_percent"]:
+            reasons.append(f"Swap: {fmt_pct_sign(stats['swap_pct'], 1)} ≥ {fmt_pct_sign(cfg['swap_warn_percent'], 0)}")
+        if cfg["swap_warn_mb"] > 0 and stats["swap_used_mb"] >= cfg["swap_warn_mb"]:
+            reasons.append(f"Swap: {stats['swap_used_mb']:.0f} MB ≥ {cfg['swap_warn_mb']} MB")
+        return reasons
+
+    @per_recipient_language
+    def _send_oom_alert(self, stats: Dict[str, Any], cfg: Dict[str, Any], restart_button: bool) -> None:
         text = self._tr.t(
             "oom_alert_msg",
-            reasons="\n".join(f"• {escape_html(r)}" for r in reasons),
-            qbt_rss=f"{stats['qbt_rss_mb']:.1f} MB",
-            ram=f"{stats['ram_used_mb']:.0f} / {stats['ram_total_mb']:.0f} MB ({stats['ram_pct']:.1f}%)",
-            swap=f"{stats['swap_used_mb']:.0f} / {stats['swap_total_mb']:.0f} MB ({stats['swap_pct']:.1f}%)",
+            reasons="\n".join(f"• {escape_html(r)}" for r in self._oom_reasons(stats, cfg)),
+            qbt_rss=f"{fmt_num(stats['qbt_rss_mb'], 1)} MB",
+            ram=f"{stats['ram_used_mb']:.0f} / {stats['ram_total_mb']:.0f} MB ({fmt_pct_sign(stats['ram_pct'], 1)})",
+            swap=f"{stats['swap_used_mb']:.0f} / {stats['swap_total_mb']:.0f} MB ({fmt_pct_sign(stats['swap_pct'], 1)})",
         )
         markup: Optional[Dict[str, Any]] = None
-        if wd_cmd and not cfg["auto_restart_qbt"]:
+        if restart_button:
             markup = {
                 "inline_keyboard": [
                     [{"text": f"🔄 {self._tr.t('btn_watchdog_restart')}", "callback_data": "wd:rs"}]
@@ -628,8 +648,10 @@ class AutomationService:
         markup = nb.with_nav(self._tr, [nb.OOM, nb.SYSINFO], markup)
         self._broadcast(text, reply_markup=markup, critical=True)
 
-        if cfg["auto_restart_qbt"] and wd_cmd:
-            self._auto_restart_qbt(wd_cmd)
+    @per_recipient_language
+    def _send_key_alert(self, key: str, items: List[Any], critical: bool, **params: Any) -> None:
+        """Tek bir ceviri anahtarindan olusan bildirim; parametreler dilden bagimsiz olmali."""
+        self._broadcast(self._tr.t(key, **params), reply_markup=nb.with_nav(self._tr, items), critical=critical)
 
     def _auto_restart_qbt(self, cmd: str) -> None:
         self._logger.warning("OOM Guardian triggering qBittorrent restart: %s", cmd)
@@ -640,26 +662,14 @@ class AutomationService:
             )
             if proc.returncode != 0:
                 err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-                self._broadcast(
-                    self._tr.t("oom_autorestart_fail", error=escape_html(err[:180])),
-                    reply_markup=nb.with_nav(self._tr, [nb.LOGS_QBT, nb.SERVICES]),
-                    critical=True,
-                )
+                self._send_key_alert("oom_autorestart_fail", [nb.LOGS_QBT, nb.SERVICES], True, error=escape_html(err[:180]))
                 return
             time.sleep(4.0)
             self._qbt.login()
             ver = self._qbt.get_app_version()
-            self._broadcast(
-                self._tr.t("oom_autorestart_ok", version=escape_html(ver)),
-                reply_markup=nb.with_nav(self._tr, [nb.STATUS, nb.OOM]),
-                critical=True,
-            )
+            self._send_key_alert("oom_autorestart_ok", [nb.STATUS, nb.OOM], True, version=escape_html(ver))
         except (OSError, ValueError, subprocess.TimeoutExpired, QBittorrentError) as exc:
-            self._broadcast(
-                self._tr.t("oom_autorestart_fail", error=escape_html(str(exc)[:180])),
-                reply_markup=nb.with_nav(self._tr, [nb.LOGS_QBT, nb.SERVICES]),
-                critical=True,
-            )
+            self._send_key_alert("oom_autorestart_fail", [nb.LOGS_QBT, nb.SERVICES], True, error=escape_html(str(exc)[:180]))
 
     # ---- Gunluk / Haftalik Ozet Raporu (Digest) ----
 
@@ -698,13 +708,13 @@ class AutomationService:
 
         ram_str = (
             f"{format_size(snap['mem_used'])} / {format_size(snap['mem_total'])} "
-            f"({snap['mem_used'] / snap['mem_total'] * 100.0:.1f}%)"
+            f"({fmt_pct_sign(snap['mem_used'] / snap['mem_total'] * 100.0, 1)})"
             if snap.get("mem_total", 0) > 0
             else "—"
         )
         swap_str = (
             f"{format_size(snap['swap_used'])} / {format_size(snap['swap_total'])} "
-            f"({snap['swap_used'] / snap['swap_total'] * 100.0:.1f}%)"
+            f"({fmt_pct_sign(snap['swap_used'] / snap['swap_total'] * 100.0, 1)})"
             if snap.get("swap_total", 0) > 0
             else "—"
         )
@@ -712,7 +722,7 @@ class AutomationService:
         disk_str = "—"
         for d in snap.get("disks") or []:
             if d.get("exists"):
-                disk_str = f"{format_size(d['free'])} / {format_size(d['total'])} ({d['used_pct']:.1f}%)"
+                disk_str = f"{format_size(d['free'])} / {format_size(d['total'])} ({fmt_pct_sign(d['used_pct'], 1)})"
                 break
 
         temps = [s["temp_c"] for s in (snap.get("smart") or []) if s.get("temp_c") is not None]
@@ -742,14 +752,19 @@ class AutomationService:
             text += "\n" + self._tr.t("digest_traffic_line", dl=format_size(week[0]), ul=format_size(week[1]))
         return text
 
-    def send_digest_now(self, chat_id: Optional[int] = None, reset_counter: bool = False) -> bool:
-        text = self.build_digest_text()
+    def _digest_markup(self) -> Dict[str, Any]:
         items = [nb.STATUS, nb.LIST_ALL] + ([nb.TRAFFIC] if self.traffic.enabled else []) + [nb.SYSINFO]
-        markup = nb.with_nav(self._tr, items)
+        return nb.with_nav(self._tr, items)
+
+    @per_recipient_language
+    def _broadcast_digest(self) -> None:
+        self._broadcast(self.build_digest_text(), reply_markup=self._digest_markup(), critical=False)
+
+    def send_digest_now(self, chat_id: Optional[int] = None, reset_counter: bool = False) -> bool:
         if chat_id is not None:
-            self._tg.send_message(chat_id, text, reply_markup=markup)
+            self._tg.send_message(chat_id, self.build_digest_text(), reply_markup=self._digest_markup())
         else:
-            self._broadcast(text, reply_markup=markup, critical=False)
+            self._broadcast_digest()
         if reset_counter and self._state is not None:
             self._state.set("digest_seed_hits", 0)
         return True
@@ -808,7 +823,10 @@ class AutomationService:
         pkgs = res.get("packages") or []
         if not pkgs:
             return
+        self._send_opkg_notice(pkgs)
 
+    @per_recipient_language
+    def _send_opkg_notice(self, pkgs: List[Dict[str, str]]) -> None:
         lines = [self._tr.t("auto_opkg_notify_header", count=len(pkgs)), ""]
         for p in pkgs[:20]:
             lines.append(
@@ -848,8 +866,8 @@ class AutomationService:
         if not is_newer(latest, self._app_version) or str(self._state.get("auto_upd_notified") or "") == latest:
             return
         self._state.set("auto_upd_notified", latest)
-        text = self._tr.t("auto_upd_notify", latest=escape_html(str(latest)), current=escape_html(f"v{self._app_version}"))
-        self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.UPDATE]), critical=False)
+        self._send_key_alert("auto_upd_notify", [nb.UPDATE], False,
+                             latest=escape_html(str(latest)), current=escape_html(f"v{self._app_version}"))
 
     # ---- Aylik Otomatik S.M.A.R.T. Kisa Testi ----
 
@@ -898,35 +916,39 @@ class AutomationService:
                 if not final_snap.get("ok"):
                     continue
 
-                finished_ts = time.time()
-                hl = final_snap["health"]
-                hl_disp = "🟢 PASSED" if hl == "PASSED" else ("🔴 FAILED" if hl == "FAILED" else "⚪ —")
-                temp_disp = f"{final_snap['temp_c']}°C" if final_snap.get("temp_c") is not None else "—"
-                poh_disp = f"{final_snap['power_on_hours']:,}h" if final_snap.get("power_on_hours") is not None else "—"
-                report = self._tr.t(
-                    "smart_test_report",
-                    device=escape_html(dev),
-                    model=escape_html(final_snap["model"]),
-                    serial=escape_html(final_snap["serial"]),
-                    test_type=escape_html(final_snap["test_type"]),
-                    status=escape_html(final_snap["test_status"]),
-                    health=hl_disp,
-                    started=start_info["started_str"],
-                    finished=datetime.fromtimestamp(finished_ts).strftime("%d.%m.%Y %H:%M:%S"),
-                    elapsed=_fmt_elapsed(int(round(finished_ts - started_ts))),
-                    temp=temp_disp,
-                    poh=poh_disp,
-                    lifetime=escape_html(str(final_snap["test_lifetime_hours"])),
-                    lba=escape_html(str(final_snap["test_lba"])),
-                    reall=final_snap.get("reallocated") if final_snap.get("reallocated") is not None else "—",
-                    pend=final_snap.get("pending") if final_snap.get("pending") is not None else "—",
-                    uncorr=final_snap.get("uncorrectable") if final_snap.get("uncorrectable") is not None else "—",
-                    crc=final_snap.get("crc_errors") if final_snap.get("crc_errors") is not None else "—",
-                )
-                self._broadcast(report, reply_markup=nb.with_nav(self._tr, [nb.DISKS]), critical=(hl == "FAILED"))
+                self._send_smart_report(dev, final_snap, start_info, started_ts, time.time())
         finally:
             with self._lock:
                 self._smart_task_running = False
+
+    @per_recipient_language
+    def _send_smart_report(self, dev: str, final_snap: Dict[str, Any], start_info: Dict[str, Any],
+                           started_ts: float, finished_ts: float) -> None:
+        hl = final_snap["health"]
+        hl_disp = "🟢 PASSED" if hl == "PASSED" else ("🔴 FAILED" if hl == "FAILED" else "⚪ —")
+        temp_disp = f"{final_snap['temp_c']}°C" if final_snap.get("temp_c") is not None else "—"
+        poh_disp = fmt_hours(final_snap['power_on_hours']) if final_snap.get("power_on_hours") is not None else "—"
+        report = self._tr.t(
+            "smart_test_report",
+            device=escape_html(dev),
+            model=escape_html(final_snap["model"]),
+            serial=escape_html(final_snap["serial"]),
+            test_type=escape_html(final_snap["test_type"]),
+            status=escape_html(final_snap["test_status"]),
+            health=hl_disp,
+            started=start_info["started_str"],
+            finished=datetime.fromtimestamp(finished_ts).strftime("%d.%m.%Y %H:%M:%S"),
+            elapsed=_fmt_elapsed(int(round(finished_ts - started_ts))),
+            temp=temp_disp,
+            poh=poh_disp,
+            lifetime=escape_html(str(final_snap["test_lifetime_hours"])),
+            lba=escape_html(str(final_snap["test_lba"])),
+            reall=final_snap.get("reallocated") if final_snap.get("reallocated") is not None else "—",
+            pend=final_snap.get("pending") if final_snap.get("pending") is not None else "—",
+            uncorr=final_snap.get("uncorrectable") if final_snap.get("uncorrectable") is not None else "—",
+            crc=final_snap.get("crc_errors") if final_snap.get("crc_errors") is not None else "—",
+        )
+        self._broadcast(report, reply_markup=nb.with_nav(self._tr, [nb.DISKS]), critical=(hl == "FAILED"))
 
     def _check_auto_smart_once(self) -> None:
         cfg = self.get_auto_tasks_config()
@@ -981,14 +1003,9 @@ class AutomationService:
             self._state.set("last_wan_ip", ip)
 
         if prev_ip and ip != prev_ip:
-            text = self._tr.t(
-                "wan_ip_changed_msg",
-                old_ip=escape_html(prev_ip),
-                new_ip=escape_html(ip),
-                provider=escape_html(provider),
-                time=datetime.now().strftime("%d.%m.%Y %H:%M"),
-            )
-            self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.OUTAGES, nb.SYSINFO]), critical=False)
+            self._send_key_alert("wan_ip_changed_msg", [nb.OUTAGES, nb.SYSINFO], False,
+                                 old_ip=escape_html(prev_ip), new_ip=escape_html(ip), provider=escape_html(provider),
+                                 time=datetime.now().strftime("%d.%m.%Y %H:%M"))
 
     def _run(self) -> None:
         self._logger.info("Automation service started (OOM, Digest, Quiet Hours, Auto Tasks).")

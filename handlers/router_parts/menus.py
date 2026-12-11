@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from api.qbittorrent import QBittorrentError
-from core.formatters import format_size, format_speed, is_paused_state, truncate
+from core.formatters import fmt_num, format_size, format_speed, is_paused_state, truncate
 from handlers.router_parts.base import RouterContext
 from handlers.router_parts.common import _SORT_MODES
 from monitor.entware_ops import check_opkg_updates
@@ -263,7 +263,7 @@ class MenuMixin(RouterContext):
                 self._dash_line(
                     sr["enabled"],
                     t("settings_btn_rules"),
-                    t("dash_rules", ratio=f"{sr['ratio_limit']:.2f}" if sr["ratio_limit"] else "—",
+                    t("dash_rules", ratio=fmt_num(sr['ratio_limit'], 2) if sr["ratio_limit"] else "—",
                       stalled=sr["stalled_days"] or "—", action=t("dash_act_pause" if sr["action"] == "pause" else "dash_act_notify")),
                 )
             )

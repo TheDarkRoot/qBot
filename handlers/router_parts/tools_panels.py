@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from api.qbittorrent import QBittorrentAuthError, QBittorrentError
 from core.config import ConfigError
-from core.formatters import format_size, format_speed, truncate
+from core.formatters import fmt_num, fmt_pct_sign, format_size, format_speed, truncate
 from core.search_engines import ENGINE_CATALOG, ENGINE_LABELS, VALID_ENGINES, search_torrents
 from monitor.backup_ops import (
     MIN_BACKUP_PASSWORD_LEN,
@@ -225,7 +225,7 @@ class ToolsPanelsMixin(RouterContext):
             lines = [self._tr.t("ct_panel_msg", count=len(cats)), ""]
             for idx, cname in enumerate(names):
                 info = cats.get(cname) or {}
-                sp = str(info.get("savePath") or "").strip() or "qBittorrent default"
+                sp = str(info.get("savePath") or "").strip() or self._tr.t("qbt_default_path")
                 lines.append(f"• <b>{idx + 1}. {escape_html(cname)}</b>\n  📁 <code>{escape_html(truncate(sp, 44))}</code>")
                 rows.append(
                     [
@@ -291,7 +291,7 @@ class ToolsPanelsMixin(RouterContext):
         for idx, p in enumerate(plist[st : st + _PEERS_PER_PAGE], start=st):
             cc = f"[{p['country']}] " if p["country"] else ""
             lines.append(
-                f"<b>{idx + 1}.</b> {cc}<code>{escape_html(p['addr'])}</code> ({p['progress'] * 100.0:.0f}%)\n"
+                f"<b>{idx + 1}.</b> {cc}<code>{escape_html(p['addr'])}</code> ({fmt_pct_sign(p['progress'] * 100.0, 0)})\n"
                 f"   💻 {escape_html(truncate(p['client'], 26))} | ⬇️ {format_speed(p['dl'])} ⬆️ {format_speed(p['ul'])}"
             )
             rows.append([{"text": f"🚫 Ban {idx + 1}. {truncate(p['addr'], 22)}", "callback_data": f"pr:bn:{sh}:{flt}:{page}:{ppage}:{idx}"}])
@@ -479,7 +479,7 @@ class ToolsPanelsMixin(RouterContext):
         nf = self._notifier
         cfg = nf.get_smart_rules_config() if nf is not None else self._cfg_section("smart_rules")
         off_lbl = self._tr.t("off_label")
-        ratio_disp = f"{cfg['ratio_limit']:.2f}" if float(cfg["ratio_limit"] or 0.0) > 0 else off_lbl
+        ratio_disp = fmt_num(cfg['ratio_limit'], 2) if float(cfg["ratio_limit"] or 0.0) > 0 else off_lbl
         stall_disp = f"{cfg['stalled_days']}d" if int(cfg["stalled_days"] or 0) > 0 else off_lbl
         act_disp = self._tr.t("rl_act_pause" if cfg["action"] == "pause" else "rl_act_notify")
 
@@ -1122,7 +1122,7 @@ class ToolsPanelsMixin(RouterContext):
                     cname = pts[0]
                     spath = pts[1] if len(pts) > 1 else ""
                     if not cname:
-                        raise ValueError("Category name required")
+                        raise ValueError(self._tr.t("err_cat_name_required"))
                     self._qbt.create_category(cname, spath)
                     banner = self._tr.t("ct_added", name=escape_html(cname)) + "\n\n"
                 t, mk = self.render_categories_panel(chat_id)

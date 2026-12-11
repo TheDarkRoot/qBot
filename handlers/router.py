@@ -12,18 +12,20 @@ from typing import Any, Callable, Dict, List, Optional
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core.auth import AuthManager, Role
 from core.automation import AutomationService
+from core.formatters import set_translator
 from core.i18n import Translator
 from core.security import AuditLog, PinGuard, is_critical_callback
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
 from core.state import StateStore
 from monitor.health_watcher import HealthWatcher
-from telegram.client import TelegramClient, TelegramError, escape_html
+from telegram.client import TelegramClient, TelegramError
 from handlers.router_parts.common import (
     _BASE_DIR,
     _FILTERS,
     _SORT_MODES,
 )
+from handlers.router_parts.command_handlers import CommandHandlersMixin
 from handlers.router_parts.computer import ComputerMixin
 from handlers.router_parts.terminal import TerminalMixin
 from handlers.router_parts.menus import MenuMixin
@@ -48,6 +50,7 @@ _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 class BotRouter(
+    CommandHandlersMixin,
     MenuMixin,
     ComputerMixin,
     TerminalMixin,
@@ -114,6 +117,10 @@ class BotRouter(
         self._cfg = cfg if isinstance(cfg, dict) else {}
         self._automation = automation
         self._logger = logging.getLogger("qbot.router")
+        # Sayi/birim bicimleri ve durum etiketleri cevirmeni kullanir (is parcacigi bazinda dil).
+        set_translator(translator)
+        if state is not None:
+            translator.load_user_languages(state.get("user_languages"))
 
         # ---- Guvenlik (v2.8.0): PIN, denetim kaydi, sadece ozel sohbet ----
         _sec_cfg_raw = self._cfg.get("security")
@@ -181,10 +188,23 @@ class BotRouter(
             self._live_tracks.clear()
         self._executor.shutdown(wait=False)
 
+    def _lang_bound(self, fn: Callable[..., Any]) -> Callable[..., Any]:
+        """fn'i, cagiranin (su anki kullanicinin) diliyle baska bir is parcaciginda calistirilabilir yap."""
+        lang = self._tr.language
+
+        def _run(*args: Any, **kwargs: Any) -> Any:
+            with self._tr.using(lang):
+                return fn(*args, **kwargs)
+
+        _run.__name__ = getattr(fn, "__name__", "task")
+        return _run
+
     def _run_bg(self, fn: Callable[..., Any], *args: Any) -> None:
+        bound = self._lang_bound(fn)
+
         def _wrapped() -> None:
             try:
-                fn(*args)
+                bound(*args)
             except (TelegramError, QBittorrentError) as exc:
                 self._logger.error("Background task %s failed: %s", fn.__name__, exc)
             except Exception as exc:
@@ -321,7 +341,22 @@ class BotRouter(
                 return t
         return None
 
+    def _language_for(self, from_user: Any) -> str:
+        """Kisinin sectigi dil; secmemis bir kullanici (yonetici degil) Telegram dilini alir."""
+        if not isinstance(from_user, dict) or not isinstance(from_user.get("id"), int):
+            return self._tr.default_language
+        uid = int(from_user["id"])
+        fallback = ""
+        if self._auth.get_role(uid) is not Role.ADMIN:
+            fallback = str(from_user.get("language_code") or "").split("-")[0].lower()
+        return self._tr.user_language(uid, fallback)
+
     def handle_update(self, update: Dict[str, Any]) -> None:
+        src = update.get("message") or update.get("callback_query") or {}
+        with self._tr.using(self._language_for(src.get("from") if isinstance(src, dict) else None)):
+            self._handle_update(update)
+
+    def _handle_update(self, update: Dict[str, Any]) -> None:
         if "message" in update:
             msg = update["message"] or {}
             if not self._chat_allowed(msg.get("chat")):
@@ -390,212 +425,6 @@ class BotRouter(
         if links:
             self._open_preadd_for_links(chat_id, int(user_id), links)
 
-    def _dispatch_command(self, chat_id: int, user_id: int, role: Role, cmd: str, arg: str) -> None:
-        is_admin = role is Role.ADMIN
-        try:
-            if cmd == "/start":
-                torrents = self._qbt.get_torrents()
-                self._send_msg(
-                    chat_id,
-                    self._tr.t(
-                        "welcome_msg",
-                        role=self._tr.t("role_admin" if is_admin else "role_user"),
-                        user_id=user_id,
-                        qbt_ver=escape_html(self._qbt.get_app_version()),
-                        count=len(torrents),
-                    ),
-                )
-            elif cmd == "/menu":
-                text, markup = self._render_menu(is_admin=is_admin)
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd == "/help":
-                self._send_msg(chat_id, self._tr.t("help_msg"))
-            elif cmd == "/status":
-                text, markup = self._render_menu(is_admin=is_admin)
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd == "/find":
-                self._run_find_command(chat_id, arg)
-            elif cmd == "/search":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                if arg:
-                    self._run_bg(self.run_search_bg, chat_id, None, arg)
-                else:
-                    text, markup = self.render_search_home()
-                    self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/categories", "/cats"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_categories_panel(chat_id)
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/profiles", "/servers"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_profiles_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/backup", "/import"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_backup_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd == "/quiet":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_quiet_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd == "/rules":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_smart_rules_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd == "/autotasks":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_auto_tasks_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd == "/pins":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_menu_pins_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/list", "/all"):
-                self._send_list(chat_id, "all", 0, is_admin=is_admin)
-            elif cmd in ("/downloading", "/dl"):
-                self._send_list(chat_id, "dl", 0, is_admin=is_admin)
-            elif cmd in ("/seeding", "/up"):
-                self._send_list(chat_id, "up", 0, is_admin=is_admin)
-            elif cmd in ("/completed", "/done"):
-                self._send_list(chat_id, "cp", 0, is_admin=is_admin)
-            elif cmd in ("/paused", "/stopped"):
-                self._send_list(chat_id, "ps", 0, is_admin=is_admin)
-            elif cmd in ("/errored", "/errors"):
-                self._send_list(chat_id, "er", 0, is_admin=is_admin)
-            elif cmd == "/add":
-                if not arg:
-                    self._send_msg(chat_id, self._tr.t("help_msg"))
-                    return
-                self._open_preadd_for_links(chat_id, user_id, [arg])
-            elif cmd in ("/settings", "/ayarlar"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self._render_settings_home(user_id)
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/services", "/servisler"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._run_bg(self.send_services_bg, chat_id, None, None)
-            elif cmd == "/opkg":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._run_bg(self.send_opkg_check_bg, chat_id, None, None)
-            elif cmd == "/oom":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_oom_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/digest", "/ozet"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self.render_digest_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/lang", "/language"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self._render_lang_picker()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/outages", "/outage", "/kesinti", "/kesintiler"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self._render_wan_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/traffic", "/trafik"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self._render_traffic_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd in ("/audit", "/denetim"):
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self._render_audit_panel()
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd == "/update":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._run_bg(self._send_update_check, chat_id, None, None)
-            elif cmd == "/sysinfo":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._run_bg(self._send_sysinfo_bg, chat_id, "dsk" if arg.strip().lower() in ("disk", "disks", "smart") else "sum")
-            elif cmd == "/export":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._run_bg(self._send_export_backup, chat_id)
-            elif cmd == "/logs":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                text, markup = self._render_logs(src="qbt" if arg.strip().lower() in ("qbt", "qbittorrent") else "qbot")
-                self._send_panel(chat_id, text, reply_markup=markup)
-            elif cmd == "/cleanup":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._run_bg(self._send_cleanup_scan, chat_id, None)
-            elif cmd == "/rss":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._handle_rss_command(chat_id, arg)
-            elif cmd == "/schedule":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._handle_schedule_command(chat_id, arg)
-            elif cmd == "/speed":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._handle_speed_command(chat_id, arg)
-            elif cmd == "/turtle":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._qbt.toggle_speed_limits_mode()
-                self._send_msg(chat_id, self._tr.t("turtle_toggled_on" if self._qbt.get_speed_limits_mode() else "turtle_toggled_off"))
-            elif cmd == "/pauseall":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._qbt.pause_torrents("all")
-                self._send_msg(chat_id, self._tr.t("action_paused_all"))
-            elif cmd == "/resumeall":
-                if not is_admin:
-                    self._send_msg(chat_id, self._tr.t("admin_only"))
-                    return
-                self._qbt.resume_torrents("all")
-                self._send_msg(chat_id, self._tr.t("action_resumed_all"))
-        except QBittorrentError as exc:
-            self._send_msg(chat_id, self._tr.t("api_error", error=escape_html(str(exc))))
 
     # =========================================================================
     # CALLBACK YONLENDIRME
@@ -605,12 +434,12 @@ class BotRouter(
         cb_id = str(cb["id"])
         raw_uid = (cb.get("from") or {}).get("id")
         if not isinstance(raw_uid, int):  # kimliksiz geri cagri: get_role(None) hata firlatirdi
-            self._tg.answer_callback_query(cb_id, text="Unauthorized", show_alert=True)
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("unauthorized_toast"), show_alert=True)
             return
         user_id: int = raw_uid
         role = self._auth.get_role(user_id)
         if role is Role.UNAUTHORIZED:
-            self._tg.answer_callback_query(cb_id, text="Unauthorized", show_alert=True)
+            self._tg.answer_callback_query(cb_id, text=self._tr.t("unauthorized_toast"), show_alert=True)
             return
         self._remember_profile(cb.get("from"))
 
@@ -664,10 +493,8 @@ class BotRouter(
                     return
                 self._handle_settings_callback(cb_id, chat_id, msg_id, int(user_id), parts)
             elif kind == "ln" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_lang_callback(cb_id, chat_id, msg_id, parts)
+                # Herkes kendi dilini secebilir; yonetici secimi botun varsayilan dili de olur.
+                self._handle_lang_callback(cb_id, chat_id, msg_id, parts, int(user_id), is_admin)
             elif kind == "fn" and len(parts) >= 3:
                 text, markup = self._render_find_results(parts[1], int(parts[2]) if parts[2].isdigit() else 0)
                 self._update_msg(chat_id, msg_id, text, reply_markup=markup)

@@ -196,6 +196,11 @@ class PreaddMixin(RouterContext):
                 self._send_msg(chat_id, self._tr.t("add_failed"))
                 return
             content = self._tg.download_file(file_path, max_size_bytes=2_097_152)
+            try:
+                parse_torrent_bytes(content)
+            except BencodeError as exc:
+                self._send_msg(chat_id, self._tr.t("torrent_invalid", name=escape_html(truncate(filename, 54)), error=escape_html(str(exc)[:160])))
+                return
             pid = self._create_pending(user_id=user_id, kind="file", label=truncate(filename, 54), filename=filename, content=content)
             text, markup = self._render_preadd(pid)
             self._send_msg(chat_id, text, reply_markup=markup)
@@ -217,7 +222,7 @@ class PreaddMixin(RouterContext):
             category=escape_html(item["category"]) if item["category"] else self._tr.t("cat_none"),
             sequential=self._tr.t("on_label" if item["sequential"] else "off_label"),
             paused=self._tr.t("on_label" if item["paused"] else "off_label"),
-            save_path=escape_html(target_dir) if target_dir else "qBittorrent default",
+            save_path=escape_html(target_dir) if target_dir else self._tr.t("qbt_default_path"),
         )
         files, selected = item["files"], item["selected"]
         if files:

@@ -1,5 +1,5 @@
 <p align="center"><a href="https://turkhackteam.org"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.25.0</b></h2>
+<h2 align="center"><b>qBot v2.26.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -32,7 +32,7 @@
 
 - [x] Supports **Entware (Keenetic / MIPS / ARM)**, **OpenWrt**, **Linux (systemd)**, and **Windows**.
 - [x] Full compatibility with **qBittorrent v4.x** and **v5.x** (automatic WebAPI v2 version detection).
-- [x] **13 built-in languages** in native script (endonyms), detected automatically during setup and switchable live with `/lang`:
+- [x] **13 built-in languages** in native script (endonyms), detected automatically during setup and switchable live with `/lang` — **everyone picks their own language**: messages, notifications, numbers, units and the Telegram `/` command menu follow it:
   `🇹🇷 Türkçe` &bull; `🇬🇧 English` &bull; `🇩🇪 Deutsch` &bull; `🇫🇷 Français` &bull; `🇮🇹 Italiano` &bull; `🇪🇸 Español` &bull; `🇵🇹 Português` &bull; `🇮🇩 Bahasa Indonesia` &bull; `🇷🇺 Русский` &bull; `🇺🇦 Українська` &bull; `🇮🇷 فارسی` &bull; `🇸🇦 العربية` &bull; `🇨🇳 简体中文`
 - [x] Current capabilities:
 ```
@@ -85,9 +85,10 @@
 [21] > Autonomous installer: one command + bot token. Admin ID & language captured from a /start deep link, qBittorrent
        auto-detected, one-question protection pack incl. a "wait for the download disk" boot patch, git-based install pinned to
        the latest release, fully unattended mode and a localized "qBot is ready" report in Telegram.
-[22] > Quality gate on every push: 149 automated tests on Python 3.11 / 3.12 / 3.13 (incl. end-to-end updater & signature tests,
-       a crawler that sends every command and presses 1,200+ reachable buttons, simulated router /proc & /sys, opkg and
-       smartctl, and HTML/placeholder checks for all 13 languages), coverage report with a minimum threshold, ruff and mypy.
+[22] > Quality gate on every push: 179 automated tests on Python 3.11 / 3.12 / 3.13 (incl. end-to-end updater & signature tests,
+       a crawler that sends every command in all 13 languages and presses 1,300+ reachable buttons while checking every
+       message against Telegram's HTML and length rules, simulated router /proc & /sys, opkg and smartctl, .torrent fuzzing),
+       coverage report with a minimum threshold, shellcheck, ruff and mypy.
 ```
 
 # Commands
@@ -132,7 +133,7 @@ Most features are reachable from the buttons of `/menu`; the commands below are 
 /profiles     — Multi-server qBittorrent profiles                           [/servers]
 /pins         — Pin up to 6 shortcuts to the main menu
 /settings     — In-bot configuration hub                                    [/ayarlar]
-/lang         — Change the bot language (13 languages)                      [/language]
+/lang         — Choose your own language (13 languages)                     [/language]
 /audit        — Audit log of critical actions                               [/denetim]
 /update       — Check GitHub, update safely or roll back
 ```
@@ -152,7 +153,7 @@ Most features are reachable from the buttons of `/menu`; the commands below are 
 (command -v curl >/dev/null 2>&1 || (opkg update && opkg install curl ca-bundle)) && SSL_CERT_FILE=/opt/etc/ssl/certs/ca-certificates.crt curl -fsSL https://raw.githubusercontent.com/TheDarkRoot/qBot/main/install.sh | sh
 ```
 The installer then:
-1. installs Python, certificates and `git` (so the bot can update itself safely with `/update`) and checks out the latest release;
+1. asks for the installer language (English / Türkçe — or set `QBOT_LANG=en|tr`), installs Python, certificates and `git` (so the bot can update itself safely with `/update`) and checks out the latest release;
 2. asks for the **bot token** (hidden input) and shows a `t.me/<your_bot>?start=…` link — tap it and press **Start**: your admin ID **and language** are detected automatically;
 3. finds qBittorrent by itself (`qBittorrent.conf`: WebUI port, user name, download folder, init script) and asks for the WebUI password only if the saved / default one does not work;
 4. asks **one** question — the recommended protection pack: Watchdog, Auto Recovery, Disk Guard, RAM alert, a daily "new qBot version" alert and, if downloads live on a separate disk, a "wait for the disk" patch for the qBittorrent init script (backup kept as `*.qbot.bak`);

@@ -60,7 +60,7 @@ cleanup() {
 }
 
 fail() {
-    echo "HATA: $1"
+    echo "ERROR: $1"
     write_result "failed" "$1"
     exit 1
 }
@@ -104,7 +104,7 @@ checkout_commit() {
 
 # ---- Kilit: ayni anda tek guncelleme ----
 if ! mkdir "$LOCK" 2>/dev/null; then
-    echo "Baska bir guncelleme zaten calisiyor."
+    echo "Another update is already running."
     write_result "failed" "Another update is already running"
     exit 1
 fi
@@ -125,7 +125,7 @@ update)
     REMOTE="$(git -C "$DIR" config --get remote.origin.url 2>/dev/null)"
     printf '%s' "$REMOTE" | grep -Eq '^https://github\.com/' || fail "Remote is not an https://github.com URL: $REMOTE"
 
-    echo "Tag'ler cekiliyor ($REMOTE)..."
+    echo "Fetching tags ($REMOTE)..."
     git -C "$DIR" fetch -q --tags --force --prune origin || fail "git fetch failed"
 
     NEW="$(git -C "$DIR" rev-parse -q --verify "refs/tags/$TARGET^{commit}")" || fail "Tag not found on remote: $TARGET"
@@ -137,13 +137,13 @@ update)
     if [ -f "$DIR/core/release_verify.py" ]; then
         SIGMSG="$(cd "$DIR" && "$PY" -B -m core.release_verify "$DIR" "$TARGET" "$DIR/deploy/allowed_signers" 2>&1)"
         SIGRC=$?
-        echo "Imza: $SIGMSG"
+        echo "Signature: $SIGMSG"
         case "$SIGRC" in
         0) ;;
-        3) echo "Uyari: surum imzasi dogrulamasi yapilandirilmamis; devam ediliyor." ;;
+        3) echo "Warning: release signature verification is not configured; continuing." ;;
         *)
             if [ -f "$DIR/.allow_unsigned_update" ]; then
-                echo "Uyari: .allow_unsigned_update mevcut; imza hatasina ragmen devam ediliyor."
+                echo "Warning: .allow_unsigned_update exists; continuing despite the signature error."
             else
                 fail "Signature check failed: $SIGMSG"
             fi
@@ -155,8 +155,8 @@ update)
     if [ -n "$CURVER" ] && ! "$PY" -c "import sys; p = lambda v: tuple(int(x) for x in v.lstrip('vV').split('.')); sys.exit(0 if p(sys.argv[1]) >= p(sys.argv[2]) else 1)" "$TARGET" "$CURVER"; then
         fail "Downgrade blocked: $TARGET is older than installed v$CURVER"
     fi
-    echo "Mevcut: $CUR (v${CURVER:-?})"
-    echo "Hedef : $NEW ($TARGET)"
+    echo "Current: $CUR (v${CURVER:-?})"
+    echo "Target : $NEW ($TARGET)"
 
     # ---- On test: yeni surumu gecici dizinde dene, kurulu dosyalara dokunma ----
     TMP="$(mktemp -d /tmp/qbot_new.XXXXXX)" || fail "mktemp failed"
@@ -165,7 +165,7 @@ update)
     (cd "$TMP" && "$PY" -B -c "import glob, json; [json.load(open(f, encoding='utf-8')) for f in glob.glob('locales/*.json')]" ) \
         || fail "Locale JSON test failed for $TARGET"
     [ -f "$TMP/deploy/S99qbot" ] || fail "deploy/S99qbot missing in $TARGET"
-    echo "On test basarili."
+    echo "Pre-flight test passed."
 
     # ---- Uygula ----
     OLD_PREV=""
@@ -179,15 +179,15 @@ update)
     wait_ready
     rc=$?
     if [ "$rc" -eq 0 ]; then
-        echo "Basarili: bot $TARGET ile hazir."
+        echo "Success: the bot is ready on $TARGET."
         exit 0
     elif [ "$rc" -eq 2 ]; then
-        echo "Uyari: bot calisiyor ama 120 sn icinde hazir olmadi (qBittorrent/Telegram erisimi?). Geri donulmedi."
+        echo "Warning: the bot is running but was not ready within 120 s (qBittorrent/Telegram reachable?). Not rolled back."
         exit 0
     fi
 
-    echo "Yeni surum baslatilamadi; $CUR commit'ine geri donuluyor..."
-    checkout_commit "$CUR" || { echo "KRITIK: geri donus checkout basarisiz"; exit 1; }
+    echo "The new version failed to start; rolling back to commit $CUR..."
+    checkout_commit "$CUR" || { echo "CRITICAL: rollback checkout failed"; exit 1; }
     # "Onceki surum" kaydini guncelleme oncesindeki haline getir.
     if [ -n "$OLD_PREV" ]; then echo "$OLD_PREV" > "$PREV_FILE"; else rm -f "$PREV_FILE"; fi
     write_result "rolled_back" "New version $TARGET failed to start"
@@ -203,7 +203,7 @@ rollback)
     git -C "$DIR" cat-file -e "$PREV^{commit}" 2>/dev/null || fail "Previous commit not found locally"
     [ "$PREV" = "$CUR" ] && fail "Already on the previous commit"
 
-    echo "Geri donus: $CUR -> $PREV"
+    echo "Rollback: $CUR -> $PREV"
     echo "$CUR" > "$PREV_FILE"
     checkout_commit "$PREV" || fail "git checkout failed"
     write_result "manual_rollback" ""

@@ -7,6 +7,7 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core.formatters import format_limit
+from core.localize import per_recipient_language, recipients
 from core.i18n import Translator
 from core import notify_buttons as nb
 from telegram.client import TelegramClient, TelegramError
@@ -135,6 +136,7 @@ class SpeedScheduler:
             self._send_switch_alert(profile, dl_bytes, ul_bytes)
         return profile
 
+    @per_recipient_language
     def _send_switch_alert(self, profile: str, dl_bytes: int, ul_bytes: int) -> None:
         unlim = self._tr.t("unlimited")
         profile_lbl = self._tr.t(
@@ -147,7 +149,7 @@ class SpeedScheduler:
             ul_limit=format_limit(ul_bytes, unlim),
         )
         markup = nb.with_nav(self._tr, [nb.SCHEDULE, nb.SPEED])
-        for chat_id in self._chat_ids:
+        for chat_id in recipients(self):
             try:
                 self._tg.send_message(chat_id, text, reply_markup=markup)
             except TelegramError as exc:

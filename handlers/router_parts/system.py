@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from api.qbittorrent import QBittorrentError
-from core.formatters import format_limit, format_size, format_speed, truncate
+from core.formatters import (
+    fmt_num,
+    fmt_pct_sign,
+    format_duration,
+    format_limit,
+    format_size,
+    format_speed,
+    truncate,
+)
 from core.security import safe_command_argv
 from handlers.router_parts.base import RouterContext
 from handlers.router_parts.common import (
@@ -41,20 +49,7 @@ def _temp_indicator(temp_c: Optional[int]) -> str:
 
 
 def _format_duration(seconds: Any) -> str:
-    try:
-        sec = int(seconds or 0)
-    except (TypeError, ValueError):
-        return "—"
-    if sec <= 0:
-        return "—"
-    days, rem = divmod(sec, 86400)
-    hours, rem = divmod(rem, 3600)
-    mins, secs = divmod(rem, 60)
-    if days > 0:
-        return f"{days}d {hours}h"
-    if hours > 0:
-        return f"{hours}h {mins}m"
-    return f"{mins}m" if mins > 0 else f"{secs}s"
+    return format_duration(seconds, 2)
 
 
 
@@ -235,13 +230,13 @@ class SystemMixin(RouterContext):
         else:
             lines.extend([self._tr.t("sysinfo_header", os_name=escape_html(snap["os_name"]), uptime=_format_duration(snap["uptime_sec"]), load=escape_html(snap["load"])), ""])
             if snap.get("thermals"):
-                lines.append(self._tr.t("sysinfo_soc_temp", temps=" | ".join(f"{escape_html(z['name'])}: <b>{z['temp_c']:.1f}°C</b>" for z in snap["thermals"][:3])))
+                lines.append(self._tr.t("sysinfo_soc_temp", temps=" | ".join(f"{escape_html(z['name'])}: <b>{fmt_num(z['temp_c'], 1)}°C</b>" for z in snap["thermals"][:3])))
             if snap["mem_total"] > 0:
-                lines.append(self._tr.t("sysinfo_mem", used=format_size(snap["mem_used"]), total=format_size(snap["mem_total"]), pct=f"{snap['mem_used'] / snap['mem_total'] * 100.0:.1f}"))
+                lines.append(self._tr.t("sysinfo_mem", used=format_size(snap["mem_used"]), total=format_size(snap["mem_total"]), pct=fmt_num(snap['mem_used'] / snap['mem_total'] * 100.0, 1)))
             if snap["swap_total"] > 0:
-                lines.append(self._tr.t("sysinfo_swap", used=format_size(snap["swap_used"]), total=format_size(snap["swap_total"]), pct=f"{snap['swap_used'] / snap['swap_total'] * 100.0:.1f}"))
+                lines.append(self._tr.t("sysinfo_swap", used=format_size(snap["swap_used"]), total=format_size(snap["swap_total"]), pct=fmt_num(snap['swap_used'] / snap['swap_total'] * 100.0, 1)))
                 for sw in snap.get("swaps") or []:
-                    lines.append(f"   • <code>{escape_html(sw['name'])}</code>: {format_size(sw['used'])} / {format_size(sw['total'])} (<b>{sw['used_pct']:.1f}%</b>)")
+                    lines.append(f"   • <code>{escape_html(sw['name'])}</code>: {format_size(sw['used'])} / {format_size(sw['total'])} (<b>{fmt_pct_sign(sw['used_pct'], 1)}</b>)")
             if snap["bot_rss"] > 0:
                 lines.append(self._tr.t("sysinfo_bot_rss", rss=format_size(snap["bot_rss"])))
             if snap.get("qbt_rss", 0) > 0:
@@ -268,9 +263,9 @@ class SystemMixin(RouterContext):
                     if not d.get("exists"):
                         lines.append(f"• <b>{lbl}</b> (<code>{dp}</code>): —")
                         continue
-                    lines.append(f"\n📁 <b>{lbl}</b> (<code>{dp}</code>)\n   {_storage_usage_bar(float(d['used_pct']), 8)} <b>{d['used_pct']:.1f}%</b>")
+                    lines.append(f"\n📁 <b>{lbl}</b> (<code>{dp}</code>)\n   {_storage_usage_bar(float(d['used_pct']), 8)} <b>{fmt_pct_sign(d['used_pct'], 1)}</b>")
                     lines.append(self._tr.t("sysinfo_dev_line", dev=escape_html(str(d.get("device") or "—")), fs=escape_html(str(d.get("fstype") or "—")), total=format_size(d["total"])))
-                    lines.append(self._tr.t("sysinfo_usage_line", used=format_size(d["used"]), used_pct=f"{d['used_pct']:.1f}", free=format_size(d["free"]), free_pct=f"{d['free_pct']:.1f}"))
+                    lines.append(self._tr.t("sysinfo_usage_line", used=format_size(d["used"]), used_pct=fmt_num(d["used_pct"], 1), free=format_size(d["free"]), free_pct=fmt_num(d["free_pct"], 1)))
         rows: List[List[Dict[str, str]]] = [[{"text": f"{'• ' if tab == 'sum' else ''}📊 {self._tr.t('sysinfo_tab_summary')}", "callback_data": "sy:sum"}, {"text": f"{'• ' if tab == 'dsk' else ''}🩺 {self._tr.t('sysinfo_tab_disks')}", "callback_data": "sy:dsk"}]]
         rows.extend(disk_action_rows)
         br: List[Dict[str, str]] = []

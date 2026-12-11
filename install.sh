@@ -1,14 +1,39 @@
 #!/bin/sh
-# qBot otomatik kurulum (v2.19.0)
+# qBot one-command installer / tek komutla kurulum
 #   curl -fsSL https://raw.githubusercontent.com/TheDarkRoot/qBot/main/install.sh | sh
-# Tamamen gozetimsiz:
-#   curl -fsSL .../install.sh | QBOT_TOKEN="123456:ABC..." QBOT_QBT_PASS="parola" sh
+# Fully unattended / tamamen gozetimsiz:
+#   curl -fsSL .../install.sh | QBOT_TOKEN="123456:ABC..." QBOT_QBT_PASS="password" sh
+# Installer language / kurulum dili: QBOT_LANG=en | tr (otherwise asked, default English)
 set -eu
 
 REPO_URL="${QBOT_REPO_URL:-https://github.com/TheDarkRoot/qBot}"
 BRANCH="${QBOT_BRANCH:-main}"
 
-echo "=== qBot otomatik kurulum ==="
+# 0) Language / Dil
+QBOT_LANG="${QBOT_LANG:-}"
+if [ -z "$QBOT_LANG" ]; then
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+        tr*|TR*) QBOT_LANG="tr" ;;
+    esac
+fi
+if [ -z "$QBOT_LANG" ] && [ -z "${QBOT_TOKEN:-}" ] && sh -c ': </dev/tty' 2>/dev/null; then
+    printf '%s' "Language / Dil:  1) English   2) Türkçe  [1]: "
+    _ans=""
+    read -r _ans </dev/tty || _ans=""
+    case "$_ans" in
+        2|tr|TR|t|T) QBOT_LANG="tr" ;;
+        *) QBOT_LANG="en" ;;
+    esac
+fi
+[ "$QBOT_LANG" = "tr" ] || QBOT_LANG="en"
+export QBOT_LANG
+
+# msg "English text" "Turkce metin"
+msg() {
+    if [ "$QBOT_LANG" = "tr" ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi
+}
+
+msg "=== qBot installer ===" "=== qBot otomatik kurulum ==="
 
 # 1) Platform
 if [ -x /opt/bin/opkg ]; then
@@ -24,28 +49,28 @@ fi
 echo "[1/4] Platform: $PLATFORM -> $INSTALL_DIR"
 
 # 2) Paketler (Python, sertifikalar, git: Telegram'dan guvenli /update icin)
-echo "[2/4] Paketler kuruluyor..."
+msg "[2/4] Installing packages..." "[2/4] Paketler kuruluyor..."
 case "$PLATFORM" in
     entware|openwrt)
         OPKG="$(command -v opkg)"
         "$OPKG" update >/dev/null
         "$OPKG" install python3-light python3-urllib python3-openssl python3-logging python3-codecs python3-uuid ca-bundle
         "$OPKG" install python3-email smartmontools >/dev/null 2>&1 || true
-        "$OPKG" install git git-http >/dev/null 2>&1 || echo "    (git kurulamadi; arsivden kurulacak, /update calismaz)"
+        "$OPKG" install git git-http >/dev/null 2>&1 || msg "    (git could not be installed; installing from an archive, /update will not work)" "    (git kurulamadı; arşivden kurulacak, /update çalışmaz)"
         ;;
     systemd)
         if ! command -v python3 >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
             if command -v apt-get >/dev/null 2>&1; then
                 sudo apt-get update && sudo apt-get install -y python3 ca-certificates git
             elif ! command -v python3 >/dev/null 2>&1; then
-                echo "python3'u elle kurup tekrar calistirin."; exit 1
+                msg "Install python3 manually and run this again." "python3'ü elle kurup tekrar çalıştırın."; exit 1
             fi
         fi
         ;;
 esac
 
 # 3) Kaynak: git ile (en son yayin etiketi), yoksa arsiv
-echo "[3/4] qBot indiriliyor..."
+msg "[3/4] Downloading qBot..." "[3/4] qBot indiriliyor..."
 mkdir -p "$INSTALL_DIR"
 latest_tag() {
     git -C "$INSTALL_DIR" tag -l 'v*' --sort=-v:refname 2>/dev/null | head -n 1
@@ -60,17 +85,17 @@ if command -v git >/dev/null 2>&1; then
     TAG="$(latest_tag)"
     if [ -n "$TAG" ]; then
         git -C "$INSTALL_DIR" checkout -q -f "$TAG"
-        echo "    Surum: $TAG"
+        msg "    Version: $TAG" "    Sürüm: $TAG"
     else
         git -C "$INSTALL_DIR" checkout -q -f -B "$BRANCH" "origin/$BRANCH"
-        echo "    Surum: $BRANCH"
+        msg "    Version: $BRANCH" "    Sürüm: $BRANCH"
     fi
 else
     TMP_TAR="/tmp/qbot_src.tar.gz"
     TAR_URL="$REPO_URL/archive/refs/heads/$BRANCH.tar.gz"
     if command -v curl >/dev/null 2>&1; then curl -fsSL "$TAR_URL" -o "$TMP_TAR"
     elif command -v wget >/dev/null 2>&1; then wget -qO "$TMP_TAR" "$TAR_URL"
-    else echo "curl, wget ya da git gerekli."; exit 1
+    else msg "curl, wget or git is required." "curl, wget ya da git gerekli."; exit 1
     fi
     tar -xzf "$TMP_TAR" --strip-components=1 -C "$INSTALL_DIR"
     rm -f "$TMP_TAR"
@@ -97,16 +122,16 @@ PY
 fi
 
 if [ "$NEEDS_SETUP" -eq 0 ]; then
-    echo "[4/4] Mevcut ayarlar korundu."
+    msg "[4/4] Existing settings kept." "[4/4] Mevcut ayarlar korundu."
     case "$PLATFORM" in
         entware) /opt/etc/init.d/S99qbot restart ;;
-        systemd) echo "Yeniden baslatmak icin: sudo systemctl restart qbot" ;;
-        *) echo "Baslatmak icin: $PYTHON_BIN $INSTALL_DIR/main.py" ;;
+        systemd) msg "To restart: sudo systemctl restart qbot" "Yeniden başlatmak için: sudo systemctl restart qbot" ;;
+        *) msg "To start: $PYTHON_BIN $INSTALL_DIR/main.py" "Başlatmak için: $PYTHON_BIN $INSTALL_DIR/main.py" ;;
     esac
     exit 0
 fi
 
-echo "[4/4] Kurulum sihirbazi"
+msg "[4/4] Setup wizard" "[4/4] Kurulum sihirbazı"
 if [ -n "${QBOT_TOKEN:-}" ]; then
     if sh -c ': </dev/tty' 2>/dev/null; then
         "$PYTHON_BIN" "$INSTALL_DIR/setup.py" --config "$INSTALL_DIR/config.json" </dev/tty
@@ -116,6 +141,6 @@ if [ -n "${QBOT_TOKEN:-}" ]; then
 elif sh -c ': </dev/tty' 2>/dev/null; then
     "$PYTHON_BIN" "$INSTALL_DIR/setup.py" --config "$INSTALL_DIR/config.json" </dev/tty
 else
-    echo "Terminal bulunamadi. Su komutla devam edin:"
+    msg "No terminal found. Continue with:" "Terminal bulunamadı. Şu komutla devam edin:"
     echo "  QBOT_TOKEN=\"BOT_TOKEN\" $PYTHON_BIN $INSTALL_DIR/setup.py --config $INSTALL_DIR/config.json"
 fi

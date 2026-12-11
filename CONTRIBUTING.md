@@ -15,6 +15,7 @@ Contributions, bug reports, and new locale translations are welcome.
 ## Project Layout
 
 - `handlers/router.py` — `BotRouter`: constructor and message/callback dispatch.
+- `handlers/commands.py` — the **command registry**: the single source for command handling, the Telegram `/` menu (per language and role) and `/help`.
 - `handlers/router_parts/` — topic mixins (menus/dashboard, settings, torrents, pre-add, updates, security, monitoring, exports, system, computer, terminal, ops_panels, tools_panels). Add new panels here, not to `router.py` (it must stay under 1200 lines; `tests/test_structure.py` checks this).
 - `core/`, `monitor/`, `api/`, `telegram/` — services, system helpers, and stdlib HTTP clients.
 - `locales/*.json` — 13 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh).
@@ -33,6 +34,7 @@ GitHub Actions runs, for every push, pull request and tag:
 | **Coverage** (Python 3.13) | untested code; fails below `fail_under` | `[tool.coverage]` in `pyproject.toml` |
 | **Ruff** | bugs and security issues (pyflakes, bugbear, bandit, pylint errors), not style | `[tool.ruff]` |
 | **Mypy** | type mismatches, `None` handling | `[tool.mypy]` |
+| **Shellcheck** | errors in `install.sh` and `deploy/*` | `.github/workflows/tests.yml` |
 
 To run the checks locally (these tools are for development only; the bot itself needs no packages):
 
@@ -63,9 +65,20 @@ gh ssh-key add "$HOME\.ssh\qbot_release.pub" --type signing --title "qBot releas
 
 For every release: `git tag -s vX.Y.Z -m "qBot vX.Y.Z"`, check with `git tag -v vX.Y.Z`, then push. Keep a backup of the private key. **Key rotation:** add the new key to `deploy/allowed_signers`, release a version signed with the old key, then remove the old key in a later release. **Lost key:** devices can be updated only after `touch <install dir>/.allow_unsigned_update` on the device (or by re-running the installer); then ship a release with the new key.
 
+## Adding a Command
+
+1. Add a `Command(...)` entry to `handlers/commands.py` (name, help group, `admin=` and aliases).
+2. Add the `_cmd_<name>` method to `handlers/router_parts/command_handlers.py`.
+3. Add `cmd_<name>` (its one-line description) to all 13 `locales/*.json` files.
+4. Add the command to the list in `README.md` — `tests/test_v226.py` checks that README and registry match.
+
+The Telegram `/` menu and `/help` are generated from the registry; nothing else needs to change.
+
 ## Adding or Changing Text
 
-Every key must exist in **all** `locales/*.json` files with the same `{placeholders}`; `tests/test_locales.py` enforces this.
+Every key must exist in **all** `locales/*.json` files with the same `{placeholders}`; `tests/test_locales.py` enforces this. Texts are sent with Telegram's HTML parse mode: escape `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;` (button labels and command descriptions are plain text). The crawler test checks every message against Telegram's HTML and length rules.
+
+Numbers, sizes, speeds and durations go through `core/formatters.py` (`format_size`, `format_speed`, `format_duration`, `fmt_num`, `fmt_pct_sign`) so that they follow the reader's language. Background notifications are sent with `@per_recipient_language` (`core/localize.py`) so each admin receives them in their own language; such methods must only build and send the message (no other side effects).
 
 ## Adding a New Language
 

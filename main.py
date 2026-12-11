@@ -6,7 +6,7 @@ import signal
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from api.qbittorrent import (
     QBittorrentAuthError,
@@ -16,12 +16,14 @@ from api.qbittorrent import (
 from core.auth import AuthManager
 from core.automation import AutomationService
 from core.config import ConfigError, load_config
-from core.i18n import Translator, is_supported_language
+from core.formatters import set_translator
+from core.i18n import SUPPORTED_LANGUAGES, Translator, is_supported_language
 from core.logger import setup_logger
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
 from core.security import configure_command_policy, safe_command_argv
 from core.state import StateStore
+from handlers import commands as C
 from handlers.router import BotRouter
 from monitor.health_watcher import HealthWatcher
 from telegram.client import (
@@ -32,51 +34,25 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.25.0"
+APP_VERSION = "2.26.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
-def _register_commands(tg: TelegramClient, tr: Translator) -> None:
-    tg.set_my_commands(
-        [
-            {"command": "menu", "description": tr.t("cmd_menu")},
-            {"command": "status", "description": tr.t("cmd_status")},
-            {"command": "list", "description": tr.t("cmd_list")},
-            {"command": "search", "description": tr.t("cmd_search")},
-            {"command": "find", "description": tr.t("cmd_find")},
-            {"command": "downloading", "description": tr.t("cmd_downloading")},
-            {"command": "seeding", "description": tr.t("cmd_seeding")},
-            {"command": "completed", "description": tr.t("cmd_completed")},
-            {"command": "paused", "description": tr.t("cmd_paused")},
-            {"command": "errored", "description": tr.t("cmd_errored")},
-            {"command": "categories", "description": tr.t("cmd_categories")},
-            {"command": "speed", "description": tr.t("cmd_speed")},
-            {"command": "turtle", "description": tr.t("cmd_turtle")},
-            {"command": "schedule", "description": tr.t("cmd_schedule")},
-            {"command": "rules", "description": tr.t("cmd_rules")},
-            {"command": "sysinfo", "description": tr.t("cmd_sysinfo")},
-            {"command": "traffic", "description": tr.t("cmd_traffic")},
-            {"command": "outages", "description": tr.t("cmd_outages")},
-            {"command": "services", "description": tr.t("cmd_services")},
-            {"command": "opkg", "description": tr.t("cmd_opkg")},
-            {"command": "oom", "description": tr.t("cmd_oom")},
-            {"command": "autotasks", "description": tr.t("cmd_autotasks")},
-            {"command": "digest", "description": tr.t("cmd_digest")},
-            {"command": "quiet", "description": tr.t("cmd_quiet")},
-            {"command": "rss", "description": tr.t("cmd_rss")},
-            {"command": "backup", "description": tr.t("cmd_backup")},
-            {"command": "export", "description": tr.t("cmd_export")},
-            {"command": "logs", "description": tr.t("cmd_logs")},
-            {"command": "cleanup", "description": tr.t("cmd_cleanup")},
-            {"command": "profiles", "description": tr.t("cmd_profiles")},
-            {"command": "settings", "description": tr.t("cmd_settings")},
-            {"command": "lang", "description": tr.t("cmd_lang")},
-            {"command": "audit", "description": tr.t("cmd_audit")},
-            {"command": "update", "description": tr.t("cmd_update")},
-            {"command": "help", "description": tr.t("cmd_help")},
-            {"command": "start", "description": tr.t("cmd_start")},
-        ]
-    )
+def register_command_menus(
+    tg: TelegramClient, tr: Translator, admin_ids: List[int], state: Optional[StateStore], force: bool = False
+) -> None:
+    """Telegram "/" menusunu her dil, her yonetici ve dilini secmis her kullanici icin yaz.
+
+    Plan degismediyse (imza ayni) Telegram'a hic istek gonderilmez.
+    """
+    user_langs = {int(k): v for k, v in tr.export_user_languages().items()}
+    plan = C.plan_menu_registration(tr, [code for code, _, _ in SUPPORTED_LANGUAGES], admin_ids, user_langs)
+    sig = C.plan_signature(plan)
+    if not force and state is not None and state.get("command_menu_sig") == sig:
+        return
+    done = C.apply_menu_plan(tg, plan)
+    if state is not None and done == len(plan):
+        state.set("command_menu_sig", sig)
 
 
 def _connect_qbt_with_retry(
@@ -108,9 +84,7 @@ def _connect_tg_with_retry(
     delay = 5
     while not stop_event.is_set():
         try:
-            me = tg.get_me()
-            _register_commands(tg, tr)
-            return me
+            return tg.get_me()
         except TelegramAPIError as exc:
             if exc.error_code in (401, 404):
                 logger.error("Telegram token rejected (%s): %s", exc.error_code, exc)
@@ -170,6 +144,8 @@ def main() -> int:
         saved_lang if is_supported_language(saved_lang) else cfg["bot"]["language"]
     )
     tr = Translator(BASE_DIR / "locales", active_lang)
+    tr.load_user_languages(state.get("user_languages"))
+    set_translator(tr)
 
     auth = AuthManager(
         admin_ids=cfg["telegram"]["admin_ids"],
@@ -190,7 +166,7 @@ def main() -> int:
         return 0 if stop_event.is_set() else 1
     logger.info("Connected to qBittorrent %s (v5 mode: %s)", qbt_ver, qbt.is_v5)
 
-    tg = TelegramClient(bot_token=cfg["telegram"]["bot_token"])
+    tg = TelegramClient(bot_token=cfg["telegram"]["bot_token"], user_agent=f"qBot/{APP_VERSION}")
     me = _connect_tg_with_retry(tg, tr, stop_event, logger)
     if me is None:
         return 0 if stop_event.is_set() else 1
@@ -287,10 +263,7 @@ def main() -> int:
     )
 
     def _on_language_changed() -> None:
-        try:
-            _register_commands(tg, tr)
-        except TelegramError as exc:
-            logger.warning("Failed to refresh Telegram commands after language switch: %s", exc)
+        register_command_menus(tg, tr, list(cfg["telegram"]["admin_ids"]), state)
 
     router = BotRouter(
         tg=tg,
@@ -319,6 +292,11 @@ def main() -> int:
 
     notifier.start()
 
+    try:
+        register_command_menus(tg, tr, list(cfg["telegram"]["admin_ids"]), state)
+    except TelegramError as exc:
+        logger.warning("Failed to register Telegram command menus: %s", exc)
+
     router.send_pending_update_report(qbt_ver=qbt_ver)
 
     # Guvenli guncelleyici (deploy/qbot_update.sh) icin "bot hazir" isareti
@@ -335,6 +313,7 @@ def main() -> int:
     logger.info(
         tr.t(
             "bot_started",
+            version=APP_VERSION,
             lang=tr.language,
             admins=len(cfg["telegram"]["admin_ids"]),
             users=len(cfg["telegram"]["user_ids"]),

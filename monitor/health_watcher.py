@@ -5,7 +5,8 @@ import threading
 import time
 from typing import Any, Dict, Iterable, List
 
-from core.formatters import format_size, truncate
+from core.localize import per_recipient_language, recipients
+from core.formatters import fmt_num, format_size, truncate
 from core.i18n import Translator
 from core import notify_buttons as nb
 from monitor.system_info import collect_system_snapshot
@@ -70,9 +71,20 @@ class HealthWatcher:
         self._last_alert_at[key] = now
         return True
 
+    @per_recipient_language
+    def _send_alert(self, key: str, items: Any = None, **params: Any) -> None:
+        """Tek anahtarli saglik uyarisi; parametreler ham degerler, bicim alicinin dilinde."""
+        if "free" in params:
+            params["free"] = format_size(params["free"])
+        if "total" in params:
+            params["total"] = format_size(params["total"])
+        if "pct" in params:
+            params["pct"] = fmt_num(params["pct"], 1)
+        self._broadcast(self._tr.t(key, **params), items)
+
     def _broadcast(self, text: str, items: Any = None) -> None:
         markup = nb.with_nav(self._tr, items or [nb.DISKS, nb.SYSINFO])
-        for chat_id in self._chat_ids:
+        for chat_id in recipients(self):
             try:
                 self._tg.send_message(chat_id, text, reply_markup=markup)
             except TelegramError as exc:
@@ -94,15 +106,15 @@ class HealthWatcher:
             if used_pct >= self._disk_warn_pct:
                 key = f"disk:{d.get('path')}"
                 if self._can_send(key):
-                    text = self._tr.t(
+                    self._send_alert(
                         "alert_disk_full",
+                        [nb.CLEANUP, nb.DISK_GUARD, nb.DISKS],
                         label=escape_html(str(d.get("label") or d["path"])),
                         path=escape_html(truncate(str(d["path"]), 36)),
-                        pct=f"{used_pct:.1f}",
-                        free=format_size(d.get("free", 0)),
-                        total=format_size(d.get("total", 0)),
+                        pct=used_pct,
+                        free=d.get("free", 0),
+                        total=d.get("total", 0),
                     )
-                    self._broadcast(text, [nb.CLEANUP, nb.DISK_GUARD, nb.DISKS])
 
         # 2. S.M.A.R.T. sicaklik ve saglik kontrolu (uykudaki diski uyandirmadan)
         for s in snap.get("smart") or []:
@@ -114,14 +126,8 @@ class HealthWatcher:
             temp_c = s.get("temp_c")
             if isinstance(temp_c, int) and temp_c >= self._temp_warn_c:
                 if self._can_send(f"temp:{dev}"):
-                    text = self._tr.t(
-                        "alert_high_temp",
-                        device=escape_html(dev),
-                        model=model,
-                        temp=temp_c,
-                        limit=self._temp_warn_c,
-                    )
-                    self._broadcast(text)
+                    self._send_alert("alert_high_temp", None, device=escape_html(dev), model=model,
+                                     temp=temp_c, limit=self._temp_warn_c)
 
             reasons: List[str] = []
             if s.get("passed") is False:
@@ -136,13 +142,8 @@ class HealthWatcher:
                     reasons.append(f"{label}={val}")
 
             if reasons and self._can_send(f"smart:{dev}:{'+'.join(reasons)}"):
-                text = self._tr.t(
-                    "alert_smart_fail",
-                    device=escape_html(dev),
-                    model=model,
-                    reason=escape_html(", ".join(reasons)),
-                )
-                self._broadcast(text)
+                self._send_alert("alert_smart_fail", None, device=escape_html(dev), model=model,
+                                 reason=escape_html(", ".join(reasons)))
 
     def _run(self) -> None:
         self._logger.info(

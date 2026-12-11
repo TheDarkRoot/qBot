@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import notify_buttons as nb
+from core.formatters import format_duration
 from core.release_check import TAG_RE, fetch_latest_version, parse_semver
 from core.release_verify import fingerprint, load_allowed_signers
 from handlers.router_parts.base import RouterContext
@@ -76,7 +77,10 @@ class UpdateMixin(RouterContext):
         chat_id = pending.get("chat_id")
         if not isinstance(chat_id, int):
             return
+        with self._tr.for_user(chat_id):
+            self._send_update_report(chat_id, pending, result, qbt_ver)
 
+    def _send_update_report(self, chat_id: int, pending: Dict[str, Any], result: Any, qbt_ver: str) -> None:
         if isinstance(result, dict) and result.get("status") == "rolled_back":
             try:
                 self._send_msg(
@@ -97,9 +101,7 @@ class UpdateMixin(RouterContext):
         started_ts = float(pending.get("started_at") or time.time())
         started_str = str(pending.get("started_str") or "—")
         finished_str = datetime.now().strftime("%d.%m.%Y %H:%M:%S")
-        elapsed_sec = max(1, int(round(time.time() - started_ts)))
-        mins, secs = divmod(elapsed_sec, 60)
-        elapsed_str = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
+        elapsed_str = format_duration(max(1, int(round(time.time() - started_ts))), 2)
 
         text = self._tr.t(
             "update_report_msg",
@@ -221,7 +223,7 @@ class UpdateMixin(RouterContext):
                 self._update_msg(
                     chat_id,
                     msg_id,
-                    self._tr.t("update_failed", current=f"v{escape_html(self._app_version)}", error=escape_html(err or f"Invalid tag: {tag}")),
+                    self._tr.t("update_failed", current=f"v{escape_html(self._app_version)}", error=escape_html(err or self._tr.t("upd_err_invalid_tag", tag=str(tag)))),
                 )
                 return
             self._latest_tag = tag
@@ -234,7 +236,7 @@ class UpdateMixin(RouterContext):
                 self._tr.t(
                     "update_failed",
                     current=f"v{escape_html(self._app_version)}",
-                    error=escape_html(f"Downgrade blocked: {tag} is older than v{self._app_version}"),
+                    error=escape_html(self._tr.t("upd_err_downgrade", tag=str(tag), current=f"v{self._app_version}")),
                 ),
             )
             return
@@ -273,4 +275,4 @@ class UpdateMixin(RouterContext):
             self._send_msg(chat_id, self._tr.t("api_error", error=escape_html(str(exc))))
             return
         if git_mode:
-            threading.Thread(target=self._watch_update_result, args=(int(chat_id),), name="qbot-update-watch", daemon=True).start()
+            threading.Thread(target=self._lang_bound(self._watch_update_result), args=(int(chat_id),), name="qbot-update-watch", daemon=True).start()

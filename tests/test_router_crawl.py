@@ -20,7 +20,7 @@ from unittest import mock
 
 from core.auth import AuthManager
 from core.state import StateStore
-from tests.helpers import bencode, tmpdir, translator
+from tests.helpers import bencode, telegram_html_errors, tmpdir, translator, utf16_len
 
 H1 = "0123456789abcdef0123456789abcdef01234567"
 H2 = "89abcdef0123456789abcdef0123456789abcdef"
@@ -142,11 +142,25 @@ class _NoPopen:
     def terminate(self): pass
 
 
-COMMANDS = ["/start", "/menu", "/help", "/list", "/dl", "/up", "/done", "/stopped", "/errors", "/find ubuntu", "/search", "/categories",
-            "/speed", "/speed dl 2.5", "/turtle", "/schedule", "/rules", "/rss", "/sysinfo", "/traffic", "/outages", "/services", "/opkg",
-            "/oom", "/autotasks", "/digest", "/quiet", "/backup", "/export", "/logs", "/cleanup", "/profiles", "/pins", "/settings",
-            "/lang", "/audit", "/update", "/pauseall", "/resumeall", "/add magnet:?xt=urn:btih:" + H1.upper() + "&dn=New",
-            "magnet:?xt=urn:btih:" + "a" * 40 + "&dn=Pasted+Magnet&tr=udp%3A%2F%2Ft.example%3A80", "/unknowncmd", "hello"]
+def _commands():
+    from handlers import commands as C
+    out = []
+    for c in C.COMMANDS:
+        out.append("/" + c.name)
+        out.extend("/" + a for a in c.aliases)
+    return out
+
+
+COMMANDS = _commands() + ["/speed dl 2.5", "/find ubuntu", "/sysinfo disk", "/logs qbt", "/search ubuntu",
+                          "/add magnet:?xt=urn:btih:" + H1.upper() + "&dn=New", "/rss list",
+                          "magnet:?xt=urn:btih:" + "a" * 40 + "&dn=Pasted+Magnet&tr=udp%3A%2F%2Ft.example%3A80",
+                          "/unknowncmd", "hello"]
+
+
+def _fake_search(query, engines=None, qbt=None, max_results=25, **kw):
+    items = [{"title": f"{query} <{i}> & co", "info_hash": f"{i + 1:040x}", "magnet": f"magnet:?xt=urn:btih:{i + 1:040x}",
+              "size": (i + 1) << 28, "seeders": 50 - i, "leechers": i, "source": "APIBay"} for i in range(12)]
+    return {"results": items, "stats": {"apibay": {"ok": True, "count": 12, "error": ""}}, "elapsed_sec": 0.4}
 
 
 class RouterCrawlTests(unittest.TestCase):
@@ -174,6 +188,8 @@ class RouterCrawlTests(unittest.TestCase):
             mock.patch.object(socket, "create_connection", lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))),
             mock.patch.object(threading.Thread, "start", lambda self: None),
             mock.patch("time.sleep", lambda s: None),
+            # Arama motorlari is parcacigi havuzu kullanir (testte is parcaciklari baslamaz): sahte sonuc
+            mock.patch("handlers.router_parts.tools_panels.search_torrents", _fake_search),
         ]
         for p in self.patches:
             p.start()
@@ -213,6 +229,23 @@ class RouterCrawlTests(unittest.TestCase):
                         found.append((b["callback_data"], m["message_id"]))
         return found
 
+    def _validate_outputs(self, failures: List[str]) -> None:
+        """Her mesaj: Telegram HTML'i gecerli, 4096 sinirinda; her dugme: veri <= 64 bayt, metin bos degil."""
+        for m in self.tg.out:
+            text = m.get("text") or ""
+            if text:
+                for err in telegram_html_errors(text):
+                    failures.append(f"HTML {err}: {text[:80]!r}")
+                if utf16_len(text) > 4096:
+                    failures.append(f"too long ({utf16_len(text)}): {text[:60]!r}")
+            for row in (m.get("markup") or {}).get("inline_keyboard", []):
+                for b in row:
+                    if not str(b.get("text") or "").strip():
+                        failures.append(f"empty button text: {b}")
+                    data = b.get("callback_data")
+                    if data is not None and len(str(data).encode("utf-8")) > 64:
+                        failures.append(f"callback_data > 64 bytes: {data}")
+
     def test_every_command_and_reachable_button(self) -> None:
         failures: List[str] = []
         for text in COMMANDS:
@@ -248,11 +281,27 @@ class RouterCrawlTests(unittest.TestCase):
                 continue
             queue.extend(self._buttons(before))
         failures += self.bg_errors
-        self.assertEqual(failures, [])
+        self._validate_outputs(failures)
+        self.assertEqual(sorted(set(failures)), [])
         self.assertGreater(pressed, 300, "tarama beklenenden az dugmeye basti")
         kinds = {d.split(":")[0] for d in seen}
         for k in ("mn", "hb", "tr", "pa", "sy", "cf", "up", "pc", "sh", "bk", "lg", "cl", "sv", "dk", "ln"):
             self.assertIn(k, kinds)
+
+    def test_every_command_in_every_language(self) -> None:
+        """Her dilde her komut: hata yok, gecerli HTML, Telegram sinirlari icinde."""
+        from core.i18n import SUPPORTED_LANGUAGES
+        failures: List[str] = []
+        for code, _flag, _name in SUPPORTED_LANGUAGES:
+            self.r._tr.set_user_language(ADMIN, code)
+            for text in COMMANDS:
+                try:
+                    self.r.handle_update(self._message(text))
+                except Exception as exc:
+                    failures.append(f"[{code}] {text}: {type(exc).__name__}: {exc}")
+        failures += self.bg_errors
+        self._validate_outputs(failures)
+        self.assertEqual(sorted(set(failures)), [])
 
     def test_read_only_user_cannot_change_anything(self) -> None:
         for text in ("/menu", "/list", "/settings", "/update", "/pauseall"):
