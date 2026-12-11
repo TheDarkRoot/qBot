@@ -10,7 +10,7 @@ import secrets
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core.config import DEFAULT_CONFIG, ConfigError, _deep_merge, _validate_config
@@ -23,7 +23,7 @@ _ENC_ITER = 100_000
 MIN_BACKUP_PASSWORD_LEN = 8
 
 # =============================================================================
-# GIZLI BILGI MASKELEME
+# SECRET MASKING
 # =============================================================================
 
 _SECRET_FIELDS = (
@@ -33,8 +33,8 @@ _SECRET_FIELDS = (
 )
 
 
-def mask_secrets(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
-    """Config kopyasindaki token / sifre / PIN hash degerlerini MASK ile degistir."""
+def mask_secrets(cfg: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """Replace token / password / PIN hash values in a config copy with MASK."""
     out = copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
     count = 0
     for sec, key in _SECRET_FIELDS:
@@ -55,8 +55,8 @@ def has_masked_secrets(cfg: Any) -> bool:
     return MASK in json.dumps(cfg, ensure_ascii=False) if isinstance(cfg, dict) else False
 
 
-def fill_masked_secrets(cfg: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
-    """Maskeli alanlari cihazdaki mevcut config degerleriyle doldur."""
+def fill_masked_secrets(cfg: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """Fill the masked fields with the current config values on this device."""
     out = copy.deepcopy(cfg)
     cur = current if isinstance(current, dict) else {}
     for sec, key in _SECRET_FIELDS:
@@ -78,14 +78,14 @@ def fill_masked_secrets(cfg: Dict[str, Any], current: Dict[str, Any]) -> Dict[st
 
 
 # =============================================================================
-# PAROLAYLA SIFRELEME (yalnizca standart kutuphane)
-#   Anahtar: PBKDF2-HMAC-SHA256 (100k) -> HMAC ile ayri sifreleme/MAC anahtarlari
-#   Sifreleme: HMAC-SHA256 tabanli sayac modu anahtar akisi (PRF-CTR)
-#   Butunluk: encrypt-then-MAC (HMAC-SHA256), cozmeden once dogrulanir
+# PASSWORD ENCRYPTION (standard library only)
+#   Key: PBKDF2-HMAC-SHA256 (100k) -> separate encryption/MAC keys via HMAC
+#   Encryption: HMAC-SHA256 based counter-mode keystream (PRF-CTR)
+#   Integrity: encrypt-then-MAC (HMAC-SHA256), verified before decrypting
 # =============================================================================
 
 
-def _enc_keys(password: str, salt: bytes, iterations: int) -> Tuple[bytes, bytes]:
+def _enc_keys(password: str, salt: bytes, iterations: int) -> tuple[bytes, bytes]:
     master = _derive(password, salt, iterations)
     enc_key = hmac.new(master, b"qbot-backup-enc-v1", hashlib.sha256).digest()
     mac_key = hmac.new(master, b"qbot-backup-mac-v1", hashlib.sha256).digest()
@@ -106,7 +106,7 @@ def _mac_input(iterations: int, salt: bytes, nonce: bytes, ct: bytes) -> bytes:
     return b"|".join([ENCRYPTED_BACKUP_FORMAT.encode(), str(iterations).encode(), salt, nonce, ct])
 
 
-def encrypt_payload(plaintext: bytes, password: str, iterations: int = _ENC_ITER) -> Dict[str, Any]:
+def encrypt_payload(plaintext: bytes, password: str, iterations: int = _ENC_ITER) -> dict[str, Any]:
     salt = secrets.token_bytes(16)
     nonce = secrets.token_bytes(16)
     enc_key, mac_key = _enc_keys(password, salt, iterations)
@@ -123,8 +123,8 @@ def encrypt_payload(plaintext: bytes, password: str, iterations: int = _ENC_ITER
     }
 
 
-def decrypt_payload(doc: Dict[str, Any], password: str) -> bytes:
-    """Parola yanlissa veya dosya bozuksa ValueError firlatir."""
+def decrypt_payload(doc: dict[str, Any], password: str) -> bytes:
+    """Raises ValueError for a wrong password or a corrupted file."""
     try:
         iterations = int(doc["iterations"])
         salt = bytes.fromhex(str(doc["salt"]))
@@ -142,7 +142,7 @@ def decrypt_payload(doc: Dict[str, Any], password: str) -> bytes:
     return _keystream_xor(enc_key, nonce, ct)
 
 
-def _atomic_write_json(path: Path, data: Dict[str, Any], mode: Optional[int] = None) -> None:
+def _atomic_write_json(path: Path, data: dict[str, Any], mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
@@ -163,9 +163,9 @@ def _atomic_write_json(path: Path, data: Dict[str, Any], mode: Optional[int] = N
         raise
 
 
-def _read_bundle(config_path: Path, state_path: Path, app_version: str) -> Dict[str, Any]:
-    cfg_data: Dict[str, Any] = {}
-    state_data: Dict[str, Any] = {}
+def _read_bundle(config_path: Path, state_path: Path, app_version: str) -> dict[str, Any]:
+    cfg_data: dict[str, Any] = {}
+    state_data: dict[str, Any] = {}
     if config_path.is_file():
         cfg_data = json.loads(config_path.read_text(encoding="utf-8"))
     if state_path.is_file():
@@ -186,8 +186,8 @@ def _read_bundle(config_path: Path, state_path: Path, app_version: str) -> Dict[
 
 def build_full_bot_backup(
     config_path: Path, state_path: Path, app_version: str = "2.6.0", masked: bool = True
-) -> Tuple[str, bytes]:
-    """config.json + state.json yedegi. Varsayilan: gizli bilgiler maskeli."""
+) -> tuple[str, bytes]:
+    """Backup of config.json + state.json. Default: secrets masked."""
     bundle = _read_bundle(config_path, state_path, app_version)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
     if masked:
@@ -202,8 +202,8 @@ def build_full_bot_backup(
 
 def build_encrypted_backup(
     config_path: Path, state_path: Path, password: str, app_version: str = "2.6.0"
-) -> Tuple[str, bytes]:
-    """Tum bilgileri iceren tam yedegi parolayla sifrele."""
+) -> tuple[str, bytes]:
+    """Encrypt the full backup (everything included) with a password."""
     if len(password or "") < MIN_BACKUP_PASSWORD_LEN:
         raise ValueError(f"Password must be at least {MIN_BACKUP_PASSWORD_LEN} characters")
     bundle = _read_bundle(config_path, state_path, app_version)
@@ -219,8 +219,8 @@ def build_encrypted_backup(
     return filename, (json.dumps(doc, indent=2) + "\n").encode("utf-8")
 
 
-def decrypt_backup_document(parsed: Dict[str, Any], password: str) -> Dict[str, Any]:
-    """Sifreli yedegi coz ve tam yedek olarak ayristir (ValueError: yanlis parola)."""
+def decrypt_backup_document(parsed: dict[str, Any], password: str) -> dict[str, Any]:
+    """Decrypt an encrypted backup and parse it as a full backup (ValueError: wrong password)."""
     plaintext = decrypt_payload(parsed.get("doc") or {}, password)
     inner = parse_backup_document(plaintext)
     if inner.get("kind") != "bot_full":
@@ -228,7 +228,7 @@ def decrypt_backup_document(parsed: Dict[str, Any], password: str) -> Dict[str, 
     return inner
 
 
-def _extract_torrent_entries(raw: Any) -> List[Dict[str, str]]:
+def _extract_torrent_entries(raw: Any) -> list[dict[str, str]]:
     """Extract normalized torrent records from /export JSON backups."""
     candidates: Any = None
     if isinstance(raw, list):
@@ -242,7 +242,7 @@ def _extract_torrent_entries(raw: Any) -> List[Dict[str, str]]:
     if not isinstance(candidates, list):
         return []
 
-    parsed: List[Dict[str, str]] = []
+    parsed: list[dict[str, str]] = []
     for item in candidates:
         if not isinstance(item, dict):
             continue
@@ -271,7 +271,7 @@ def _extract_torrent_entries(raw: Any) -> List[Dict[str, str]]:
     return parsed
 
 
-def parse_backup_document(content: bytes) -> Dict[str, Any]:
+def parse_backup_document(content: bytes) -> dict[str, Any]:
     """Identify whether uploaded JSON bytes are a full bot backup or a torrent export."""
     try:
         data = json.loads(content.decode("utf-8"))
@@ -315,12 +315,12 @@ def parse_backup_document(content: bytes) -> Dict[str, Any]:
 
 def restore_torrents_from_backup(
     qbt: QBittorrentClient,
-    parsed: Dict[str, Any],
+    parsed: dict[str, Any],
     default_save_path: str = "",
     start_paused: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Import magnet links from a parsed /export backup, skipping already existing hashes."""
-    entries: List[Dict[str, str]] = list(parsed.get("entries") or [])
+    entries: list[dict[str, str]] = list(parsed.get("entries") or [])
     existing_hashes = {
         str(t.get("hash") or "").strip().lower()
         for t in qbt.get_torrents()
@@ -331,7 +331,7 @@ def restore_torrents_from_backup(
     added = 0
     skipped = 0
     failed = 0
-    errors: List[str] = []
+    errors: list[str] = []
 
     for item in entries:
         h = item.get("hash", "").lower()
@@ -383,18 +383,18 @@ def restore_torrents_from_backup(
 
 
 def restore_full_bot_backup(
-    parsed: Dict[str, Any],
+    parsed: dict[str, Any],
     config_path: Path,
     state_path: Path,
-    requester_id: Optional[int] = None,
-) -> Dict[str, Any]:
+    requester_id: int | None = None,
+) -> dict[str, Any]:
     """Validate, then atomically restore config.json (chmod 600) and state.json.
 
-    - Yedekteki config, bot acilisinda kullanilan dogrulamadan gecmezse yazilmaz
-      (bozuk yedek botu acilamaz hale getiremez).
-    - requester_id verilirse ve yedekteki admin_ids icinde yoksa geri yukleme
-      reddedilir (kendini bottan kilitleme korumasi).
-    - Mevcut config.json once config.json.bak olarak saklanir.
+    - The backed-up config is not written unless it passes the start-up validation
+      (a broken backup cannot leave the bot unable to start).
+    - With requester_id, the restore is refused when that id is not in the backup's
+      admin_ids (protection against locking yourself out of the bot).
+    - The current config.json is kept as config.json.bak first.
     """
     cfg = parsed.get("config")
     state = parsed.get("state")
@@ -402,7 +402,7 @@ def restore_full_bot_backup(
         return {"ok": False, "error": "Invalid config object"}
 
     if has_masked_secrets(cfg):
-        current: Dict[str, Any] = {}
+        current: dict[str, Any] = {}
         try:
             if config_path.is_file():
                 loaded = json.loads(config_path.read_text(encoding="utf-8"))

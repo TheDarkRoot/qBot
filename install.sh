@@ -48,7 +48,7 @@ else
 fi
 echo "[1/4] Platform: $PLATFORM -> $INSTALL_DIR"
 
-# 2) Paketler (Python, sertifikalar, git: Telegram'dan guvenli /update icin)
+# 2) Packages (Python, certificates, git: for the safe /update from Telegram)
 msg "[2/4] Installing packages..." "[2/4] Paketler kuruluyor..."
 case "$PLATFORM" in
     entware|openwrt)
@@ -69,7 +69,7 @@ case "$PLATFORM" in
         ;;
 esac
 
-# 3) Kaynak: git ile (en son yayin etiketi), yoksa arsiv
+# 3) Source: via git (latest release tag), otherwise an archive
 msg "[3/4] Downloading qBot..." "[3/4] qBot indiriliyor..."
 mkdir -p "$INSTALL_DIR"
 latest_tag() {
@@ -77,7 +77,7 @@ latest_tag() {
 }
 if command -v git >/dev/null 2>&1; then
     if [ ! -d "$INSTALL_DIR/.git" ]; then
-        # Bos dizine clone; dolu dizini (eski arsiv kurulumu) yerinde git'e cevir: config.json/state.json korunur
+        # Clone into an empty directory; convert a filled one (old archive install) to git in place: config.json/state.json are kept
         git -C "$INSTALL_DIR" init -q
         git -C "$INSTALL_DIR" remote add origin "$REPO_URL.git" 2>/dev/null || git -C "$INSTALL_DIR" remote set-url origin "$REPO_URL.git"
     fi
@@ -101,7 +101,7 @@ else
     rm -f "$TMP_TAR"
 fi
 
-# 4) Servis ve ayarlar
+# 4) Service and settings
 if [ "$PLATFORM" = "entware" ]; then
     cp "$INSTALL_DIR/deploy/S99qbot" /opt/etc/init.d/S99qbot
     chmod +x /opt/etc/init.d/S99qbot

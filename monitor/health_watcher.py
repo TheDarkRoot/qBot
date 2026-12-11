@@ -3,12 +3,13 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Any, Dict, Iterable, List
+from collections.abc import Iterable
+from typing import Any
 
-from core.localize import per_recipient_language, recipients
+from core import notify_buttons as nb
 from core.formatters import fmt_num, format_size, truncate
 from core.i18n import Translator
-from core import notify_buttons as nb
+from core.localize import per_recipient_language, recipients
 from monitor.system_info import collect_system_snapshot
 from telegram.client import TelegramClient, TelegramError, escape_html
 
@@ -22,7 +23,7 @@ class HealthWatcher:
         translator: Translator,
         notify_chat_ids: Iterable[int],
         stop_event: threading.Event,
-        cfg: Dict[str, Any],
+        cfg: dict[str, Any],
         preferred_save_path: str = "",
     ) -> None:
         self._tg = tg
@@ -34,14 +35,14 @@ class HealthWatcher:
         self._lock = threading.RLock()
 
         self._enabled = bool(cfg.get("enabled", False))
-        self._disk_paths: List[str] = list(cfg.get("disk_paths", []))
-        self._smart_devices: List[str] = list(cfg.get("smart_devices", ["auto"]))
+        self._disk_paths: list[str] = list(cfg.get("disk_paths", []))
+        self._smart_devices: list[str] = list(cfg.get("smart_devices", ["auto"]))
         self._interval = max(60, int(cfg.get("check_interval", 300)))
         self._disk_warn_pct = max(50, min(99, int(cfg.get("disk_warn_percent", 90))))
         self._temp_warn_c = max(30, min(85, int(cfg.get("temp_warn_celsius", 50))))
         self._cooldown_sec = max(300, int(cfg.get("alert_cooldown_min", 60)) * 60)
 
-        self._last_alert_at: Dict[str, float] = {}
+        self._last_alert_at: dict[str, float] = {}
         self._thread = threading.Thread(
             target=self._run, name="qbot-health", daemon=True
         )
@@ -58,6 +59,27 @@ class HealthWatcher:
         with self._lock:
             return self._enabled
 
+    def update_config(self, **changes: Any) -> dict[str, Any]:
+        """Apply thresholds live (when changed from Telegram) with the same bounds as at start-up."""
+        with self._lock:
+            if "enabled" in changes:
+                self._enabled = bool(changes["enabled"])
+            if "disk_warn_percent" in changes:
+                self._disk_warn_pct = max(50, min(99, int(changes["disk_warn_percent"])))
+            if "temp_warn_celsius" in changes:
+                self._temp_warn_c = max(30, min(85, int(changes["temp_warn_celsius"])))
+            if "alert_cooldown_min" in changes:
+                self._cooldown_sec = max(300, int(changes["alert_cooldown_min"]) * 60)
+            if "check_interval" in changes:
+                self._interval = max(60, int(changes["check_interval"]))
+            return {
+                "enabled": self._enabled,
+                "check_interval": self._interval,
+                "disk_warn_percent": self._disk_warn_pct,
+                "temp_warn_celsius": self._temp_warn_c,
+                "alert_cooldown_min": self._cooldown_sec // 60,
+            }
+
     def set_enabled(self, state: bool) -> bool:
         with self._lock:
             self._enabled = bool(state)
@@ -73,7 +95,7 @@ class HealthWatcher:
 
     @per_recipient_language
     def _send_alert(self, key: str, items: Any = None, **params: Any) -> None:
-        """Tek anahtarli saglik uyarisi; parametreler ham degerler, bicim alicinin dilinde."""
+        """Single-key health alert; parameters are raw values, formatted in the recipient's language."""
         if "free" in params:
             params["free"] = format_size(params["free"])
         if "total" in params:
@@ -98,7 +120,7 @@ class HealthWatcher:
             skip_standby=True,
         )
 
-        # 1. Disk doluluk kontrolu
+        # 1. Disk usage check
         for d in snap.get("disks") or []:
             if not d.get("exists"):
                 continue
@@ -116,7 +138,7 @@ class HealthWatcher:
                         total=d.get("total", 0),
                     )
 
-        # 2. S.M.A.R.T. sicaklik ve saglik kontrolu (uykudaki diski uyandirmadan)
+        # 2. S.M.A.R.T. temperature and health check (without waking a sleeping disk)
         for s in snap.get("smart") or []:
             if not s.get("smart_supported"):
                 continue
@@ -129,7 +151,7 @@ class HealthWatcher:
                     self._send_alert("alert_high_temp", None, device=escape_html(dev), model=model,
                                      temp=temp_c, limit=self._temp_warn_c)
 
-            reasons: List[str] = []
+            reasons: list[str] = []
             if s.get("passed") is False:
                 reasons.append("SMART FAIL")
             for label, field in (
@@ -153,7 +175,7 @@ class HealthWatcher:
             self._disk_warn_pct,
             self._temp_warn_c,
         )
-        # Ilk acilista sistemi yormamak icin kisa bekleme
+        # Short wait so the first start does not load the system
         self._stop_event.wait(15)
         while not self._stop_event.is_set():
             try:

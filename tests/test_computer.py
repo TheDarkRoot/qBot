@@ -1,4 +1,4 @@
-"""Bilgisayarim (Wake-on-LAN + uzaktan kapat/uyku/yeniden baslat) testleri."""
+"""Tests for My Computer (Wake-on-LAN + remote shutdown/sleep/restart)."""
 
 import json
 import unittest
@@ -56,7 +56,7 @@ class HelperTests(unittest.TestCase):
             "10.8.0.2         0x1         0x2         11:22:33:44:55:66     *        ppp0\n"
         )
         rows = C.read_arp_table(str(arp))
-        self.assertEqual([(x["ip"], x["mac"]) for x in rows], [("192.168.1.10", "AA:BB:CC:DD:EE:FF")])  # bos ve VPN kayitlari elenir
+        self.assertEqual([(x["ip"], x["mac"]) for x in rows], [("192.168.1.10", "AA:BB:CC:DD:EE:FF")])  # empty and VPN entries are dropped
 
     def test_ssh_argv_is_fixed_and_safe(self):
         d = tmpdir()
@@ -105,7 +105,6 @@ class ComputerUITests(unittest.TestCase):
         r = bare_router(cfg_path)
         from core.auth import AuthManager
         r._auth = AuthManager([7], [8])
-        r._ops_handle_callback = r._tools_handle_callback = _NoPanels().handle_callback
         r._computer = C.ComputerManager(cfg or {}, d)
         r._run_bg = lambda fn, *a: fn(*a)
         r._pc_thread = lambda fn, *a: fn(*a)

@@ -5,14 +5,16 @@ import os
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, Optional, Set
+from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
-from core.localize import per_recipient_language, recipients
+from core import notify_buttons as nb
 from core.formatters import fmt_num, format_hours_total, format_size, is_paused_state, safe_category
 from core.i18n import Translator
-from core import notify_buttons as nb
+from core.localize import per_recipient_language, recipients
 from core.state import StateStore
 from telegram.client import TelegramClient, TelegramError, escape_html
 
@@ -31,6 +33,22 @@ def _format_hours_duration(seconds: Any) -> str:
     return format_hours_total(seconds)
 
 
+@dataclass
+class _PollRun:
+    """Per-poll bookkeeping: what changed, and how many messages went out (for pacing)."""
+
+    now: float
+    sent: int = 0
+    seed_dirty: bool = False
+    smart_dirty: bool = False
+
+    def pace(self) -> None:
+        """Leave a short gap between consecutive alerts (Telegram flood limits)."""
+        if self.sent > 0:
+            time.sleep(0.35)
+        self.sent += 1
+
+
 class CompletionNotifier:
     """Background watcher for completion, seed-time target (Auto-Pause), smart Ratio/Stalled rules, and watchdog."""
 
@@ -46,12 +64,12 @@ class CompletionNotifier:
         notify_on_seed_target: bool = True,
         seed_target_hours: float = 150,
         auto_pause_on_seed_target: bool = False,
-        state: Optional[StateStore] = None,
-        watchdog_cfg: Optional[Dict[str, Any]] = None,
-        smart_rules_cfg: Optional[Dict[str, Any]] = None,
-        quiet_check: Optional[Callable[[], bool]] = None,
-        on_seed_target_reached: Optional[Callable[[dict], None]] = None,
-        auto_recover_cfg: Optional[Dict[str, Any]] = None,
+        state: StateStore | None = None,
+        watchdog_cfg: dict[str, Any] | None = None,
+        smart_rules_cfg: dict[str, Any] | None = None,
+        quiet_check: Callable[[], bool] | None = None,
+        on_seed_target_reached: Callable[[dict], None] | None = None,
+        auto_recover_cfg: dict[str, Any] | None = None,
     ) -> None:
         self._qbt = qbt
         self._tg = tg
@@ -72,42 +90,46 @@ class CompletionNotifier:
 
         sr = smart_rules_cfg or {}
         act = str(sr.get("action") or "notify").strip().lower()
-        self._smart_rules: Dict[str, Any] = {
+        self._smart_rules: dict[str, Any] = {
             "enabled": bool(sr.get("enabled", False)),
             "ratio_limit": max(0.0, float(sr.get("ratio_limit", 0.0) or 0.0)),
             "stalled_days": max(0, int(sr.get("stalled_days", 0) or 0)),
             "action": act if act in ("notify", "pause") else "notify",
         }
 
-        self._notified: Set[str] = set()
+        self._notified: set[str] = set()
         self._initialized = False
-        # v2.14.0: "indirildi" bildirimi yalnizca bu surecte GERCEKTEN indirilirken
-        # gorulen (veya bot calisirken yeni eklenen) torrentler icin gonderilir.
-        # Yeniden dogrulama (recheck) ile %100'e cikan torrentler bildirim uretmez.
-        self._seen_downloading: Set[str] = set()
-        self._known_hashes: Set[str] = set()
+        # v2.14.0: the "downloaded" notification is only sent for torrents that were REALLY seen
+        # downloading in this process (or were added while the bot was running).
+        # Torrents that reach 100% through a recheck produce no notification.
+        self._seen_downloading: set[str] = set()
+        self._known_hashes: set[str] = set()
         self._started_at = time.time()
 
         rc = auto_recover_cfg or {}
         self._recover_enabled = bool(rc.get("enabled", False))
         self._recover_wait = max(30, int(rc.get("resume_wait_sec", 90) or 90))
-        self._recover: Dict[str, Dict[str, Any]] = {}
+        self._recover: dict[str, dict[str, Any]] = {}
 
         saved_seed = (
             self._state.get("seed_target_notified", [])
             if self._state is not None
             else []
         )
-        self._seed_notified: Set[str] = (
+        self._seed_notified: set[str] = (
             {str(h) for h in saved_seed if h} if isinstance(saved_seed, list) else set()
         )
+        # Torrents already past the seeding target when this baseline is first taken (fresh install, or
+        # the v2.27.0 upgrade that made the target check work again) are recorded silently: no burst of
+        # notifications and no mass auto-pause. Every torrent that reaches the target later is handled.
+        self._seed_baselined = self._state.get_bool("seed_target_baselined", False) if self._state is not None else False
 
         saved_smart = (
             self._state.get("smart_rule_notified", [])
             if self._state is not None
             else []
         )
-        self._smart_notified: Set[str] = (
+        self._smart_notified: set[str] = (
             {str(h) for h in saved_smart if h} if isinstance(saved_smart, list) else set()
         )
 
@@ -116,7 +138,7 @@ class CompletionNotifier:
             if self._state is not None
             else {}
         )
-        self._auto_pause_map: Dict[str, bool] = (
+        self._auto_pause_map: dict[str, bool] = (
             {str(k): bool(v) for k, v in raw_ap.items() if k}
             if isinstance(raw_ap, dict)
             else {}
@@ -150,13 +172,13 @@ class CompletionNotifier:
         except Exception:
             return False
 
-    # ---- Smart Seed / Olü Torrent Kurallari ----
+    # ---- Smart seeding / dead torrent rules ----
 
-    def get_smart_rules_config(self) -> Dict[str, Any]:
+    def get_smart_rules_config(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._smart_rules)
 
-    def update_smart_rules_config(self, **kwargs: Any) -> Dict[str, Any]:
+    def update_smart_rules_config(self, **kwargs: Any) -> dict[str, Any]:
         with self._lock:
             if "enabled" in kwargs:
                 self._smart_rules["enabled"] = bool(kwargs["enabled"])
@@ -215,7 +237,7 @@ class CompletionNotifier:
     def _broadcast(
         self,
         text: str,
-        reply_markup: Optional[Dict[str, Any]] = None,
+        reply_markup: dict[str, Any] | None = None,
         critical: bool = False,
     ) -> None:
         silent = False if critical else self._is_quiet()
@@ -232,135 +254,130 @@ class CompletionNotifier:
 
     def _poll_once(self) -> None:
         torrents = self._qbt.get_torrents()
-        current_hashes: Set[str] = set()
-        seed_dirty = False
-        smart_dirty = False
-        sent_count = 0
-        now_ts = time.time()
-
         with self._lock:
             notify_complete = self._notify_on_complete
             notify_seed = self._notify_on_seed_target
-            seed_target_sec = self._seed_target_sec
-            seed_target_hours = self._seed_target_hours
+            seed_target = (self._seed_target_sec, self._seed_target_hours)
             smart_cfg = dict(self._smart_rules)
 
+        run = _PollRun(now=time.time())
+        if notify_seed and not self._seed_baselined:
+            self._take_seed_baseline(torrents, seed_target[0], run)
+        current_hashes: set[str] = set()
         for item in torrents:
             t_hash = str(item.get("hash", ""))
             if not t_hash:
                 continue
             current_hashes.add(t_hash)
-            state_str = str(item.get("state", ""))
             completed = self._is_completed(item)
+            self._track_completion(item, t_hash, completed, notify_complete)
+            if completed and notify_seed:
+                self._check_seed_target(item, t_hash, seed_target, run)
+            if smart_cfg["enabled"] and not is_paused_state(str(item.get("state", ""))):
+                self._check_smart_rules(item, t_hash, completed, smart_cfg, run)
+        self._finish_poll(torrents, current_hashes, run)
 
-            is_new = (
-                self._initialized
-                and t_hash not in self._known_hashes
-                and int(item.get("added_on", 0) or 0) >= int(self._started_at) - 60
-            )
-            if not completed and (state_str in self._ACTIVE_DL_STATES or is_new):
+    def _track_completion(self, item: dict[str, Any], t_hash: str, completed: bool, notify: bool) -> None:
+        """Notify once when a torrent that was seen downloading (or added since start-up) completes."""
+        is_new = (
+            self._initialized
+            and t_hash not in self._known_hashes
+            and int(item.get("added_on", 0) or 0) >= int(self._started_at) - 60
+        )
+        if not completed:
+            if str(item.get("state", "")) in self._ACTIVE_DL_STATES or is_new:
                 self._seen_downloading.add(t_hash)
+            self._notified.discard(t_hash)
+            return
+        eligible = t_hash in self._seen_downloading or is_new
+        self._seen_downloading.discard(t_hash)
+        first_time = t_hash not in self._notified
+        self._notified.add(t_hash)
+        if notify and eligible and first_time:
+            self._send_completion_notification(item)
 
-            if completed:
-                eligible = t_hash in self._seen_downloading or is_new
-                self._seen_downloading.discard(t_hash)
-                if notify_complete and eligible and t_hash not in self._notified:
-                    self._notified.add(t_hash)
-                    self._send_completion_notification(item)
-                else:
-                    self._notified.add(t_hash)
-            else:
-                self._notified.discard(t_hash)
+    def _take_seed_baseline(self, torrents: list[dict[str, Any]], target_sec: float, run: _PollRun) -> None:
+        """Mark torrents that are already past the target as handled, once, without notifying."""
+        for item in torrents:
+            t_hash = str(item.get("hash", ""))
+            if t_hash and self._is_completed(item) and int(item.get("seeding_time", 0) or 0) >= target_sec:
+                self._seed_notified.add(t_hash)
+        self._seed_baselined = True
+        run.seed_dirty = True
+        if self._state is not None:
+            self._state.set("seed_target_baselined", True)
+        self._logger.info("Seeding target baseline taken: %d torrent(s) already past the target.", len(self._seed_notified))
 
-                if notify_seed and t_hash not in self._seed_notified:
-                    seeding_time = int(item.get("seeding_time", 0) or 0)
-                    if seeding_time >= seed_target_sec:
-                        auto_paused = False
-                        if self.is_auto_pause_enabled(t_hash) and not is_paused_state(state_str):
-                            try:
-                                self._qbt.pause_torrents(t_hash)
-                                auto_paused = True
-                            except QBittorrentError as exc:
-                                self._logger.warning("Auto-pause failed for %s: %s", t_hash[:12], exc)
+    def _check_seed_target(self, item: dict[str, Any], t_hash: str, target: tuple[float, float], run: _PollRun) -> None:
+        """Seeding target reached: optionally pause the torrent, then notify (once per torrent)."""
+        target_sec, target_hours = target
+        if t_hash in self._seed_notified or int(item.get("seeding_time", 0) or 0) < target_sec:
+            return
+        auto_paused = False
+        if self.is_auto_pause_enabled(t_hash) and not is_paused_state(str(item.get("state", ""))):
+            try:
+                self._qbt.pause_torrents(t_hash)
+                auto_paused = True
+            except QBittorrentError as exc:
+                self._logger.warning("Auto-pause failed for %s: %s", t_hash[:12], exc)
+        run.pace()
+        self._send_seed_target_notification(item, target_hours, auto_paused=auto_paused)
+        self._seed_notified.add(t_hash)
+        run.seed_dirty = True
+        if self._on_seed_target_reached is not None:
+            try:
+                self._on_seed_target_reached(item)
+            except Exception as exc:  # a failing statistics hook must not hide the notification
+                self._logger.warning("Seed target callback failed: %s", exc)
 
-                        if sent_count > 0:
-                            time.sleep(0.35)
-                        self._send_seed_target_notification(item, seed_target_hours, auto_paused=auto_paused)
-                        self._seed_notified.add(t_hash)
-                        seed_dirty = True
-                        sent_count += 1
-                        if self._on_seed_target_reached is not None:
-                            try:
-                                self._on_seed_target_reached(item)
-                            except Exception as exc:  # otomatik duraklatma hatasi bildirimi engellemesin
-                                self._logger.warning("Seed target callback failed: %s", exc)
+    def _check_smart_rules(
+        self, item: dict[str, Any], t_hash: str, completed: bool, cfg: dict[str, Any], run: _PollRun
+    ) -> None:
+        """Smart seeding rules: ratio limit reached, or a dead (stalled) torrent for N days."""
+        ratio = float(item.get("ratio", 0.0) or 0.0)
+        ratio_key = f"r:{t_hash}"
+        if completed and cfg["ratio_limit"] > 0.0 and ratio >= cfg["ratio_limit"] and ratio_key not in self._smart_notified:
+            self._apply_smart_rule(
+                item, t_hash, cfg, run, ratio_key, "smart_rule_reason_ratio",
+                f"{fmt_num(ratio, 2)} ≥ {fmt_num(cfg['ratio_limit'], 2)}",
+            )
+        if cfg["stalled_days"] <= 0:
+            return
+        stall_sec = cfg["stalled_days"] * 86400
+        added_on = int(item.get("added_on", 0) or 0)
+        last_act = int(item.get("last_activity", 0) or 0) or added_on
+        stall_key = f"s:{t_hash}"
+        is_stalled_dead = (
+            int(item.get("dlspeed", 0) or 0) == 0
+            and int(item.get("upspeed", 0) or 0) == 0
+            and added_on > 0
+            and (run.now - added_on) >= stall_sec
+            and (run.now - last_act) >= stall_sec
+        )
+        if is_stalled_dead and stall_key not in self._smart_notified:
+            idle_days = int((run.now - last_act) // 86400)
+            self._apply_smart_rule(item, t_hash, cfg, run, stall_key, "smart_rule_reason_stalled", f"{idle_days}d (0 B/s)")
+        elif not is_stalled_dead and stall_key in self._smart_notified:
+            self._smart_notified.discard(stall_key)
+            run.smart_dirty = True
 
-            # ---- Akilli Seed (Ratio) & Olu/Stalled Torrent Kurallari ----
-            if smart_cfg["enabled"] and not is_paused_state(state_str):
-                ratio_hit = (
-                    completed
-                    and smart_cfg["ratio_limit"] > 0.0
-                    and float(item.get("ratio", 0.0) or 0.0) >= smart_cfg["ratio_limit"]
-                )
-                ratio_key = f"r:{t_hash}"
-                if ratio_hit and ratio_key not in self._smart_notified:
-                    paused_now = False
-                    if smart_cfg["action"] == "pause":
-                        try:
-                            self._qbt.pause_torrents(t_hash)
-                            paused_now = True
-                        except QBittorrentError:
-                            pass
-                    if sent_count > 0:
-                        time.sleep(0.35)
-                    self._send_smart_rule_notification(
-                        item,
-                        reason_key="smart_rule_reason_ratio",
-                        reason_val=f"{fmt_num(float(item.get('ratio', 0.0)), 2)} ≥ {fmt_num(smart_cfg['ratio_limit'], 2)}",
-                        auto_paused=paused_now,
-                    )
-                    self._smart_notified.add(ratio_key)
-                    smart_dirty = True
-                    sent_count += 1
+    def _apply_smart_rule(
+        self, item: dict[str, Any], t_hash: str, cfg: dict[str, Any], run: _PollRun, key: str, reason_key: str, reason_val: str
+    ) -> None:
+        paused_now = False
+        if cfg["action"] == "pause":
+            try:
+                self._qbt.pause_torrents(t_hash)
+                paused_now = True
+            except QBittorrentError:
+                pass
+        run.pace()
+        self._send_smart_rule_notification(item, reason_key=reason_key, reason_val=reason_val, auto_paused=paused_now)
+        self._smart_notified.add(key)
+        run.smart_dirty = True
 
-                if smart_cfg["stalled_days"] > 0:
-                    stall_sec = smart_cfg["stalled_days"] * 86400
-                    dls = int(item.get("dlspeed", 0) or 0)
-                    ups = int(item.get("upspeed", 0) or 0)
-                    added_on = int(item.get("added_on", 0) or 0)
-                    last_act = int(item.get("last_activity", 0) or 0) or added_on
-                    stall_key = f"s:{t_hash}"
-                    is_stalled_dead = (
-                        dls == 0
-                        and ups == 0
-                        and added_on > 0
-                        and (now_ts - added_on) >= stall_sec
-                        and (now_ts - last_act) >= stall_sec
-                    )
-                    if is_stalled_dead and stall_key not in self._smart_notified:
-                        paused_now = False
-                        if smart_cfg["action"] == "pause":
-                            try:
-                                self._qbt.pause_torrents(t_hash)
-                                paused_now = True
-                            except QBittorrentError:
-                                pass
-                        idle_days = int((now_ts - last_act) // 86400)
-                        if sent_count > 0:
-                            time.sleep(0.35)
-                        self._send_smart_rule_notification(
-                            item,
-                            reason_key="smart_rule_reason_stalled",
-                            reason_val=f"{idle_days}d (0 B/s)",
-                            auto_paused=paused_now,
-                        )
-                        self._smart_notified.add(stall_key)
-                        smart_dirty = True
-                        sent_count += 1
-                    elif not is_stalled_dead and stall_key in self._smart_notified:
-                        self._smart_notified.discard(stall_key)
-                        smart_dirty = True
-
+    def _finish_poll(self, torrents: list[dict[str, Any]], current_hashes: set[str], run: _PollRun) -> None:
+        """Forget removed torrents, run auto-recovery and persist what changed."""
         self._notified.intersection_update(current_hashes)
         self._seen_downloading.intersection_update(current_hashes)
         self._known_hashes = current_hashes
@@ -386,9 +403,9 @@ class CompletionNotifier:
             ap_snapshot = dict(self._auto_pause_map)
 
         if self._state is not None:
-            if seed_dirty or len(self._seed_notified) != before_seed_len:
+            if run.seed_dirty or len(self._seed_notified) != before_seed_len:
                 self._state.set("seed_target_notified", sorted(self._seed_notified))
-            if smart_dirty or len(self._smart_notified) != before_smart_len:
+            if run.smart_dirty or len(self._smart_notified) != before_smart_len:
                 self._state.set("smart_rule_notified", sorted(self._smart_notified))
             if ap_dirty:
                 self._state.set("seed_autopause_map", ap_snapshot)
@@ -398,7 +415,7 @@ class CompletionNotifier:
     _ACTIVE_DL_STATES = ("downloading", "forcedDL", "stalledDL", "metaDL", "forcedMetaDL")
     _ERROR_STATES = ("missingFiles", "error")
 
-    # ---- Otomatik Kurtarma (yeniden baslatma sonrasi hatali torrentler) ----
+    # ---- Auto recovery (torrents in error after a restart) ----
 
     @property
     def recover_enabled(self) -> bool:
@@ -423,7 +440,7 @@ class CompletionNotifier:
         return str(item.get("content_path") or item.get("save_path") or "").strip()
 
     def recover_now(self) -> int:
-        """Hatali torrentleri hemen devam ettirmeyi dene (dosyalari yerinde olanlar)."""
+        """Try to resume errored torrents right away (those whose files are in place)."""
         if not self.qbt_is_local():
             return 0
         torrents = self._qbt.get_torrents()
@@ -460,8 +477,8 @@ class CompletionNotifier:
                 e = self._recover.setdefault(h, {"step": 0, "ts": now, "name": name, "missing_since": None, "missing_sent": False})
                 e["name"] = name
                 if not os.path.exists(self._torrent_path(t)):
-                    # Disk henuz baglanmamis olabilir: dosyalar yokken DOGRULAMA YAPMA
-                    # (yapilirsa torrent %0'a duser ve bastan iner).
+                    # The disk may not be mounted yet: NEVER recheck while the files are missing
+                    # (a recheck would drop the torrent to 0% and download it again).
                     e["missing_since"] = e["missing_since"] or now
                     if not e["missing_sent"] and now - e["missing_since"] >= 600:
                         e["missing_sent"] = True
@@ -645,7 +662,7 @@ class CompletionNotifier:
             fails=fails,
             error=escape_html(error[:180]),
         )
-        markup: Optional[Dict[str, Any]] = None
+        markup: dict[str, Any] | None = None
         if has_cmd:
             markup = {
                 "inline_keyboard": [

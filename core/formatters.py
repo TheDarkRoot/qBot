@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import urllib.parse
-from typing import Any, Optional
+from typing import Any
 
 from telegram.client import escape_html
 
-# Bicimlendiriciler cevirmene modul duzeyinde baglanir (main.py / BotRouter). Cevirmen is parcacigi
-# bazinda dil sectigi icin (Translator.using) her mesaj, alicinin dilinde sayi ve birim kullanir.
+# The formatters are bound to the translator at module level (main.py / BotRouter). The translator
+# picks the language per thread (Translator.using), so every message uses the recipient's numbers and units.
 _CTX: dict = {"tr": None}
 
 
@@ -24,15 +24,20 @@ def _loc(key: str, default: str, **kwargs: Any) -> str:
     return str(val)
 
 
+def tr_text(key: str, default: str, **kwargs: Any) -> str:
+    """Module-level access to the translator (`default` when there is none)."""
+    return _loc(key, default, **kwargs)
+
+
 def fmt_num(value: float, digits: int = 1) -> str:
-    """Ondalik ayiriciyi dile gore yaz: 1.5 -> '1,5' (tr, de, fr, ...)."""
+    """Write the decimal separator for the language: 1.5 -> '1,5' (tr, de, fr, ...)."""
     text = f"{float(value):.{max(0, int(digits))}f}"
     sep = _loc("num_decimal", ".")
     return text.replace(".", sep) if sep != "." else text
 
 
 def fmt_pct_sign(value: float, digits: int = 1) -> str:
-    """Yuzde isaretiyle birlikte, dile gore: 42.5 -> '42.5%' (en), '%42,5' (tr), '42,5 %' (fr)."""
+    """Percentage with its sign, per language: 42.5 -> '42.5%' (en), '%42,5' (tr), '42,5 %' (fr)."""
     return _loc("pct_fmt", "{n}%", n=fmt_num(value, digits))
 
 
@@ -63,7 +68,7 @@ def _dur(unit: str, n: object) -> str:
 
 
 def format_duration(seconds: Any, max_parts: int = 2, empty: str = "—", pad: bool = False) -> str:
-    """Sureyi dile gore yaz: 93784 -> '1d 2h' (en) / '1 g 2 sa' (tr). En buyuk birimden baslar."""
+    """Write a duration for the language: 93784 -> '1d 2h' (en) / '1 g 2 sa' (tr). Starts at the largest unit."""
     try:
         sec = int(round(float(seconds or 0)))
     except (TypeError, ValueError):
@@ -82,7 +87,7 @@ def format_duration(seconds: Any, max_parts: int = 2, empty: str = "—", pad: b
 
 
 def fmt_hours(hours: int) -> str:
-    """Saat sayisi (binlik ayiracli): 5123 -> '5,123h' (en) / '5.123 sa' (tr)."""
+    """Number of hours (with thousands separator): 5123 -> '5,123h' (en) / '5.123 sa' (tr)."""
     grouped = f"{int(hours):,}"
     if _loc("num_decimal", ".") == ",":
         grouped = grouped.replace(",", ".")
@@ -90,7 +95,7 @@ def fmt_hours(hours: int) -> str:
 
 
 def format_hours_total(seconds: Any) -> str:
-    """Seed/indirme suresi: 1 gunden uzunsa toplam saat ve parantez icinde gun ('50h 5m (2d 2h)')."""
+    """Seeding/download time: above one day, total hours plus days in brackets ('50h 5m (2d 2h)')."""
     try:
         sec = int(seconds or 0)
     except (TypeError, ValueError):
@@ -130,7 +135,7 @@ def truncate(text: str, max_len: int = 52) -> str:
     return cleaned[: max_len - 1].rstrip() + "…"
 
 
-# qBittorrent durum kodu -> (simge, ceviri anahtari, Ingilizce yedek)
+# qBittorrent state code -> (icon, translation key, English fallback)
 _STATES = {
     "downloading": ("⬇️", "state_downloading", "Downloading"),
     "forcedDL": ("⏬", "state_forcedDL", "Forced download"),
@@ -168,7 +173,7 @@ def is_paused_state(state: str) -> bool:
     return state in ("pausedDL", "pausedUP", "stoppedDL", "stoppedUP")
 
 
-def safe_category(category: Optional[str]) -> str:
+def safe_category(category: str | None) -> str:
     return escape_html(category) if category else "—"
 
 

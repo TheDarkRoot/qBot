@@ -7,12 +7,11 @@ import urllib.request
 from unittest import mock
 
 import core.security as S
-import handlers.router as R
 import handlers.router_parts.updates as UPD
 from api.qbittorrent import QBittorrentError
 from core.auth import AuthManager
 from core.magnet import build_magnet, short_magnet
-from tests.helpers import bare_router, bencode, callback, tmpdir
+from tests.helpers import bare_router, bencode, callback, consume, press, tmpdir
 
 H = "0123456789abcdef0123456789abcdef01234567"
 
@@ -21,11 +20,10 @@ class _NoPanels:
     def __init__(self):
         self.hits = []
 
-    def handle_callback(self, kind, cb_id, chat_id, msg_id, uid, parts, is_admin):
-        if kind in ("up", "us", "pf", "bk", "sv", "op", "om"):
-            self.hits.append(":".join(parts))
-            return True
-        return False
+    def install(self, r):
+        """Replace the button handlers of these kinds with a recording fake."""
+        for kind in ("up", "us", "pf", "bk", "sv", "op", "om"):
+            setattr(r, f"_cb_{kind}", lambda ctx: self.hits.append(":".join(ctx.parts)))
 
 
 def _gate_router():
@@ -35,8 +33,7 @@ def _gate_router():
     r = bare_router(cfg)
     r._auth = AuthManager([7], [8])
     r.stub = _NoPanels()
-    r._ops_handle_callback = r.stub.handle_callback
-    r._tools_handle_callback = lambda *a: False
+    r.stub.install(r)
     r._pin = S.PinGuard("", 5, 3, 15)
     return r, cfg
 
@@ -46,9 +43,9 @@ class PinGateTests(unittest.TestCase):
         r, cfg = _gate_router()
         say = lambda text: r._consume_pending_input(100, 7, 55, text)
         r.handle_update({"callback_query": callback("up:go")})
-        self.assertEqual(r.stub.hits, ["up:go"])  # PIN yokken dogrudan gecer
+        self.assertEqual(r.stub.hits, ["up:go"])  # passes straight through without a PIN
         r.handle_update({"callback_query": callback("up:go", chat_type="supergroup")})
-        self.assertEqual(r.stub.hits, ["up:go"])  # grup sohbeti yok sayilir
+        self.assertEqual(r.stub.hits, ["up:go"])  # group chats are ignored
         r._handle_settings_callback("c", 100, 5, 7, ["cf", "pin", "set"])
         say("12")
         self.assertIn("4–8", r.updates[-1][1])
@@ -60,9 +57,9 @@ class PinGateTests(unittest.TestCase):
         say("0000")
         self.assertIn("Kalan deneme", r.updates[-1][1])
         say("4321")
-        self.assertEqual(r.stub.hits, ["up:go", "up:rbok"])  # dogru PIN sonrasi islem tekrar calisir
+        self.assertEqual(r.stub.hits, ["up:go", "up:rbok"])  # the action runs again after the correct PIN
         r.handle_update({"callback_query": callback("sv:ac:restart:1")})
-        self.assertEqual(r.stub.hits[-1], "sv:ac:restart:1")  # sure icinde tekrar sorulmaz
+        self.assertEqual(r.stub.hits[-1], "sv:ac:restart:1")  # not asked again within the grace period
         r._pin._unlocked_until.clear()
         r.handle_update({"callback_query": callback("op:up")})
         for wrong in ("1", "2", "3"):
@@ -129,7 +126,7 @@ class UpdateTests(unittest.TestCase):
             self.assertIn("nw:up:ck", json.dumps(r.sent_msgs[-1][1]))
             r._state.set("pending_update_report", {"chat_id": 1})
             (d / ".update_result.json").write_text(json.dumps({"status": "failed", "error": "Tag not found"}))
-            with mock.patch.object(R.time, "sleep", lambda s: None):
+            with mock.patch.object(UPD.time, "sleep", lambda s: None):
                 r._watch_update_result(1)
             self.assertIn("Tag not found", r.sent_msgs[-1][0])
             self.assertIsNone(r._state.get("pending_update_report"))
@@ -139,7 +136,6 @@ class NotificationAndMagnetTests(unittest.TestCase):
     def _router(self):
         r = bare_router()
         r._auth = AuthManager([7], [])
-        r._ops_handle_callback = r._tools_handle_callback = _NoPanels().handle_callback
         magnet = build_magnet(H, "My Show", ["udp://t.example:80/announce"])
         r._find_by_short_hash = lambda sh: {"hash": H, "name": "My/Show:1080p", "magnet_uri": magnet}
 
@@ -197,17 +193,17 @@ class PanelTests(unittest.TestCase):
         r._app_version = "2.14.1"
         r._run_bg = lambda fn, *a: fn(*a)
         v = r
-        v._tools_handle_callback("bk", "c", 100, 5, 7, ["bk", "fe"], True)
-        v._tools_consume_input(100, "v26:bk_pw", 5, "my-secret-pass", r._pending_inputs[100]["meta"])
+        press(v, "bk:fe")
+        consume(v, "bk:pw", "my-secret-pass", r._pending_inputs[100]["meta"])
         doc = r._tg.docs[-1]
         self.assertIn("encrypted", doc["filename"])
         self.assertNotIn(b"SECRET_TOKEN", doc["content"])
         r._pending_inputs.clear()
         v.handle_json_backup_document(100, 7, doc["filename"], doc["content"])
         pend = r._pending_inputs[100]
-        v._tools_consume_input(100, "v26:bk_dec", pend["msg_id"], "wrong-pass", pend["meta"])
+        consume(v, "bk:dec", "wrong-pass", pend["meta"], msg_id=pend["msg_id"])
         self.assertIn("Kalan deneme", r.updates[-1][1])
-        v._tools_consume_input(100, "v26:bk_dec", pend["msg_id"], "my-secret-pass", r._pending_inputs[100]["meta"])
+        consume(v, "bk:dec", "my-secret-pass", r._pending_inputs[100]["meta"], msg_id=pend["msg_id"])
         self.assertTrue(r.updates[-1][2]["inline_keyboard"][0][0]["callback_data"].startswith("bk:ib:"))
 
     def test_rss_preview_requires_confirm(self):
@@ -220,7 +216,7 @@ class PanelTests(unittest.TestCase):
             def set_rss_rule(s, n, dfn): saved[n] = dfn
         r = bare_router(); r._qbt = Q()
         v = r
-        v._ops_consume_input(1, "v25:rss_rule", 2, "Dizi | 1080p", {"uid": 7})
+        consume(v, "rs:rule", "Dizi | 1080p", {"uid": 7}, chat_id=1, msg_id=2)
         text, markup = r.updates[-1][1], r.updates[-1][2]
         self.assertIn("Önizlemesi", text)
         self.assertFalse(saved, "onaydan once kaydedilmemeli")
@@ -239,13 +235,13 @@ class PanelTests(unittest.TestCase):
             def test_and_update_credentials(s, verify_ssl=None, **k):
                 if s.fail: raise QBittorrentError("CERTIFICATE_VERIFY_FAILED")
                 s.ssl = verify_ssl; return "5.0"
-        r = bare_router(cfg); r._cfg = json.loads(cfg.read_text()); r._qbt = Q(); r._default_save_path = ""; r._secrets = []
+        r = bare_router(cfg); r._cfg.update(json.loads(cfg.read_text())); r._qbt = Q(); r._default_save_path = ""; r._secrets = []
         v = r
         r._qbt.fail = True
-        v._tools_handle_callback("pf", "c", 1, 2, 7, ["pf", "ssl", "0"], True)
+        press(v, "pf:ssl:0", chat_id=1, msg_id=2)
         self.assertFalse(json.loads(cfg.read_text())["servers"]["profiles"][0]["verify_ssl"])
         r._qbt.fail = False
-        v._tools_handle_callback("pf", "c", 1, 2, 7, ["pf", "ssl", "0"], True)
+        press(v, "pf:ssl:0", chat_id=1, msg_id=2)
         self.assertTrue(json.loads(cfg.read_text())["qbittorrent"]["verify_ssl"])
 
 

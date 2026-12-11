@@ -1,14 +1,14 @@
-"""Router parcalarinin (mixin) ortak alanlari.
+"""Shared fields of the router parts (mixins).
 
-Calisma zamaninda hicbir davranisi yoktur: yalnizca tip denetleyicisine (mypy) BotRouter.__init__
-icinde kurulan ortak alanlarin tiplerini bildirir. Boylece `self._tr`, `self._qbt`, `self._state` ...
-kullanimlari her parcada tipleriyle denetlenir. Baska bir parcada tanimli yardimci metotlar
-(`self._update_msg` gibi) icin `__getattr__` bildirimi Any dondurur.
+Has no runtime behaviour: it only tells the type checker (mypy) the types of the shared fields set up
+in BotRouter.__init__, so uses of `self._tr`, `self._qbt`, `self._state` ... are type-checked in every
+part. For helper methods defined in another part (such as `self._update_msg`), the `__getattr__`
+declaration returns Any.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import logging
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from core.computer import ComputerManager
     from core.i18n import Translator
     from core.security import AuditLog, PinGuard
+    from core.settings_store import SettingsStore
     from core.state import StateStore
     from core.terminal import TerminalManager
     from telegram.client import TelegramClient
@@ -31,21 +32,46 @@ class RouterContext:
         _qbt: QBittorrentClient
         _tr: Translator
         _auth: AuthManager
-        _cfg: Dict[str, Any]
-        _state: Optional[StateStore]
+        _cfg: dict[str, Any]
+        _state: StateStore | None
         _pin: PinGuard
         _audit: AuditLog
         _logger: logging.Logger
-        _lock: Any  # threading.RLock bir fabrika fonksiyonu; tipi platforma gore degisir
+        _lock: Any  # threading.RLock is a factory function; its type depends on the platform
         _shutdown_event: threading.Event
-        _config_path: Optional[Path]
+        _config_path: Path | None
+        _settings: SettingsStore
         _app_version: str
         _github_repo: str
-        _latest_tag: Optional[str]
+        _latest_tag: str | None
         _per_page: int
-        _secrets: List[str]
+        _secrets: list[str]
         _allow_groups: bool
         _computer: ComputerManager
         _terminal: TerminalManager
 
         def __getattr__(self, name: str) -> Any: ...
+
+    # ---- Shared UI helpers (the same look in every part) ----
+
+    def _ack(self, cb_id: str, text: str | None = None, alert: bool = False) -> None:
+        """Answer the button press (stops Telegram's spinner), optionally with a short notice."""
+        self._tg.answer_callback_query(cb_id, text=text, show_alert=alert)
+
+    def _deny(self, cb_id: str) -> None:
+        self._ack(cb_id, self._tr.t("admin_only"), alert=True)
+
+    def _btn(self, icon: str, key: str, data: str, **fmt: Any) -> dict[str, str]:
+        return {"text": f"{icon} {self._tr.t(key, **fmt)}", "callback_data": data}
+
+    def _btn_back(self, data: str) -> dict[str, str]:
+        return self._btn("⬅️", "btn_back", data)
+
+    def _btn_home(self) -> dict[str, str]:
+        return self._btn("🏠", "btn_menu", "mn:home")
+
+    def _btn_cancel(self, data: str) -> dict[str, str]:
+        return self._btn("❌", "btn_cancel", data)
+
+    def _btn_refresh(self, data: str) -> dict[str, str]:
+        return self._btn("🔄", "btn_refresh", data)

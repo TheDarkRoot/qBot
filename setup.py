@@ -1,15 +1,15 @@
-"""qBot otonom kurulum sihirbazi (v2.19.0).
+"""qBot autonomous setup wizard (v2.19.0).
 
-Kullanicidan istenen tek sey bot token'idir (ve gerekirse qBittorrent parolasi).
-Geri kalan her sey algilanir:
-  - Admin ID ve dil: Telegram'da baglantiya dokunup /start gonderilince yakalanir
-  - qBittorrent: qBittorrent.conf'tan URL / kullanici / indirme klasoru; kayitli ya da eski varsayilan parola denenir
-  - Watchdog: /opt/etc/init.d/S??qbittorrent ya da systemd servisi
-  - Koruma paketi (tek soru): Watchdog, Otomatik Kurtarma, Disk Korumasi, RAM uyarisi,
-    indirme diski ayri bir diskse qBittorrent icin "diskin baglanmasini bekle" yamasi
+The only thing asked from the user is the bot token (and the qBittorrent password if needed).
+Everything else is detected:
+  - Admin ID and language: captured when the link is tapped in Telegram and /start is sent
+  - qBittorrent: URL / user / download folder from qBittorrent.conf; the saved or the old default password is tried
+  - Watchdog: /opt/etc/init.d/S??qbittorrent or the systemd service
+  - Protection pack (one question): Watchdog, Auto Recovery, Disk Guard, RAM alert and, when the
+    download disk is a separate disk, a "wait for the disk to be mounted" patch for qBittorrent
 
-Ortam degiskenleri (tamamen gozetimsiz kurulum icin):
-  QBOT_TOKEN, QBOT_QBT_PASS, QBOT_PROTECT (e/h), QBOT_ADMIN_ID
+Environment variables (for a fully unattended install):
+  QBOT_TOKEN, QBOT_QBT_PASS, QBOT_PROTECT (y/n), QBOT_ADMIN_ID
 """
 
 from __future__ import annotations
@@ -25,8 +25,9 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 try:
     import getpass
@@ -42,8 +43,9 @@ from core.config import DEFAULT_CONFIG, _deep_merge  # noqa: E402
 from core.i18n import is_supported_language  # noqa: E402
 from telegram.client import TelegramClient, TelegramError  # noqa: E402
 
+
 def _app_version() -> str:
-    """Surum tek yerde (main.py APP_VERSION) tutulur; guncelleyici de oradan okur."""
+    """The version lives in one place (main.py APP_VERSION); the updater reads it from there too."""
     try:
         found = re.search(r'^APP_VERSION = "([0-9.]+)"', (BASE_DIR / "main.py").read_text(encoding="utf-8"), re.M)
     except OSError:
@@ -69,12 +71,12 @@ _EXTERNAL_MOUNT_PREFIXES = ("/tmp/mnt/", "/mnt/", "/media/", "/run/media/", "/sr
 
 
 # ---------------------------------------------------------------------------
-# Kucuk yardimcilar
+# Small helpers
 # ---------------------------------------------------------------------------
 
-# Kurulum sihirbazinin konsol metinleri (English / Turkce). Dil: QBOT_LANG=en|tr; yoksa
-# LANG/LC_ALL "tr" ile basliyorsa Turkce, degilse etkilesimli oturumda sorulur (varsayilan English).
-_MSG: Dict[str, Tuple[str, str]] = {
+# Console texts of the setup wizard (English / Turkish). Language: QBOT_LANG=en|tr; otherwise
+# Turkish when LANG/LC_ALL starts with "tr", else asked in an interactive session (default English).
+_MSG: dict[str, tuple[str, str]] = {
     "title": ("qBot v{version} - Setup", "qBot v{version} - Otomatik Kurulum"),
     "s1": ("[1/4] Telegram", "[1/4] Telegram"),
     "s2": ("[2/4] Administrator", "[2/4] Yönetici"),
@@ -131,11 +133,11 @@ _MSG: Dict[str, Tuple[str, str]] = {
     "cancelled": ("Setup cancelled.", "Kurulum iptal edildi."),
     "ask_lang": ("Language / Dil:  1) English   2) Türkçe  [1]", "Language / Dil:  1) English   2) Türkçe  [1]"),
 }
-_UI: Dict[str, str] = {"lang": "en"}
+_UI: dict[str, str] = {"lang": "en"}
 
 
-def detect_console_language(env: Optional[Dict[str, str]] = None) -> str:
-    """QBOT_LANG, yoksa LANG/LC_ALL/LC_MESSAGES'tan 'tr' ya da 'en'; belirsizse ''."""
+def detect_console_language(env: dict[str, str] | None = None) -> str:
+    """'tr' or 'en' from QBOT_LANG, else from LANG/LC_ALL/LC_MESSAGES; '' when undecided."""
     e = os.environ if env is None else env
     explicit = str(e.get("QBOT_LANG") or "").strip().lower()
     if explicit in ("tr", "en"):
@@ -182,7 +184,7 @@ def _prompt_secret(label: str) -> str:
     if getpass is not None:
         try:
             return getpass.getpass(f"{label}: ").strip()
-        except Exception:  # noqa: S110 - gizli giris desteklenmiyorsa duz input()'a dusulur
+        except Exception:  # noqa: S110 - falls back to plain input() when hidden input is not supported
             pass
     try:
         return input(f"{label}: ").strip()
@@ -207,18 +209,18 @@ def _tcp_open(host: str, port: int, timeout: float = 0.5) -> bool:
         return False
 
 
-def map_language(code: Optional[str]) -> str:
-    """Telegram language_code (orn. 'tr', 'pt-br', 'en-US') -> desteklenen dil ya da ''."""
+def map_language(code: str | None) -> str:
+    """Telegram language_code (e.g. 'tr', 'pt-br', 'en-US') -> a supported language or ''."""
     base = str(code or "").strip().lower().replace("_", "-").split("-")[0]
     return base if base and is_supported_language(base) else ""
 
 
 # ---------------------------------------------------------------------------
-# qBittorrent algilama
+# qBittorrent detection
 # ---------------------------------------------------------------------------
 
-def parse_qbt_conf(text: str) -> Dict[str, Any]:
-    info: Dict[str, Any] = {}
+def parse_qbt_conf(text: str) -> dict[str, Any]:
+    info: dict[str, Any] = {}
     port_m = re.search(r"(?im)^WebUI\\Port\s*=\s*(\d+)", text)
     user_m = re.search(r"(?im)^WebUI\\Username\s*=\s*(.+)$", text)
     https_m = re.search(r"(?im)^WebUI\\HTTPS\\Enabled\s*=\s*(true|1)\s*$", text)
@@ -232,8 +234,8 @@ def parse_qbt_conf(text: str) -> Dict[str, Any]:
     return info
 
 
-def discover_qbt(candidates: Sequence[Path] = _QBT_CONF_CANDIDATES) -> Dict[str, Any]:
-    info: Dict[str, Any] = {"url": "", "username": "admin", "save_path": "", "conf": ""}
+def discover_qbt(candidates: Sequence[Path] = _QBT_CONF_CANDIDATES) -> dict[str, Any]:
+    info: dict[str, Any] = {"url": "", "username": "admin", "save_path": "", "conf": ""}
     for conf in candidates:
         try:
             if conf.is_file():
@@ -253,7 +255,7 @@ def discover_qbt(candidates: Sequence[Path] = _QBT_CONF_CANDIDATES) -> Dict[str,
     return info
 
 
-def find_qbt_init_script(init_dir: Path = _INIT_DIR) -> Optional[Path]:
+def find_qbt_init_script(init_dir: Path = _INIT_DIR) -> Path | None:
     try:
         matches = sorted(p for p in init_dir.iterdir() if p.is_file() and "qbit" in p.name.lower())
     except OSError:
@@ -279,9 +281,9 @@ def discover_watchdog_command() -> str:
     return ""
 
 
-def try_qbt_login(url: str, username: str, passwords: Sequence[str]) -> Tuple[str, Optional[str], str, str]:
-    """(durum: ok|auth|down, calisan_parola, surum, kayit_klasoru)."""
-    seen: List[str] = []
+def try_qbt_login(url: str, username: str, passwords: Sequence[str]) -> tuple[str, str | None, str, str]:
+    """(status: ok|auth|down, working_password, version, save_folder)."""
+    seen: list[str] = []
     for pw in passwords:
         if pw in seen or pw is None:
             continue
@@ -303,10 +305,10 @@ def try_qbt_login(url: str, username: str, passwords: Sequence[str]) -> Tuple[st
 
 
 # ---------------------------------------------------------------------------
-# Disk bekleme yamasi (indirme diski router acilisinda gec baglaniyorsa)
+# Disk wait patch (when the download disk is mounted late while the router boots)
 # ---------------------------------------------------------------------------
 
-def _mount_points(mounts_text: str) -> List[Tuple[str, str]]:
+def _mount_points(mounts_text: str) -> list[tuple[str, str]]:
     out = []
     for line in mounts_text.splitlines():
         cols = line.split()
@@ -315,8 +317,8 @@ def _mount_points(mounts_text: str) -> List[Tuple[str, str]]:
     return out
 
 
-def mount_for(path: str, mounts_text: str) -> Tuple[str, str]:
-    """path'i iceren en uzun baglama noktasi: (aygit, baglama_noktasi)."""
+def mount_for(path: str, mounts_text: str) -> tuple[str, str]:
+    """The longest mount point containing path: (device, mount_point)."""
     best = ("", "/")
     norm = os.path.normpath(path or "/")
     for dev, mnt in _mount_points(mounts_text):
@@ -327,7 +329,7 @@ def mount_for(path: str, mounts_text: str) -> Tuple[str, str]:
 
 
 def plan_wait_mount(save_path: str, mounts_text: str) -> str:
-    """Yama gerekiyorsa beklenecek baglama noktasini, gerekmiyorsa '' dondur."""
+    """The mount point to wait for when the patch is needed, otherwise ''."""
     if not save_path:
         return ""
     dev, mnt = mount_for(save_path, mounts_text)
@@ -335,12 +337,12 @@ def plan_wait_mount(save_path: str, mounts_text: str) -> str:
         return ""
     opt_dev, _ = mount_for("/opt", mounts_text)
     if opt_dev and dev == opt_dev:
-        return ""  # qBittorrent ile ayni disk: zaten birlikte gelir
+        return ""  # same disk as qBittorrent: it comes up together anyway
     return mnt
 
 
-def patch_init_script(text: str, mount: str, max_wait: int = 120) -> Optional[str]:
-    """Entware init betigine bekleme blogu ekle; zaten varsa ya da uygun degilse None."""
+def patch_init_script(text: str, mount: str, max_wait: int = 120) -> str | None:
+    """Add a wait block to the Entware init script; None when it is already there or not applicable."""
     if WAIT_MARKER in text or not mount:
         return None
     lines = text.splitlines(keepends=True)
@@ -360,7 +362,7 @@ def patch_init_script(text: str, mount: str, max_wait: int = 120) -> Optional[st
 
 
 def apply_wait_mount(save_path: str) -> str:
-    """Gerekirse qBittorrent init betigini yamala. Sonucu aciklayan kisa metin dondurur."""
+    """Patch the qBittorrent init script if needed. Returns a short text describing the result."""
     try:
         mounts = Path("/proc/mounts").read_text(encoding="utf-8", errors="ignore")
     except OSError:
@@ -379,19 +381,19 @@ def apply_wait_mount(save_path: str) -> str:
     if not backup.exists():
         shutil.copy2(script, backup)
     script.write_text(new, encoding="utf-8")
-    os.chmod(script, 0o755)  # noqa: S103 - init betigi calistirilabilir olmali
+    os.chmod(script, 0o755)  # noqa: S103 - the init script must stay executable
     return f"patched:{mount}"
 
 
 # ---------------------------------------------------------------------------
-# Telegram: token ve admin yakalama
+# Telegram: token and admin capture
 # ---------------------------------------------------------------------------
 
-def capture_admin(tg: TelegramClient, bot_username: str, code: str, timeout_sec: int = 300) -> Optional[Dict[str, Any]]:
-    """Kurulum baglantisiyla gelen /start'i yakala: {'id', 'name', 'lang'}."""
+def capture_admin(tg: TelegramClient, bot_username: str, code: str, timeout_sec: int = 300) -> dict[str, Any] | None:
+    """Capture the /start sent through the setup link: {'id', 'name', 'lang'}."""
     print(f"\n  {_m('open_link')}\n\n      https://t.me/{bot_username}?start={code}\n")
     print("  " + _m("or_start", bot=bot_username, mins=timeout_sec // 60))
-    offset: Optional[int] = None
+    offset: int | None = None
     try:
         old = tg.get_updates(timeout=0)
         if old:
@@ -416,7 +418,7 @@ def capture_admin(tg: TelegramClient, bot_username: str, code: str, timeout_sec:
             if text in (f"/start {code}", "/start") or text.startswith(f"/start@{bot_username}"):
                 name = str(frm.get("first_name") or frm.get("username") or frm["id"])
                 return {"id": int(frm["id"]), "name": name, "lang": map_language(frm.get("language_code"))}
-    # yakalanan guncellemeler bot acilinca tekrar islenmesin
+    # the captured updates must not be processed again when the bot starts
     if offset is not None:
         try:
             tg.get_updates(offset=offset, timeout=0)
@@ -425,7 +427,7 @@ def capture_admin(tg: TelegramClient, bot_username: str, code: str, timeout_sec:
     return None
 
 
-def step_telegram(cfg: Dict[str, Any], token_arg: str) -> Tuple[TelegramClient, str, str]:
+def step_telegram(cfg: dict[str, Any], token_arg: str) -> tuple[TelegramClient, str, str]:
     print("\n" + _m("s1"))
     existing = str(cfg["telegram"].get("bot_token") or "").strip()
     candidate = (token_arg or os.environ.get("QBOT_TOKEN", "")).strip()
@@ -452,8 +454,8 @@ def step_telegram(cfg: Dict[str, Any], token_arg: str) -> Tuple[TelegramClient, 
     raise SystemExit(_m("token_fail"))
 
 
-def step_admin(cfg: Dict[str, Any], tg: TelegramClient, username: str) -> Tuple[List[int], str, str]:
-    """(admin_ids, dil, ad)."""
+def step_admin(cfg: dict[str, Any], tg: TelegramClient, username: str) -> tuple[list[int], str, str]:
+    """(admin_ids, language, name)."""
     print("\n" + _m("s2"))
     existing = [int(x) for x in cfg["telegram"].get("admin_ids", []) if isinstance(x, int) and x != 123456789]
     if existing:
@@ -475,7 +477,7 @@ def step_admin(cfg: Dict[str, Any], tg: TelegramClient, username: str) -> Tuple[
         print(_m("digits"))
 
 
-def step_qbittorrent(cfg: Dict[str, Any]) -> Dict[str, Any]:
+def step_qbittorrent(cfg: dict[str, Any]) -> dict[str, Any]:
     print("\n" + _m("s3"))
     q = cfg["qbittorrent"]
     det = discover_qbt()
@@ -508,8 +510,8 @@ def step_qbittorrent(cfg: Dict[str, Any]) -> Dict[str, Any]:
             "version": ver, "verify_ssl": not url.startswith("https://127.0.0.1")}
 
 
-def protection_pack(cfg: Dict[str, Any], save_path: str, wd_cmd: str) -> List[str]:
-    """Onerilen korumalari ac; acilanlarin listesini dondur."""
+def protection_pack(cfg: dict[str, Any], save_path: str, wd_cmd: str) -> list[str]:
+    """Enable the recommended protections; return the list of what was enabled."""
     enabled = []
     if wd_cmd:
         cfg["watchdog"]["enabled"] = True
@@ -529,7 +531,7 @@ def protection_pack(cfg: Dict[str, Any], save_path: str, wd_cmd: str) -> List[st
     return enabled
 
 
-def step_protection(cfg: Dict[str, Any], save_path: str, wd_cmd: str) -> Tuple[List[str], str]:
+def step_protection(cfg: dict[str, Any], save_path: str, wd_cmd: str) -> tuple[list[str], str]:
     print("\n" + _m("s4"))
     print(_m("prot_desc"))
     env = os.environ.get("QBOT_PROTECT", "")
@@ -551,10 +553,10 @@ def step_protection(cfg: Dict[str, Any], save_path: str, wd_cmd: str) -> Tuple[L
 
 
 # ---------------------------------------------------------------------------
-# Kayit
+# Save
 # ---------------------------------------------------------------------------
 
-def load_config(cfg_path: Path) -> Dict[str, Any]:
+def load_config(cfg_path: Path) -> dict[str, Any]:
     if cfg_path.exists():
         try:
             raw = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -565,7 +567,7 @@ def load_config(cfg_path: Path) -> Dict[str, Any]:
     return copy.deepcopy(DEFAULT_CONFIG)
 
 
-def save_json_atomic(path: Path, data: Dict[str, Any]) -> None:
+def save_json_atomic(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with tmp.open("w", encoding="utf-8") as fh:
@@ -577,8 +579,8 @@ def save_json_atomic(path: Path, data: Dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def write_state(state_path: Path, lang: str, report: Dict[str, Any]) -> None:
-    state: Dict[str, Any] = {}
+def write_state(state_path: Path, lang: str, report: dict[str, Any]) -> None:
+    state: dict[str, Any] = {}
     if state_path.exists():
         try:
             loaded = json.loads(state_path.read_text(encoding="utf-8"))

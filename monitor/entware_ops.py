@@ -8,7 +8,7 @@ import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 _LOGGER = logging.getLogger("qbot.entware")
 
@@ -21,7 +21,7 @@ _SMARTCTL_CANDIDATES = ("/opt/sbin/smartctl", "/opt/bin/smartctl", "/usr/sbin/sm
 _HDPARM_CANDIDATES = ("/opt/sbin/hdparm", "/opt/bin/hdparm", "/sbin/hdparm", "/usr/sbin/hdparm")
 
 
-def _find_binary(candidates: Tuple[str, ...], name: str) -> Optional[str]:
+def _find_binary(candidates: tuple[str, ...], name: str) -> str | None:
     for path in candidates:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
@@ -29,7 +29,7 @@ def _find_binary(candidates: Tuple[str, ...], name: str) -> Optional[str]:
 
 
 # =============================================================================
-# 1. ENTWARE SERVIS YONETICISI (/opt/etc/init.d/S*)
+# 1. ENTWARE SERVICE MANAGER (/opt/etc/init.d/S*)
 # =============================================================================
 
 def _detect_status_subcmd(script_path: Path) -> str:
@@ -54,12 +54,12 @@ def _parse_service_running(returncode: int, output: str) -> str:
     return "running" if returncode == 0 else "stopped"
 
 
-def list_entware_services(init_dir: Path = _INIT_DIR) -> List[Dict[str, str]]:
+def list_entware_services(init_dir: Path = _INIT_DIR) -> list[dict[str, str]]:
     """List /opt/etc/init.d/S* services and probe their live status."""
     if not init_dir.is_dir():
         return []
 
-    services: List[Dict[str, str]] = []
+    services: list[dict[str, str]] = []
     entries = sorted(
         p for p in init_dir.iterdir()
         if p.is_file() and _SERVICE_NAME_RE.match(p.name)
@@ -96,7 +96,7 @@ def list_entware_services(init_dir: Path = _INIT_DIR) -> List[Dict[str, str]]:
 
 def control_entware_service(
     service_name: str, action: str, init_dir: Path = _INIT_DIR
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Start, stop, or restart a validated Entware init.d service."""
     if action not in ("start", "stop", "restart"):
         return False, f"Invalid action: {action}"
@@ -107,7 +107,7 @@ def control_entware_service(
     if not script.is_file():
         return False, f"Service not found: {service_name}"
 
-    # Botun kendi servisi yeniden baslatiliyorsa Telegram cevabinin gitmesi icin arka planda gecikmeli calistir
+    # When the bot restarts its own service, run it delayed in the background so the Telegram reply still goes out
     if service_name == "S99qbot" and action in ("restart", "stop"):
         try:
             subprocess.Popen(
@@ -138,11 +138,11 @@ def control_entware_service(
 
 
 # =============================================================================
-# 2. ENTWARE OPKG PAKET GUNCELLEME DENETIMI VE RAPORLU YUKSELTME
+# 2. ENTWARE OPKG PACKAGE UPDATE CHECK AND UPGRADE WITH REPORT
 # =============================================================================
 
-def _parse_opkg_installed(opkg_bin: str) -> Dict[str, str]:
-    installed: Dict[str, str] = {}
+def _parse_opkg_installed(opkg_bin: str) -> dict[str, str]:
+    installed: dict[str, str] = {}
     try:
         proc = subprocess.run(
             [opkg_bin, "list-installed"],
@@ -160,7 +160,7 @@ def _parse_opkg_installed(opkg_bin: str) -> Dict[str, str]:
     return installed
 
 
-def check_opkg_updates() -> Dict[str, Any]:
+def check_opkg_updates() -> dict[str, Any]:
     """Run 'opkg update' and 'opkg list-upgradable', returning available package updates."""
     opkg_bin = _find_binary(_OPKG_CANDIDATES, "opkg")
     if not opkg_bin:
@@ -188,7 +188,7 @@ def check_opkg_updates() -> Dict[str, Any]:
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"supported": True, "ok": False, "error": str(exc)[:200], "packages": []}
 
-    packages: List[Dict[str, str]] = []
+    packages: list[dict[str, str]] = []
     for line in lst.stdout.splitlines():
         cleaned = line.strip()
         if not cleaned or " - " not in cleaned:
@@ -212,7 +212,7 @@ def check_opkg_updates() -> Dict[str, Any]:
     }
 
 
-def run_opkg_upgrade(expected_packages: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+def run_opkg_upgrade(expected_packages: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """Run 'opkg upgrade' and report upgraded packages with old -> new versions."""
     opkg_bin = _find_binary(_OPKG_CANDIDATES, "opkg")
     if not opkg_bin:
@@ -246,8 +246,8 @@ def run_opkg_upgrade(expected_packages: Optional[List[Dict[str, str]]] = None) -
     duration_sec = int(round(time.monotonic() - started))
     installed_after = _parse_opkg_installed(opkg_bin)
 
-    upgraded: List[Dict[str, str]] = []
-    remaining: List[Dict[str, str]] = []
+    upgraded: list[dict[str, str]] = []
+    remaining: list[dict[str, str]] = []
     for pkg in before_list:
         name = pkg["name"]
         old_ver = pkg["old"]
@@ -274,12 +274,12 @@ def run_opkg_upgrade(expected_packages: Optional[List[Dict[str, str]]] = None) -
 
 
 # =============================================================================
-# 3. S.M.A.R.T. KISA TESTI (DETAYLI RAPOR) VE DISK UYUTMA
+# 3. S.M.A.R.T. SHORT TEST (DETAILED REPORT) AND DISK STANDBY
 # =============================================================================
 
 def _run_smartctl(
-    device: str, args: List[str], force_sat: bool = False, timeout: int = 20
-) -> Tuple[Optional[subprocess.CompletedProcess[str]], bool, str]:
+    device: str, args: list[str], force_sat: bool = False, timeout: int = 20
+) -> tuple[subprocess.CompletedProcess[str] | None, bool, str]:
     smartctl = _find_binary(_SMARTCTL_CANDIDATES, "smartctl")
     if not smartctl:
         return None, False, "smartctl is not installed"
@@ -287,7 +287,7 @@ def _run_smartctl(
         return None, False, f"Invalid device path: {device}"
 
     cmd_modes = [True] if force_sat else [False, True]
-    last_proc: Optional[subprocess.CompletedProcess[str]] = None
+    last_proc: subprocess.CompletedProcess[str] | None = None
     for use_sat in cmd_modes:
         cmd = [smartctl] + (["-d", "sat"] if use_sat else []) + args + [device]
         try:
@@ -305,7 +305,7 @@ def _run_smartctl(
     return last_proc, True, ""
 
 
-def start_smart_short_test(device: str) -> Dict[str, Any]:
+def start_smart_short_test(device: str) -> dict[str, Any]:
     """Start a S.M.A.R.T. short self-test and return start time & estimated wait duration."""
     started_ts = time.time()
     proc, used_sat, err = _run_smartctl(device, ["-t", "short"], timeout=20)
@@ -348,7 +348,7 @@ def start_smart_short_test(device: str) -> Dict[str, Any]:
     }
 
 
-def _extract_attr_raw(text: str, attr_ids: Tuple[int, ...]) -> Optional[int]:
+def _extract_attr_raw(text: str, attr_ids: tuple[int, ...]) -> int | None:
     for line in text.splitlines():
         parts = line.split()
         if len(parts) >= 10 and parts[0].isdigit() and int(parts[0]) in attr_ids:
@@ -359,7 +359,7 @@ def _extract_attr_raw(text: str, attr_ids: Tuple[int, ...]) -> Optional[int]:
     return None
 
 
-def get_smart_test_snapshot(device: str, use_sat: bool = False) -> Dict[str, Any]:
+def get_smart_test_snapshot(device: str, use_sat: bool = False) -> dict[str, Any]:
     """Read S.M.A.R.T. info, health, attributes, and latest self-test log entry."""
     proc, sat_flag, err = _run_smartctl(device, ["-i", "-H", "-A", "-l", "selftest"], force_sat=use_sat, timeout=20)
     if err or proc is None:
@@ -387,7 +387,7 @@ def get_smart_test_snapshot(device: str, use_sat: bool = False) -> Dict[str, Any
         health = "FAILED"
 
     in_progress = "self-test routine in progress" in low or "in progress" in low.split("self-test execution status")[-1][:160]
-    rem_pct: Optional[int] = None
+    rem_pct: int | None = None
     m_rem = re.search(r"(\d+)%\s+of test remaining", low)
     if m_rem:
         rem_pct = int(m_rem.group(1))
@@ -398,7 +398,7 @@ def get_smart_test_snapshot(device: str, use_sat: bool = False) -> Dict[str, Any
     latest_hours = "—"
     latest_lba = "—"
 
-    # Ornek: # 1  Short offline       Completed without error       00%      5123         -
+    # Example: # 1  Short offline       Completed without error       00%      5123         -
     m_log = re.search(
         r"(?m)^#\s*1\s+(.+?)\s{2,}(.+?)\s{2,}(\d+%)\s+(\d+)\s+(\S+)",
         out,
@@ -441,7 +441,7 @@ def get_smart_test_snapshot(device: str, use_sat: bool = False) -> Dict[str, Any
     }
 
 
-def standby_disk(device: str) -> Tuple[bool, str, str]:
+def standby_disk(device: str) -> tuple[bool, str, str]:
     """Put a physical disk into standby (spindown) using hdparm or smartctl."""
     if not _DEVICE_RE.match(device or ""):
         return False, f"Invalid device path: {device}", ""

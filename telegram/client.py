@@ -9,12 +9,13 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from collections.abc import Callable
+from typing import Any
 
-# Telegram sinirlari (UTF-16 kod birimi): mesaj metni 4096, belge aciklamasi 1024.
+# Telegram limits (UTF-16 code units): message text 4096, document caption 1024.
 MESSAGE_LIMIT = 4096
 CAPTION_LIMIT = 1024
-# Tekrarlanmasi guvenli (ayni sonucu veren) cagrilar: ag hatasi / 5xx'te bir kez daha denenir.
+# Calls that are safe to repeat (same result): retried once after a network error / 5xx.
 _IDEMPOTENT = frozenset({
     "editMessageText", "editMessageReplyMarkup", "deleteMessage", "setMyCommands", "getFile", "getMe",
 })
@@ -33,7 +34,7 @@ class TelegramAPIError(TelegramError):
         self,
         description: str,
         error_code: int = 0,
-        retry_after: Optional[int] = None,
+        retry_after: int | None = None,
     ) -> None:
         super().__init__(f"Telegram API error {error_code}: {description}")
         self.error_code = error_code
@@ -61,17 +62,17 @@ def _u16len(text: str) -> int:
 
 
 def truncate_html(text: str, limit: int = MESSAGE_LIMIT, suffix: str = "\n…") -> str:
-    """HTML'i bozmadan kisalt: etiket/varlik ortasindan kesmez, acik kalan etiketleri kapatir.
+    """Shorten HTML without breaking it: never cuts inside a tag/entity and closes tags left open.
 
-    Uzunluk UTF-16 kod birimiyle (Telegram'in saydigi gibi) ve ham metin uzerinden olculur;
-    bu, Telegram'in etiketsiz saydigi uzunluktan her zaman buyuk ya da esittir (guvenli taraf).
+    The length is measured in UTF-16 code units (as Telegram counts) on the raw text; that is always
+    greater than or equal to the tag-free length Telegram counts (the safe side).
     """
     if _u16len(text) <= limit:
         return text
-    stack: List[str] = []
-    out: List[str] = []
+    stack: list[str] = []
+    out: list[str] = []
     used = 0
-    budget = limit - _u16len(suffix) - 64  # kapanis etiketleri icin pay
+    budget = limit - _u16len(suffix) - 64  # room for the closing tags
     pos = 0
     for m in _TAG_OR_ENTITY.finditer(text):
         for ch in text[pos:m.start()]:
@@ -104,40 +105,40 @@ def truncate_html(text: str, limit: int = MESSAGE_LIMIT, suffix: str = "\n…") 
     return _close("".join(out), stack, suffix)
 
 
-def _close(body: str, stack: List[str], suffix: str) -> str:
+def _close(body: str, stack: list[str], suffix: str) -> str:
     closers = "".join(f"</{name}>" for name in reversed(stack))
     return body.rstrip() + closers + suffix
 
 
 def _encode_multipart(
-    fields: Dict[str, str],
-    files: List[Tuple[str, str, bytes]],
-) -> Tuple[bytes, str]:
+    fields: dict[str, str],
+    files: list[tuple[str, str, bytes]],
+) -> tuple[bytes, str]:
     boundary = f"----qbotTg{uuid.uuid4().hex}"
-    chunks: List[bytes] = []
+    chunks: list[bytes] = []
 
     for name, value in fields.items():
-        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(f"--{boundary}\r\n".encode())
         chunks.append(
-            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8")
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
         )
-        chunks.append(f"{value}\r\n".encode("utf-8"))
+        chunks.append(f"{value}\r\n".encode())
 
     for field_name, filename, content in files:
         safe_name = filename.replace('"', "_").replace("\r", "").replace("\n", "")
         content_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
-        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(f"--{boundary}\r\n".encode())
         chunks.append(
             (
                 f'Content-Disposition: form-data; name="{field_name}"; '
                 f'filename="{safe_name}"\r\n'
-            ).encode("utf-8")
+            ).encode()
         )
-        chunks.append(f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"))
+        chunks.append(f"Content-Type: {content_type}\r\n\r\n".encode())
         chunks.append(content)
         chunks.append(b"\r\n")
 
-    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    chunks.append(f"--{boundary}--\r\n".encode())
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
@@ -155,6 +156,23 @@ class TelegramClient:
         self._opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=self._ssl_context)
         )
+        self._sent_hooks: list[Callable[[int, int], None]] = []
+
+    def add_sent_hook(self, hook: Callable[[int, int], None]) -> None:
+        """Call `hook(chat_id, message_id)` after every successfully sent message or document."""
+        if hook not in self._sent_hooks:
+            self._sent_hooks.append(hook)
+
+    def _after_send(self, result: Any) -> Any:
+        if isinstance(result, dict) and result.get("message_id"):
+            chat_id = (result.get("chat") or {}).get("id")
+            if chat_id is not None:
+                for hook in list(self._sent_hooks):
+                    try:
+                        hook(int(chat_id), int(result["message_id"]))
+                    except Exception as exc:  # a broken hook must never fail the send itself
+                        self._logger.debug("sent hook failed: %s", exc)
+        return result
 
     def _sanitize(self, text: str) -> str:
         if self._token and self._token in text:
@@ -165,7 +183,7 @@ class TelegramClient:
         self,
         method: str,
         req: urllib.request.Request,
-        timeout: Optional[int] = None,
+        timeout: int | None = None,
     ) -> Any:
         effective_timeout = timeout if timeout is not None else self._request_timeout
 
@@ -179,7 +197,7 @@ class TelegramClient:
             except OSError:
                 pass
             description = self._sanitize(str(exc.reason))
-            retry_after: Optional[int] = None
+            retry_after: int | None = None
             if err_body:
                 try:
                     parsed_err = json.loads(err_body.decode("utf-8", errors="replace"))
@@ -222,8 +240,8 @@ class TelegramClient:
     def _call(
         self,
         method: str,
-        payload: Optional[Dict[str, Any]] = None,
-        timeout: Optional[int] = None,
+        payload: dict[str, Any] | None = None,
+        timeout: int | None = None,
     ) -> Any:
         url = f"{self._API_BASE}/bot{self._token}/{method}"
         clean_payload = {
@@ -242,9 +260,9 @@ class TelegramClient:
         )
         return self._execute_with_retry(method, req, timeout=timeout)
 
-    def _execute_with_retry(self, method: str, req: urllib.request.Request, timeout: Optional[int] = None) -> Any:
-        """429'da Telegram'in istedigi kadar (en fazla 30 sn) bekleyip tekrar dene; ayni sonucu
-        veren cagrilari ag hatasi ya da 5xx sonrasinda bir kez daha dene. getUpdates denenmez."""
+    def _execute_with_retry(self, method: str, req: urllib.request.Request, timeout: int | None = None) -> Any:
+        """On 429 wait as long as Telegram asks (at most 30 s) and retry; retry calls that give the same
+        result once more after a network error or 5xx. getUpdates is not retried."""
         attempts = 0
         while True:
             try:
@@ -268,18 +286,18 @@ class TelegramClient:
                     continue
                 raise
 
-    # ---- Temel Bot ve Polling Metotlari ----
+    # ---- Core bot and polling methods ----
 
-    def get_me(self) -> Dict[str, Any]:
+    def get_me(self) -> dict[str, Any]:
         return self._call("getMe")
 
     def set_my_commands(
         self,
-        commands: List[Dict[str, str]],
-        scope: Optional[Dict[str, Any]] = None,
-        language_code: Optional[str] = None,
+        commands: list[dict[str, str]],
+        scope: dict[str, Any] | None = None,
+        language_code: str | None = None,
     ) -> bool:
-        payload: Dict[str, Any] = {"commands": commands}
+        payload: dict[str, Any] = {"commands": commands}
         if scope:
             payload["scope"] = scope
         if language_code:
@@ -288,11 +306,11 @@ class TelegramClient:
 
     def get_updates(
         self,
-        offset: Optional[int] = None,
+        offset: int | None = None,
         timeout: int = 30,
-        allowed_updates: Optional[List[str]] = None,
-    ) -> List[Dict[str, Any]]:
-        payload: Dict[str, Any] = {
+        allowed_updates: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        payload: dict[str, Any] = {
             "offset": offset,
             "timeout": timeout,
             "allowed_updates": allowed_updates or ["message", "callback_query"],
@@ -301,18 +319,18 @@ class TelegramClient:
         result = self._call("getUpdates", payload=payload, timeout=http_timeout)
         return result if isinstance(result, list) else []
 
-    # ---- Mesaj, Belge ve Buton Metotlari ----
+    # ---- Message, document and button methods ----
 
     def send_message(
         self,
         chat_id: int,
         text: str,
-        parse_mode: Optional[str] = "HTML",
-        reply_markup: Optional[Dict[str, Any]] = None,
+        parse_mode: str | None = "HTML",
+        reply_markup: dict[str, Any] | None = None,
         disable_web_page_preview: bool = True,
-        reply_to_message_id: Optional[int] = None,
-        disable_notification: bool = False) -> Dict[str, Any]:
-        payload: Dict[str, Any] = {
+        reply_to_message_id: int | None = None,
+        disable_notification: bool = False) -> dict[str, Any]:
+        payload: dict[str, Any] = {
             "chat_id": chat_id,
             "text": truncate_html(text) if parse_mode == "HTML" else text[:MESSAGE_LIMIT],
             "parse_mode": parse_mode,
@@ -322,19 +340,19 @@ class TelegramClient:
         }
         if disable_notification:
             payload["disable_notification"] = True
-        return self._call("sendMessage", payload=payload)
+        return self._after_send(self._call("sendMessage", payload=payload))
 
     def send_document(
         self,
         chat_id: int,
         filename: str,
         content: bytes,
-        caption: Optional[str] = None,
-        parse_mode: Optional[str] = "HTML",
-    ) -> Dict[str, Any]:
+        caption: str | None = None,
+        parse_mode: str | None = "HTML",
+    ) -> dict[str, Any]:
         """Upload an in-memory file directly to Telegram without writing to disk."""
         url = f"{self._API_BASE}/bot{self._token}/sendDocument"
-        fields: Dict[str, str] = {"chat_id": str(chat_id)}
+        fields: dict[str, str] = {"chat_id": str(chat_id)}
         if caption:
             fields["caption"] = truncate_html(caption, CAPTION_LIMIT) if parse_mode == "HTML" else caption[:CAPTION_LIMIT]
             if parse_mode:
@@ -353,18 +371,18 @@ class TelegramClient:
             },
             method="POST",
         )
-        return self._execute_with_retry("sendDocument", req, timeout=max(30, self._request_timeout))
+        return self._after_send(self._execute_with_retry("sendDocument", req, timeout=max(30, self._request_timeout)))
 
     def edit_message_text(
         self,
         chat_id: int,
         message_id: int,
         text: str,
-        parse_mode: Optional[str] = "HTML",
-        reply_markup: Optional[Dict[str, Any]] = None,
+        parse_mode: str | None = "HTML",
+        reply_markup: dict[str, Any] | None = None,
         disable_web_page_preview: bool = True,
-    ) -> Optional[Dict[str, Any]]:
-        payload: Dict[str, Any] = {
+    ) -> dict[str, Any] | None:
+        payload: dict[str, Any] = {
             "chat_id": chat_id,
             "message_id": message_id,
             "text": truncate_html(text) if parse_mode == "HTML" else text[:MESSAGE_LIMIT],
@@ -383,10 +401,10 @@ class TelegramClient:
         self,
         chat_id: int,
         message_id: int,
-        reply_markup: Optional[Dict[str, Any]] = None,
-    ) -> Optional[Dict[str, Any]]:
+        reply_markup: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         """Update or clear inline keyboard buttons without altering message text/formatting."""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "chat_id": chat_id,
             "message_id": message_id,
             "reply_markup": reply_markup if reply_markup is not None else {"inline_keyboard": []},
@@ -412,10 +430,10 @@ class TelegramClient:
     def answer_callback_query(
         self,
         callback_query_id: str,
-        text: Optional[str] = None,
+        text: str | None = None,
         show_alert: bool = False,
     ) -> bool:
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "callback_query_id": callback_query_id,
             "text": text,
             "show_alert": show_alert,
@@ -425,9 +443,9 @@ class TelegramClient:
         except TelegramAPIError:
             return False
 
-    # ---- .torrent Dosyasi Indirme (RAM Korumali) ----
+    # ---- .torrent file download (RAM-protected) ----
 
-    def get_file(self, file_id: str) -> Dict[str, Any]:
+    def get_file(self, file_id: str) -> dict[str, Any]:
         return self._call("getFile", payload={"file_id": file_id})
 
     def download_file(
@@ -440,7 +458,7 @@ class TelegramClient:
 
         try:
             with self._opener.open(req, timeout=self._request_timeout) as resp:
-                chunks: List[bytes] = []
+                chunks: list[bytes] = []
                 total = 0
                 while True:
                     chunk = resp.read(16_384)

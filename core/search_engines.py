@@ -9,8 +9,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 
@@ -28,7 +29,7 @@ _MAGNET_TRACKERS = (
     "udp://open.demonii.com:1337/announce",
 )
 
-ENGINE_CATALOG: Tuple[Tuple[str, str], ...] = (
+ENGINE_CATALOG: tuple[tuple[str, str], ...] = (
     ("qbt", "qBittorrent"),
     ("apibay", "APIBay"),
     ("torrentscsv", "Torrents-CSV"),
@@ -37,15 +38,15 @@ ENGINE_CATALOG: Tuple[Tuple[str, str], ...] = (
     ("knaben", "Knaben"),
 )
 
-VALID_ENGINES: Tuple[str, ...] = tuple(code for code, _ in ENGINE_CATALOG)
-ENGINE_LABELS: Dict[str, str] = {code: label for code, label in ENGINE_CATALOG}
+VALID_ENGINES: tuple[str, ...] = tuple(code for code, _ in ENGINE_CATALOG)
+ENGINE_LABELS: dict[str, str] = {code: label for code, label in ENGINE_CATALOG}
 
 
 def _build_magnet(info_hash: str, title: str = "") -> str:
     h = str(info_hash or "").strip().lower()
     if not h:
         return ""
-    params: List[Tuple[str, str]] = []
+    params: list[tuple[str, str]] = []
     if title:
         params.append(("dn", title.strip()[:120]))
     for trk in _MAGNET_TRACKERS:
@@ -96,7 +97,7 @@ def _http_get_bytes(url: str, timeout: int = 8) -> bytes:
         return resp.read()
 
 
-def _http_post_json(url: str, payload: Dict[str, Any], timeout: int = 8) -> Any:
+def _http_post_json(url: str, payload: dict[str, Any], timeout: int = 8) -> Any:
     ctx = ssl.create_default_context()
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -114,12 +115,13 @@ def _http_post_json(url: str, payload: Dict[str, Any], timeout: int = 8) -> Any:
 
 
 # =============================================================================
-# MOTOR 1: qBittorrent Yerlesik Arama Eklentileri
+# ENGINE 1: qBittorrent's built-in search plugins
 # =============================================================================
 
+
 def _search_qbt(
-    qbt: Optional[QBittorrentClient], query: str, limit: int = 20, timeout: int = 8
-) -> List[Dict[str, Any]]:
+    qbt: QBittorrentClient | None, query: str, limit: int = 20, timeout: int = 8
+) -> list[dict[str, Any]]:
     if qbt is None:
         return []
     plugins = qbt.get_search_plugins()
@@ -127,7 +129,7 @@ def _search_qbt(
         return []
 
     job_id = qbt.start_search(query, plugins="enabled", category="all")
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     try:
         deadline = time.monotonic() + max(3, min(10, timeout))
         while time.monotonic() < deadline:
@@ -167,16 +169,17 @@ def _search_qbt(
 
 
 # =============================================================================
-# MOTOR 2: APIBay (TPB JSON API)
+# ENGINE 2: APIBay (TPB JSON API)
 # =============================================================================
 
-def _search_apibay(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[str, Any]]:
+
+def _search_apibay(query: str, limit: int = 20, timeout: int = 8) -> list[dict[str, Any]]:
     url = f"https://apibay.org/q.php?q={urllib.parse.quote_plus(query)}"
     data = json.loads(_http_get_bytes(url, timeout=timeout).decode("utf-8", errors="replace"))
     if not isinstance(data, list):
         return []
 
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     for item in data:
         if not isinstance(item, dict):
             continue
@@ -201,17 +204,18 @@ def _search_apibay(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[s
 
 
 # =============================================================================
-# MOTOR 3: Torrents-CSV (Acik Indeks JSON)
+# ENGINE 3: Torrents-CSV (open index, JSON)
 # =============================================================================
 
-def _search_torrentscsv(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[str, Any]]:
+
+def _search_torrentscsv(query: str, limit: int = 20, timeout: int = 8) -> list[dict[str, Any]]:
     url = f"https://torrents-csv.com/service/search?q={urllib.parse.quote_plus(query)}&size={limit}"
     data = json.loads(_http_get_bytes(url, timeout=timeout).decode("utf-8", errors="replace"))
     entries = data.get("torrents") if isinstance(data, dict) else (data if isinstance(data, list) else [])
     if not isinstance(entries, list):
         return []
 
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     for item in entries:
         if not isinstance(item, dict):
             continue
@@ -236,13 +240,14 @@ def _search_torrentscsv(query: str, limit: int = 20, timeout: int = 8) -> List[D
 
 
 # =============================================================================
-# MOTOR 4: YTS (Film JSON API + Yedek Mirror)
+# ENGINE 4: YTS (movie JSON API + backup mirror)
 # =============================================================================
 
-def _search_yts(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[str, Any]]:
+
+def _search_yts(query: str, limit: int = 20, timeout: int = 8) -> list[dict[str, Any]]:
     qs = urllib.parse.urlencode({"query_term": query, "limit": 12, "sort_by": "seeds"})
     data: Any = None
-    last_err: Optional[Exception] = None
+    last_err: Exception | None = None
     for base in ("https://yts.mx/api/v2/list_movies.json", "https://yts.lt/api/v2/list_movies.json"):
         try:
             data = json.loads(_http_get_bytes(f"{base}?{qs}", timeout=timeout).decode("utf-8", errors="replace"))
@@ -258,7 +263,7 @@ def _search_yts(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[str,
     if not isinstance(movies, list):
         return []
 
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     for mv in movies:
         base_title = str(mv.get("title_long") or mv.get("title") or "").strip()
         for tor in mv.get("torrents") or []:
@@ -287,16 +292,17 @@ def _search_yts(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[str,
 
 
 # =============================================================================
-# MOTOR 5: Nyaa.si (Anime / Asya RSS XML)
+# ENGINE 5: Nyaa.si (anime / Asian media, RSS XML)
 # =============================================================================
 
-def _search_nyaa(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[str, Any]]:
+
+def _search_nyaa(query: str, limit: int = 20, timeout: int = 8) -> list[dict[str, Any]]:
     url = f"https://nyaa.si/?page=rss&q={urllib.parse.quote_plus(query)}&c=0_0&f=0"
     raw = _http_get_bytes(url, timeout=timeout)
-    root = ET.fromstring(raw)  # noqa: S314 - expat >= 2.4 varlik genislemesini sinirlar, dis varlik yuklenmez
+    root = ET.fromstring(raw)  # noqa: S314 - expat >= 2.4 limits entity expansion and loads no external entities
 
     ns = {"nyaa": "https://nyaa.si/xmlns/nyaa"}
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     for item in root.findall("./channel/item"):
         title = (item.findtext("title") or "").strip()
         ih = (item.findtext("nyaa:infoHash", namespaces=ns) or "").strip().lower()
@@ -322,10 +328,11 @@ def _search_nyaa(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[str
 
 
 # =============================================================================
-# MOTOR 6: Knaben (Coklu Indeks JSON API v1)
+# ENGINE 6: Knaben (multi-index JSON API v1)
 # =============================================================================
 
-def _search_knaben(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[str, Any]]:
+
+def _search_knaben(query: str, limit: int = 20, timeout: int = 8) -> list[dict[str, Any]]:
     payload = {
         "search_field": "title",
         "query": query,
@@ -341,7 +348,7 @@ def _search_knaben(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[s
     if not isinstance(hits, list):
         return []
 
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     for item in hits:
         if not isinstance(item, dict):
             continue
@@ -371,16 +378,17 @@ def _search_knaben(query: str, limit: int = 20, timeout: int = 8) -> List[Dict[s
 
 
 # =============================================================================
-# PARALEL BIRLESTIRICI
+# PARALLEL AGGREGATOR
 # =============================================================================
+
 
 def search_torrents(
     query: str,
-    engines: Optional[Iterable[str]] = None,
-    qbt: Optional[QBittorrentClient] = None,
+    engines: Iterable[str] | None = None,
+    qbt: QBittorrentClient | None = None,
     max_results: int = 25,
     timeout_sec: int = 9,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Search across enabled torrent engines in parallel, deduplicate by info_hash, and sort by seeders."""
     cleaned = str(query or "").strip()
     if not cleaned:
@@ -393,10 +401,10 @@ def search_torrents(
         active = list(VALID_ENGINES)
 
     started = time.monotonic()
-    stats: Dict[str, Dict[str, Any]] = {}
-    raw_items: List[Dict[str, Any]] = []
+    stats: dict[str, dict[str, Any]] = {}
+    raw_items: list[dict[str, Any]] = []
 
-    def _run_one(eng: str) -> Tuple[str, List[Dict[str, Any]], str]:
+    def _run_one(eng: str) -> tuple[str, list[dict[str, Any]], str]:
         try:
             if eng == "qbt":
                 return eng, _search_qbt(qbt, cleaned, limit=max_results, timeout=timeout_sec), ""
@@ -423,9 +431,9 @@ def search_torrents(
             stats[eng] = {"ok": not bool(err), "count": len(items), "error": err}
             raw_items.extend(items)
 
-    # info_hash uzerinden tekillestir (en yuksek seed sayisina sahip kaydi koru)
-    dedup_by_hash: Dict[str, Dict[str, Any]] = {}
-    no_hash_items: List[Dict[str, Any]] = []
+    # de-duplicate by info_hash (keep the entry with the most seeders)
+    dedup_by_hash: dict[str, dict[str, Any]] = {}
+    no_hash_items: list[dict[str, Any]] = []
     for item in raw_items:
         ih = str(item.get("info_hash") or "").lower()
         if not ih:

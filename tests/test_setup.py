@@ -1,4 +1,4 @@
-"""Otonom kurulum sihirbazi (setup.py) ve kurulum ozeti testleri."""
+"""Tests for the autonomous setup wizard (setup.py) and the setup summary."""
 
 import json
 import os
@@ -65,7 +65,7 @@ class DetectionTests(unittest.TestCase):
 class WaitMountTests(unittest.TestCase):
     def test_plan(self):
         self.assertEqual(W.plan_wait_mount("/tmp/mnt/bfee1e76/Downloads", MOUNTS), "/tmp/mnt/bfee1e76")
-        self.assertEqual(W.plan_wait_mount("/tmp/mnt/aaaa1111/Downloads", MOUNTS), "")  # /opt ile ayni disk
+        self.assertEqual(W.plan_wait_mount("/tmp/mnt/aaaa1111/Downloads", MOUNTS), "")  # same disk as /opt
         self.assertEqual(W.plan_wait_mount("/opt/downloads", MOUNTS), "")
         self.assertEqual(W.plan_wait_mount("", MOUNTS), "")
 
@@ -179,13 +179,13 @@ class SetupReportTests(unittest.TestCase):
         r._state = StateStore(d / "state.json")
         r._state.set("setup_report", {"qbt_ok": True, "qbt_version": "v5.0.2", "save_path": "/dl",
                                       "protection": ["watchdog", "disk_guard"], "wait_mount": "patched:/tmp/mnt/x"})
-        self.assertFalse(r.send_setup_report([7]))  # dil secilmeden gonderilmez
+        self.assertFalse(r.send_setup_report([7]))  # not sent before a language is chosen
         r._state.set("language_selected", True)
         self.assertTrue(r.send_setup_report([7]))
         text = r.sent_msgs[-1][0]
         for needle in ("v5.0.2", "Watchdog", "Disk Koruması", "/tmp/mnt/x"):
             self.assertIn(needle, text)
-        self.assertFalse(r.send_setup_report([7]))  # ikinci kez gonderilmez
+        self.assertFalse(r.send_setup_report([7]))  # not sent a second time
 
 
 if __name__ == "__main__":

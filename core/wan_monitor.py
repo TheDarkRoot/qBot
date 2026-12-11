@@ -1,11 +1,11 @@
-"""WAN kesinti izleyici (v2.13.0).
+"""WAN outage monitor (v2.13.0).
 
-- Birkac bilinen adrese (varsayilan 1.1.1.1:443, 8.8.8.8:53, 9.9.9.9:443) kisa TCP
-  baglantisi dener; DNS gerekmez. Herhangi biri basariliysa baglanti var sayilir.
-- Art arda `fail_threshold` basarisiz denemede kesinti baslar (baslangic = ilk
-  basarisiz deneme). Baglanti donunce kesinti kapanir; `min_outage_sec` uzerindeyse
-  gecmise yazilir ve olay dondurulur (bildirim baglanti donunce gonderilebilir).
-- Suren kesinti state.json'da tutulur; bot yeniden baslasa da kaybolmaz.
+- Tries short TCP connections to a few well-known addresses (default 1.1.1.1:443, 8.8.8.8:53,
+  9.9.9.9:443); no DNS needed. The link counts as up when any of them succeeds.
+- An outage starts after `fail_threshold` consecutive failures (start = the first failed
+  attempt). It ends when the link is back; if longer than `min_outage_sec` it is written to the
+  history and the event is returned (the notification can go out once the link is back).
+- An ongoing outage is kept in state.json, so it survives a bot restart.
 """
 
 from __future__ import annotations
@@ -13,10 +13,11 @@ from __future__ import annotations
 import socket
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 from core.formatters import format_duration
-from typing import Any, Callable, Dict, List, Optional, Tuple
 
 _ACTIVE_KEY = "wan_outage_active"
 _HISTORY_KEY = "wan_outages"
@@ -35,8 +36,8 @@ def fmt_range(start: float, end: float) -> str:
     return f"{a:%d.%m %H:%M} – {b:%d.%m %H:%M}"
 
 
-def _parse_targets(raw: Any) -> List[Tuple[str, int]]:
-    out: List[Tuple[str, int]] = []
+def _parse_targets(raw: Any) -> list[tuple[str, int]]:
+    out: list[tuple[str, int]] = []
     for item in raw if isinstance(raw, list) else DEFAULT_TARGETS:
         host, _, port = str(item).strip().rpartition(":")
         if host and port.isdigit() and 0 < int(port) < 65536:
@@ -44,7 +45,7 @@ def _parse_targets(raw: Any) -> List[Tuple[str, int]]:
     return out or [(h, int(p)) for h, p in (t.rsplit(":", 1) for t in DEFAULT_TARGETS)]
 
 
-def tcp_probe(targets: List[Tuple[str, int]], timeout: float = 3.0) -> bool:
+def tcp_probe(targets: list[tuple[str, int]], timeout: float = 3.0) -> bool:
     for host, port in targets:
         try:
             with socket.create_connection((host, port), timeout=timeout):
@@ -58,8 +59,8 @@ class WanMonitor:
     def __init__(
         self,
         state: Any,
-        cfg: Optional[Dict[str, Any]] = None,
-        probe: Optional[Callable[[], bool]] = None,
+        cfg: dict[str, Any] | None = None,
+        probe: Callable[[], bool] | None = None,
     ) -> None:
         c = cfg or {}
         self._state = state
@@ -71,12 +72,12 @@ class WanMonitor:
         targets = _parse_targets(c.get("targets"))
         self._probe = probe or (lambda: tcp_probe(targets))
         self._fails = 0
-        self._first_fail_ts: Optional[float] = None
+        self._first_fail_ts: float | None = None
         self._last_check = float("-inf")
         active = state.get(_ACTIVE_KEY) if state is not None else None
-        self._outage_start: Optional[float] = float(active) if isinstance(active, (int, float)) else None
+        self._outage_start: float | None = float(active) if isinstance(active, (int, float)) else None
 
-    # ---- ayarlar ----
+    # ---- settings ----
 
     @property
     def enabled(self) -> bool:
@@ -93,7 +94,7 @@ class WanMonitor:
                 if self._state is not None:
                     self._state.set(_ACTIVE_KEY, None)
 
-    def history(self) -> List[Dict[str, float]]:
+    def history(self) -> list[dict[str, float]]:
         raw = self._state.get(_HISTORY_KEY, []) if self._state is not None else []
         return [h for h in raw if isinstance(h, dict) and "start" in h and "end" in h] if isinstance(raw, list) else []
 
@@ -101,12 +102,12 @@ class WanMonitor:
         if self._state is not None:
             self._state.set(_HISTORY_KEY, [])
 
-    def stats(self, days: int = 30, now: Optional[float] = None) -> Tuple[int, float]:
+    def stats(self, days: int = 30, now: float | None = None) -> tuple[int, float]:
         cutoff = (now or time.time()) - days * 86400
         recent = [h for h in self.history() if float(h["end"]) >= cutoff]
         return len(recent), sum(float(h["end"]) - float(h["start"]) for h in recent)
 
-    def outage_since(self) -> Optional[float]:
+    def outage_since(self) -> float | None:
         with self._lock:
             return self._outage_start
 
@@ -116,8 +117,8 @@ class WanMonitor:
         with self._lock:
             return self._enabled and (time.monotonic() - self._last_check) >= self._interval
 
-    def check(self, now: Optional[float] = None) -> Optional[Dict[str, float]]:
-        """Bir deneme yap; kapanan ve kaydedilen kesinti varsa olayi dondur."""
+    def check(self, now: float | None = None) -> dict[str, float] | None:
+        """Make one attempt; return the event when an outage was closed and recorded."""
         with self._lock:
             if not self._enabled:
                 return None

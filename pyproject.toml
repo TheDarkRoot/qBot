@@ -1,24 +1,29 @@
-# qBot'un calismasi icin hicbir paket gerekmez. Bu dosya yalnizca gelistirme araclarinin
-# (GitHub Actions'ta calisan ruff, mypy, coverage) ayarlarini tutar.
+# qBot needs no packages to run. This file only configures the development tools
+# (ruff, mypy and coverage, which run on GitHub Actions).
 
 [tool.ruff]
 target-version = "py311"
 line-length = 140
 
 [tool.ruff.lint]
-# Stil degil, hata ve guvenlik siniflari: pyflakes, import/ifade hatalari, bugbear,
-# pylint hata/uyarilari, bandit (guvenlik) ve ruff'un hata yakalayan kurallari.
-select = ["F", "E4", "E7", "E9", "B", "PLE", "PLW", "S", "RUF006", "RUF013", "RUF100"]
+# Bug and security classes rather than style: pyflakes, import/statement errors, bugbear,
+# pylint errors/warnings, bandit (security), ruff's bug-catching rules, plus modern typing
+# (pyupgrade), sorted imports and a complexity ceiling.
+select = ["F", "E4", "E7", "E9", "B", "PLE", "PLW", "S", "RUF006", "RUF013", "RUF100", "UP", "I", "C901"]
 ignore = [
-    "S603",  # subprocess liste argumanlariyla, shell=False: bilincli
-    "S607",  # Entware araclari PATH uzerinden (/opt/bin) bulunur
-    "S310",  # urlopen yalnizca yapilandirilmis qBittorrent/GitHub/Telegram adreslerine
-    "S108",  # /tmp/mnt Keenetic disk baglama noktasi, /tmp/qbot.log servis logu
+    "S603",  # subprocess with argument lists and shell=False: intentional
+    "S607",  # Entware tools are found via PATH (/opt/bin)
+    "S310",  # urlopen only reaches the configured qBittorrent / GitHub / Telegram addresses
+    "S108",  # /tmp/mnt is Keenetic's disk mount point, /tmp/qbot.log the service log
 ]
 
+[tool.ruff.lint.mccabe]
+# Ratchet: the most complex function today. Lower it when a function is simplified; never raise it.
+max-complexity = 18
+
 [tool.ruff.lint.per-file-ignores]
-# Testlerde sahte siniflar tek satirda yazilir; assert ve gecici dosyalar dogal.
-"tests/*" = ["S", "E7", "PLW1510", "B"]
+# Tests write fakes on one line; asserts and temporary files are natural there.
+"tests/*" = ["S", "E7", "PLW1510", "B", "C901"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -33,6 +38,6 @@ source = ["."]
 omit = ["tests/*"]
 
 [tool.coverage.report]
-# Asgari kapsama orani: dusurulmez, testler eklendikce yukseltilir.
-fail_under = 60
+# Minimum coverage: never lowered, raised as tests are added.
+fail_under = 68
 skip_empty = true

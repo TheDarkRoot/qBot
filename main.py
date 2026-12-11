@@ -5,8 +5,9 @@ import os
 import signal
 import sys
 import threading
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from api.qbittorrent import (
     QBittorrentAuthError,
@@ -34,16 +35,16 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.26.0"
+APP_VERSION = "2.27.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
 def register_command_menus(
-    tg: TelegramClient, tr: Translator, admin_ids: List[int], state: Optional[StateStore], force: bool = False
+    tg: TelegramClient, tr: Translator, admin_ids: list[int], state: StateStore | None, force: bool = False
 ) -> None:
-    """Telegram "/" menusunu her dil, her yonetici ve dilini secmis her kullanici icin yaz.
+    """Write Telegram's "/" menu for every language, every admin and every user with a chosen language.
 
-    Plan degismediyse (imza ayni) Telegram'a hic istek gonderilmez.
+    Nothing is sent to Telegram when the plan has not changed (same signature).
     """
     user_langs = {int(k): v for k, v in tr.export_user_languages().items()}
     plan = C.plan_menu_registration(tr, [code for code, _, _ in SUPPORTED_LANGUAGES], admin_ids, user_langs)
@@ -59,7 +60,7 @@ def _connect_qbt_with_retry(
     qbt: QBittorrentClient,
     stop_event: threading.Event,
     logger: logging.Logger,
-) -> Optional[str]:
+) -> str | None:
     delay = 5
     while not stop_event.is_set():
         try:
@@ -80,7 +81,7 @@ def _connect_tg_with_retry(
     tr: Translator,
     stop_event: threading.Event,
     logger: logging.Logger,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     delay = 5
     while not stop_event.is_set():
         try:
@@ -100,36 +101,40 @@ def _connect_tg_with_retry(
     return None
 
 
-def main() -> int:
-    config_path = Path(os.getenv("QBOT_CONFIG_PATH", str(BASE_DIR / "config.json")))
+@dataclass
+class Services:
+    """Everything main() builds, so start-up, polling and shutdown can be separate functions."""
 
-    try:
-        cfg, warnings = load_config(config_path)
-    except ConfigError as exc:
-        print(f"[CONFIG ERROR] {exc}", file=sys.stderr)
-        return 1
+    cfg: dict[str, Any]
+    config_path: Path
+    logger: logging.Logger
+    stop_event: threading.Event
+    state: StateStore
+    tr: Translator
+    qbt: QBittorrentClient
+    qbt_ver: str
+    tg: TelegramClient
+    scheduler: SpeedScheduler
+    watcher: HealthWatcher
+    automation: AutomationService
+    notifier: CompletionNotifier
+    router: BotRouter
 
-    secrets = [
-        cfg["telegram"]["bot_token"],
-        cfg["qbittorrent"]["password"],
-    ]
+    @property
+    def admin_ids(self) -> list[int]:
+        return list(self.cfg["telegram"]["admin_ids"])
+
+
+def collect_secrets(cfg: dict[str, Any]) -> list[str]:
+    """Values that must never appear in logs (bot token and every qBittorrent password)."""
+    secrets = [cfg["telegram"]["bot_token"], cfg["qbittorrent"]["password"]]
     for prof in (cfg.get("servers") or {}).get("profiles") or []:
         if isinstance(prof, dict) and prof.get("password"):
             secrets.append(str(prof["password"]))
+    return secrets
 
-    log_file = BASE_DIR / cfg["bot"]["log_file"]
-    logger = setup_logger(
-        level_name=cfg["bot"]["log_level"],
-        secrets=secrets,
-        log_to_file=cfg["bot"]["log_to_file"],
-        log_file=log_file,
-    )
 
-    for warning in warnings:
-        logger.warning(warning)
-
-    stop_event = threading.Event()
-
+def _install_signal_handlers(stop_event: threading.Event, logger: logging.Logger) -> None:
     def _handle_stop(signum: int, _frame: Any) -> None:
         logger.info("Shutdown signal received (%s); stopping qbot...", signum)
         stop_event.set()
@@ -138,21 +143,55 @@ def main() -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _handle_stop)
 
-    state = StateStore(config_path.parent / "state.json")
+
+def build_translator(cfg: dict[str, Any], state: StateStore) -> Translator:
+    """Default language (state.json wins over config.json) plus every user's personal language."""
     saved_lang = str(state.get("language") or "").strip().lower()
-    active_lang = (
-        saved_lang if is_supported_language(saved_lang) else cfg["bot"]["language"]
-    )
+    active_lang = saved_lang if is_supported_language(saved_lang) else cfg["bot"]["language"]
     tr = Translator(BASE_DIR / "locales", active_lang)
     tr.load_user_languages(state.get("user_languages"))
     set_translator(tr)
+    return tr
 
-    auth = AuthManager(
-        admin_ids=cfg["telegram"]["admin_ids"],
-        user_ids=cfg["telegram"]["user_ids"],
-    )
 
+def _section_with_state_flag(cfg: dict[str, Any], section: str, state: StateStore, key: str) -> dict[str, Any]:
+    """A config section whose "enabled" flag is taken from state.json when set there (older installs)."""
+    sec = dict(cfg.get(section, {}))
+    sec["enabled"] = state.get_bool(key, bool(sec.get("enabled", False)))
+    return sec
+
+
+def watchdog_restart_command(cfg: dict[str, Any], logger: logging.Logger) -> str:
+    """Apply the command policy and warn (once, at start-up) about a restart command it rejects."""
+    wd_cfg = cfg.get("watchdog", {})
+    cmd = str(wd_cfg.get("restart_command") or "").strip()
+    configure_command_policy(bool(wd_cfg.get("allow_custom_command", False)))
+    if cmd:
+        try:
+            safe_command_argv(cmd)
+        except ValueError as exc:
+            logger.warning("Watchdog restart_command is not allowed and will not run (%s): %s", exc, cmd)
+    return cmd
+
+
+def build_services(
+    cfg: dict[str, Any],
+    config_path: Path,
+    logger: logging.Logger,
+    stop_event: threading.Event,
+    secrets: list[str],
+    log_file: Path,
+) -> Services | None:
+    """Connect to qBittorrent and Telegram, then build and start every background service.
+
+    Returns None when a connection cannot be made (bad credentials) or a stop was requested.
+    """
+    state = StateStore(config_path.parent / "state.json")
+    tr = build_translator(cfg, state)
+    admin_ids = list(cfg["telegram"]["admin_ids"])
     qbt_cfg = cfg["qbittorrent"]
+    bot_cfg = cfg["bot"]
+
     qbt = QBittorrentClient(
         base_url=qbt_cfg["url"],
         username=qbt_cfg["username"],
@@ -160,66 +199,32 @@ def main() -> int:
         verify_ssl=qbt_cfg["verify_ssl"],
         timeout=qbt_cfg["timeout"],
     )
-
     qbt_ver = _connect_qbt_with_retry(qbt, stop_event, logger)
     if qbt_ver is None:
-        return 0 if stop_event.is_set() else 1
+        return None
     logger.info("Connected to qBittorrent %s (v5 mode: %s)", qbt_ver, qbt.is_v5)
 
     tg = TelegramClient(bot_token=cfg["telegram"]["bot_token"], user_agent=f"qBot/{APP_VERSION}")
     me = _connect_tg_with_retry(tg, tr, stop_event, logger)
     if me is None:
-        return 0 if stop_event.is_set() else 1
-    bot_username = str(me.get("username", "qbot"))
-    logger.info("Connected to Telegram as @%s (id=%s)", bot_username, me.get("id"))
+        return None
+    logger.info("Connected to Telegram as @%s (id=%s)", me.get("username", "qbot"), me.get("id"))
 
-    sched_cfg = dict(cfg.get("scheduler", {}))
-    sched_cfg["enabled"] = state.get_bool(
-        "scheduler_enabled", bool(sched_cfg.get("enabled", False))
-    )
     scheduler = SpeedScheduler(
-        qbt=qbt,
-        tg=tg,
-        translator=tr,
-        notify_chat_ids=cfg["telegram"]["admin_ids"],
-        stop_event=stop_event,
-        cfg=sched_cfg,
+        qbt=qbt, tg=tg, translator=tr, notify_chat_ids=admin_ids, stop_event=stop_event,
+        cfg=_section_with_state_flag(cfg, "scheduler", state, "scheduler_enabled"),
     )
-    scheduler.start()
-
-    mon_cfg = dict(cfg.get("monitor", {}))
-    mon_cfg["enabled"] = state.get_bool(
-        "alerts_enabled", bool(mon_cfg.get("enabled", False))
-    )
+    mon_cfg = _section_with_state_flag(cfg, "monitor", state, "alerts_enabled")
     watcher = HealthWatcher(
-        tg=tg,
-        translator=tr,
-        notify_chat_ids=cfg["telegram"]["admin_ids"],
-        stop_event=stop_event,
-        cfg=mon_cfg,
+        tg=tg, translator=tr, notify_chat_ids=admin_ids, stop_event=stop_event, cfg=mon_cfg,
         preferred_save_path=qbt_cfg.get("default_save_path", ""),
     )
-    watcher.start()
-
-    bot_cfg = cfg["bot"]
-    wd_cfg = dict(cfg.get("watchdog", {}))
-    wd_restart_cmd = str(wd_cfg.get("restart_command") or "").strip()
-    configure_command_policy(bool(wd_cfg.get("allow_custom_command", False)))
-    if wd_restart_cmd:
-        try:
-            safe_command_argv(wd_restart_cmd)
-        except ValueError as exc:
-            logger.warning(
-                "Watchdog restart_command is not allowed and will not run (%s): %s",
-                exc,
-                wd_restart_cmd,
-            )
-
+    wd_restart_cmd = watchdog_restart_command(cfg, logger)
     automation = AutomationService(
         qbt=qbt,
         tg=tg,
         translator=tr,
-        notify_chat_ids=cfg["telegram"]["admin_ids"],
+        notify_chat_ids=admin_ids,
         stop_event=stop_event,
         state=state,
         oom_cfg=cfg.get("oom_guardian", {}),
@@ -236,39 +241,31 @@ def main() -> int:
         app_version=APP_VERSION,
         github_repo=GITHUB_REPO,
     )
-    automation.start()
 
     seed_target_hours = float(bot_cfg.get("seed_target_hours", 150))
-    auto_pause_seed = bool(bot_cfg.get("auto_pause_on_seed_target", False))
-    notify_complete = bool(bot_cfg.get("notify_on_complete", True))
-    notify_seed = bool(bot_cfg.get("notify_on_seed_target", True)) and seed_target_hours > 0
-
     notifier = CompletionNotifier(
         qbt=qbt,
         tg=tg,
         translator=tr,
-        notify_chat_ids=cfg["telegram"]["admin_ids"],
+        notify_chat_ids=admin_ids,
         stop_event=stop_event,
         interval_sec=bot_cfg.get("notify_interval", 30),
-        notify_on_complete=notify_complete,
-        notify_on_seed_target=notify_seed,
+        notify_on_complete=bool(bot_cfg.get("notify_on_complete", True)),
+        notify_on_seed_target=bool(bot_cfg.get("notify_on_seed_target", True)) and seed_target_hours > 0,
         seed_target_hours=seed_target_hours,
-        auto_pause_on_seed_target=auto_pause_seed,
+        auto_pause_on_seed_target=bool(bot_cfg.get("auto_pause_on_seed_target", False)),
         state=state,
-        watchdog_cfg=wd_cfg,
+        watchdog_cfg=dict(cfg.get("watchdog", {})),
         smart_rules_cfg=cfg.get("smart_rules", {}),
         quiet_check=automation.is_quiet_now,
         on_seed_target_reached=lambda _item: automation.record_seed_target_hit(),
         auto_recover_cfg=cfg.get("auto_recover", {}),
     )
 
-    def _on_language_changed() -> None:
-        register_command_menus(tg, tr, list(cfg["telegram"]["admin_ids"]), state)
-
     router = BotRouter(
         tg=tg,
         qbt=qbt,
-        auth=auth,
+        auth=AuthManager(admin_ids=admin_ids, user_ids=cfg["telegram"]["user_ids"]),
         translator=tr,
         default_save_path=qbt_cfg.get("default_save_path", ""),
         items_per_page=bot_cfg.get("items_per_page", 5),
@@ -283,45 +280,57 @@ def main() -> int:
         watchdog_restart_cmd=wd_restart_cmd,
         app_version=APP_VERSION,
         github_repo=GITHUB_REPO,
-        on_language_change=_on_language_changed,
+        on_language_change=lambda: register_command_menus(tg, tr, admin_ids, state),
         config_path=config_path,
         notifier=notifier,
         cfg=cfg,
         automation=automation,
     )
 
+    scheduler.start()
+    watcher.start()
+    automation.start()
     notifier.start()
+    return Services(cfg, config_path, logger, stop_event, state, tr, qbt, qbt_ver, tg,
+                    scheduler, watcher, automation, notifier, router)
 
+
+def announce_startup(svc: Services) -> None:
+    """Command menus, the pending update report, the ready marker and the first admin message."""
     try:
-        register_command_menus(tg, tr, list(cfg["telegram"]["admin_ids"]), state)
+        register_command_menus(svc.tg, svc.tr, svc.admin_ids, svc.state)
     except TelegramError as exc:
-        logger.warning("Failed to register Telegram command menus: %s", exc)
+        svc.logger.warning("Failed to register Telegram command menus: %s", exc)
 
-    router.send_pending_update_report(qbt_ver=qbt_ver)
+    svc.router.send_pending_update_report(qbt_ver=svc.qbt_ver)
 
-    # Guvenli guncelleyici (deploy/qbot_update.sh) icin "bot hazir" isareti
+    # "bot is ready" marker for the safe updater (deploy/qbot_update.sh)
     try:
         (BASE_DIR / ".qbot_ready").write_text(APP_VERSION + "\n", encoding="utf-8")
     except OSError as exc:
-        logger.warning("Could not write ready marker: %s", exc)
+        svc.logger.warning("Could not write ready marker: %s", exc)
 
-    if not state.get_bool("language_selected", False):
-        router.send_initial_language_prompt(cfg["telegram"]["admin_ids"])
+    if not svc.state.get_bool("language_selected", False):
+        svc.router.send_initial_language_prompt(svc.admin_ids)
     else:
-        router.send_setup_report(cfg["telegram"]["admin_ids"])
+        svc.router.send_setup_report(svc.admin_ids)
 
-    logger.info(
-        tr.t(
+    svc.logger.info(
+        svc.tr.t(
             "bot_started",
             version=APP_VERSION,
-            lang=tr.language,
-            admins=len(cfg["telegram"]["admin_ids"]),
-            users=len(cfg["telegram"]["user_ids"]),
+            lang=svc.tr.language,
+            admins=len(svc.admin_ids),
+            users=len(svc.cfg["telegram"]["user_ids"]),
         )
     )
 
-    offset: Optional[int] = None
-    poll_timeout = int(cfg["telegram"]["poll_timeout"])
+
+def poll_updates(svc: Services) -> None:
+    """Long-poll Telegram until a stop is requested and hand every update to the router."""
+    logger, tg, stop_event = svc.logger, svc.tg, svc.stop_event
+    offset: int | None = None
+    poll_timeout = int(svc.cfg["telegram"]["poll_timeout"])
 
     while not stop_event.is_set():
         try:
@@ -348,22 +357,50 @@ def main() -> int:
         for update in updates:
             offset = int(update["update_id"]) + 1
             try:
-                router.handle_update(update)
+                svc.router.handle_update(update)
             except (TelegramError, QBittorrentError) as exc:
                 logger.error("Update %s failed: %s", update.get("update_id"), exc)
             except Exception as exc:
-                logger.exception(
-                    "Unexpected error handling update %s: %s",
-                    update.get("update_id"),
-                    exc,
-                )
+                logger.exception("Unexpected error handling update %s: %s", update.get("update_id"), exc)
 
-    router.shutdown()
-    notifier.join(timeout=5.0)
-    automation.join(timeout=5.0)
-    watcher.join(timeout=5.0)
-    scheduler.join(timeout=5.0)
-    logger.info("qbot stopped cleanly.")
+
+def shutdown(svc: Services) -> None:
+    svc.router.shutdown()
+    svc.notifier.join(timeout=5.0)
+    svc.automation.join(timeout=5.0)
+    svc.watcher.join(timeout=5.0)
+    svc.scheduler.join(timeout=5.0)
+    svc.logger.info("qbot stopped cleanly.")
+
+
+def main() -> int:
+    config_path = Path(os.getenv("QBOT_CONFIG_PATH", str(BASE_DIR / "config.json")))
+    try:
+        cfg, warnings = load_config(config_path)
+    except ConfigError as exc:
+        print(f"[CONFIG ERROR] {exc}", file=sys.stderr)
+        return 1
+
+    secrets = collect_secrets(cfg)
+    log_file = BASE_DIR / cfg["bot"]["log_file"]
+    logger = setup_logger(
+        level_name=cfg["bot"]["log_level"],
+        secrets=secrets,
+        log_to_file=cfg["bot"]["log_to_file"],
+        log_file=log_file,
+    )
+    for warning in warnings:
+        logger.warning(warning)
+
+    stop_event = threading.Event()
+    _install_signal_handlers(stop_event, logger)
+
+    svc = build_services(cfg, config_path, logger, stop_event, secrets, log_file)
+    if svc is None:
+        return 0 if stop_event.is_set() else 1
+    announce_startup(svc)
+    poll_updates(svc)
+    shutdown(svc)
     return 0
 
 

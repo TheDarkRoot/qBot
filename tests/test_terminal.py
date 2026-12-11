@@ -1,4 +1,4 @@
-"""PIN korumali Telegram terminali testleri."""
+"""Tests for the PIN-protected Telegram terminal."""
 
 import json
 import threading
@@ -92,7 +92,6 @@ class TerminalUITests(unittest.TestCase):
         cfg.write_text(json.dumps({"terminal": {"enabled": enabled}}))
         r = bare_router(cfg)
         r._auth = AuthManager([7], [8])
-        r._ops_handle_callback = r._tools_handle_callback = _NoPanels().handle_callback
         r._pin = S.PinGuard(S.hash_pin(pin) if pin else "", 5, 3, 15)
         r._terminal = TerminalManager({"enabled": enabled, "command_timeout": 5}, str(d))
         r._shutdown_event = threading.Event()
@@ -114,7 +113,7 @@ class TerminalUITests(unittest.TestCase):
     def test_enable_is_pin_gated_and_saved(self):
         r, cfg = self._router()
         self.assertTrue(S.is_critical_callback(["sh", "en"]))
-        r._pin.check(7, "1234")  # PIN kapisi gecildi
+        r._pin.check(7, "1234")  # the PIN gate was passed
         r._handle_callback(callback("sh:en"))
         self.assertTrue(r._terminal.enabled)
         self.assertTrue(json.loads(cfg.read_text())["terminal"]["enabled"])
@@ -128,17 +127,17 @@ class TerminalUITests(unittest.TestCase):
         self.assertIn(("delete", 901), r._tg.calls)
         self._say(r, "1234", mid=902)
         self.assertIsNotNone(r._terminal.get(100, 7))
-        # komut: mesaj silinir, sonuc ayni mesajda guncellenir, denetim kaydina yazilir
+        # command: the message is deleted, the result updated in the same message and written to the audit log
         self._say(r, "echo merhaba", mid=903)
         self.assertIn(("delete", 903), r._tg.calls)
         self.assertIn("merhaba", r.updates[-1][1])
         self.assertIn("sh:run", Path(r._audit._path).read_text())
-        # bot komutlari terminale gitmez, yol ile baslayan komutlar gider
+        # bot commands do not go to the terminal; commands starting with a path do
         before = len(r.updates)
         self._say(r, "/bin/echo yol", mid=904)
         self.assertIn("yol", r.updates[-1][1])
         self.assertGreater(len(r.updates), before)
-        # tehlikeli komut onay ister, calistirilmaz
+        # a dangerous command asks for confirmation and does not run
         self._say(r, "rm -rf ./x", mid=905)
         confirm = r.sent_msgs[-1]
         self.assertIn("rm -rf", confirm[0])
@@ -146,10 +145,10 @@ class TerminalUITests(unittest.TestCase):
         self.assertTrue(token_cb.startswith("sh:n:"))
         r._handle_callback(callback(token_cb))
         self.assertIn("rm -rf", r.updates[-1][1])
-        # etkilesimli program engellenir ve oneri verilir
+        # an interactive program is blocked and a suggestion is given
         self._say(r, "top", mid=906)
         self.assertIn("-bn1", r.sent_msgs[-1][0])
-        # /exit kapatir
+        # /exit closes it
         self._say(r, "/exit", mid=907)
         self.assertIsNone(r._terminal.get(100, 7))
 
@@ -161,7 +160,7 @@ class TerminalUITests(unittest.TestCase):
         r._handle_callback(callback(yes_cb))
         self.assertIn("kill -0", r.updates[-1][1])
         self.assertEqual(s.count, 1)
-        r._handle_callback(callback(yes_cb))  # ayni onay ikinci kez kullanilamaz
+        r._handle_callback(callback(yes_cb))  # the same confirmation cannot be used twice
         self.assertEqual(s.count, 1)
 
     def test_expired_session_does_not_run(self):

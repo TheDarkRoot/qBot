@@ -809,5 +809,11 @@
   "err_cat_name_required": "Kategori adı gerekli",
   "upd_err_invalid_tag": "Geçersiz sürüm etiketi: {tag}",
   "upd_err_downgrade": "{tag}, kurulu {current} sürümünden eski; eski sürüme geçiş engellenir.",
-  "help_tip": "<i>İpucu: Sohbete gönderdiğiniz her magnet linki ve .torrent dosyası için indirme öncesi kategori, klasör/dosya seçimi ve boş alan denetimi açılır.</i>"
+  "help_tip": "<i>İpucu: Sohbete gönderdiğiniz her magnet linki ve .torrent dosyası için indirme öncesi kategori, klasör/dosya seçimi ve boş alan denetimi açılır.</i>",
+  "err_hhmm": "Biçim: SS:DD (örn. {example})",
+  "err_range": "İzin verilen aralık: {min}–{max}",
+  "err_min": "En az: {min}",
+  "err_not_negative": "Değer 0 ya da daha büyük olmalı",
+  "err_rss_format": "Biçim: Ad | anahtar kelime [| hariç | kategori]",
+  "err_profile_format": "Biçim: Ad | http://ip:port | kullanıcı | parola [| kayıt_klasörü]"
 }

@@ -1,0 +1,69 @@
+"""Feature panels. Each module is a BotRouter mixin with its own `_cb_<kind>` callback handler
+and, where it asks for text, an `_input_<kind>` handler (see handlers/routing.py)."""
+
+from __future__ import annotations
+
+from handlers.features.auto_tasks import AutoTasksMixin
+from handlers.features.backup import BackupMixin
+from handlers.features.categories import CategoriesMixin
+from handlers.features.digest import DigestMixin
+from handlers.features.health_monitor import HealthMonitorMixin
+from handlers.features.oom import OomMixin
+from handlers.features.opkg import OpkgMixin
+from handlers.features.peers import PeersMixin
+from handlers.features.pins import PinsMixin
+from handlers.features.profiles import ProfilesMixin
+from handlers.features.quiet_hours import QuietHoursMixin
+from handlers.features.rss import RssMixin
+from handlers.features.search import SearchMixin
+from handlers.features.services import ServicesMixin
+from handlers.features.smart import SmartMixin
+from handlers.features.smart_rules import SmartRulesMixin
+from handlers.features.speed_schedule import SpeedScheduleMixin
+from handlers.features.torrent_manage import TorrentManageMixin
+from handlers.features.users import UsersMixin
+
+FEATURE_MIXINS = (
+    TorrentManageMixin,
+    RssMixin,
+    ServicesMixin,
+    OpkgMixin,
+    SmartMixin,
+    OomMixin,
+    DigestMixin,
+    SpeedScheduleMixin,
+    HealthMonitorMixin,
+    UsersMixin,
+    SearchMixin,
+    CategoriesMixin,
+    PeersMixin,
+    BackupMixin,
+    QuietHoursMixin,
+    SmartRulesMixin,
+    AutoTasksMixin,
+    ProfilesMixin,
+    PinsMixin,
+)
+
+# kind -> (minimum number of parts, takes text input)
+FEATURE_ROUTES = {
+    "tm": (2, True),
+    "rs": (2, True),
+    "sv": (2, False),
+    "op": (2, False),
+    "sm": (3, False),
+    "om": (2, True),
+    "dg": (2, True),
+    "ss": (2, True),
+    "ms": (2, True),
+    "us": (2, True),
+    "sr": (2, True),
+    "ct": (2, True),
+    "pr": (5, True),
+    "bk": (2, True),
+    "qh": (2, True),
+    "rl": (2, True),
+    "at": (2, True),
+    "pf": (2, True),
+    "mp": (2, False),
+}

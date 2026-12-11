@@ -1,1 +1,1 @@
-"""BotRouter parcalari (mixin siniflari). Bkz. handlers/router.py."""
+"""BotRouter parts (mixin classes). See handlers/router.py."""

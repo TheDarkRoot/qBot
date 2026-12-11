@@ -10,7 +10,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from collections.abc import Iterable
+from typing import Any
 
 
 class QBittorrentError(Exception):
@@ -25,8 +26,8 @@ class QBittorrentConnectionError(QBittorrentError):
     """Raised when qBittorrent server cannot be reached."""
 
 
-def _parse_version(version_str: str) -> Tuple[int, ...]:
-    parts: List[int] = []
+def _parse_version(version_str: str) -> tuple[int, ...]:
+    parts: list[int] = []
     for token in version_str.strip().lstrip("v").split("."):
         digits = "".join(ch for ch in token if ch.isdigit())
         if digits:
@@ -37,36 +38,36 @@ def _parse_version(version_str: str) -> Tuple[int, ...]:
 
 
 def _encode_multipart_formdata(
-    fields: Dict[str, str],
-    files: List[Tuple[str, str, bytes]],
-) -> Tuple[bytes, str]:
+    fields: dict[str, str],
+    files: list[tuple[str, str, bytes]],
+) -> tuple[bytes, str]:
     boundary = f"----qbot{uuid.uuid4().hex}"
-    chunks: List[bytes] = []
+    chunks: list[bytes] = []
 
     for name, value in fields.items():
-        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(f"--{boundary}\r\n".encode())
         chunks.append(
-            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8")
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
         )
-        chunks.append(f"{value}\r\n".encode("utf-8"))
+        chunks.append(f"{value}\r\n".encode())
 
     for field_name, filename, content in files:
         safe_name = filename.replace('"', "_").replace("\r", "").replace("\n", "")
         content_type = (
             mimetypes.guess_type(safe_name)[0] or "application/x-bittorrent"
         )
-        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(f"--{boundary}\r\n".encode())
         chunks.append(
             (
                 f'Content-Disposition: form-data; name="{field_name}"; '
                 f'filename="{safe_name}"\r\n'
-            ).encode("utf-8")
+            ).encode()
         )
-        chunks.append(f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"))
+        chunks.append(f"Content-Type: {content_type}\r\n\r\n".encode())
         chunks.append(content)
         chunks.append(b"\r\n")
 
-    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    chunks.append(f"--{boundary}--\r\n".encode())
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
@@ -94,26 +95,26 @@ class QBittorrentClient:
 
         self._lock = threading.RLock()
         self._cookie_jar = http.cookiejar.CookieJar()
-        self._webapi_version: Optional[Tuple[int, ...]] = None
+        self._webapi_version: tuple[int, ...] | None = None
         self._opener = self._build_opener(self._base_url, self._cookie_jar, self._verify_ssl)
 
     @staticmethod
     def _build_opener(
         base_url: str, cookie_jar: http.cookiejar.CookieJar, verify_ssl: bool
     ) -> urllib.request.OpenerDirector:
-        handlers: List[urllib.request.BaseHandler] = [
+        handlers: list[urllib.request.BaseHandler] = [
             urllib.request.HTTPCookieProcessor(cookie_jar)
         ]
         if base_url.lower().startswith("https://"):
             ssl_context = (
                 ssl.create_default_context()
                 if verify_ssl
-                else ssl._create_unverified_context()  # noqa: S323 - yalnizca kullanici kendi sunucusu icin kapattiysa
+                else ssl._create_unverified_context()  # noqa: S323 - only when the user turned it off for their own server
             )
             handlers.append(urllib.request.HTTPSHandler(context=ssl_context))
         return urllib.request.build_opener(*handlers)
 
-    def get_connection_info(self) -> Dict[str, Any]:
+    def get_connection_info(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "url": self._base_url,
@@ -124,10 +125,10 @@ class QBittorrentClient:
 
     def test_and_update_credentials(
         self,
-        base_url: Optional[str] = None,
-        username: Optional[str] = None,
-        password: Optional[str] = None,
-        verify_ssl: Optional[bool] = None,
+        base_url: str | None = None,
+        username: str | None = None,
+        password: str | None = None,
+        verify_ssl: bool | None = None,
     ) -> str:
         with self._lock:
             new_url = (base_url if base_url is not None else self._base_url).strip().rstrip("/")
@@ -172,9 +173,9 @@ class QBittorrentClient:
         self,
         method: str,
         endpoint: str,
-        params: Optional[Dict[str, Any]] = None,
-        data: Optional[Dict[str, Any]] = None,
-        files: Optional[List[Tuple[str, str, bytes]]] = None,
+        params: dict[str, Any] | None = None,
+        data: dict[str, Any] | None = None,
+        files: list[tuple[str, str, bytes]] | None = None,
         allow_relogin: bool = True,
     ) -> bytes:
         with self._lock:
@@ -189,7 +190,7 @@ class QBittorrentClient:
                 "Referer": f"{self._base_url}/",
                 "User-Agent": "qbot/2.6",
             }
-            body: Optional[bytes] = None
+            body: bytes | None = None
 
             if method.upper() == "POST":
                 if files:
@@ -236,7 +237,7 @@ class QBittorrentClient:
                     f"Cannot reach qBittorrent at {self._base_url}: {exc}"
                 ) from exc
 
-    def _get_json(self, endpoint: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    def _get_json(self, endpoint: str, params: dict[str, Any] | None = None) -> Any:
         raw = self._request("GET", endpoint, params=params)
         if not raw:
             return None
@@ -245,11 +246,11 @@ class QBittorrentClient:
         except json.JSONDecodeError as exc:
             raise QBittorrentError(f"Invalid JSON response from {endpoint}") from exc
 
-    def _get_text(self, endpoint: str, params: Optional[Dict[str, Any]] = None) -> str:
+    def _get_text(self, endpoint: str, params: dict[str, Any] | None = None) -> str:
         raw = self._request("GET", endpoint, params=params)
         return raw.decode("utf-8", errors="replace").strip()
 
-    # ---- Kimlik Dogrulama ve Uygulama Bilgisi ----
+    # ---- Authentication and application info ----
 
     def login(self) -> None:
         with self._lock:
@@ -278,7 +279,7 @@ class QBittorrentClient:
     def get_webapi_version(self) -> str:
         return self._get_text("/api/v2/app/webapiVersion")
 
-    def get_preferences(self) -> Dict[str, Any]:
+    def get_preferences(self) -> dict[str, Any]:
         return self._get_json("/api/v2/app/preferences")
 
     def get_main_log(
@@ -288,7 +289,7 @@ class QBittorrentClient:
         warning: bool = True,
         critical: bool = True,
         last_known_id: int = -1,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         params = {
             "normal": "true" if normal else "false",
             "info": "true" if info else "false",
@@ -299,9 +300,9 @@ class QBittorrentClient:
         res = self._get_json("/api/v2/log/main", params=params)
         return res if isinstance(res, list) else []
 
-    # ---- Transfer, Hiz Kontrolleri ve Peer Engelleme ----
+    # ---- Transfer, speed limits and peer banning ----
 
-    def get_transfer_info(self) -> Dict[str, Any]:
+    def get_transfer_info(self) -> dict[str, Any]:
         return self._get_json("/api/v2/transfer/info")
 
     def get_speed_limits_mode(self) -> bool:
@@ -324,7 +325,7 @@ class QBittorrentClient:
             data={"limit": max(0, int(limit_bytes_per_sec))},
         )
 
-    def get_torrent_peers(self, torrent_hash: str) -> Dict[str, Any]:
+    def get_torrent_peers(self, torrent_hash: str) -> dict[str, Any]:
         res = self._get_json("/api/v2/sync/torrentPeers", params={"hash": torrent_hash.strip()})
         return res if isinstance(res, dict) else {}
 
@@ -334,22 +335,22 @@ class QBittorrentClient:
             return
         self._request("POST", "/api/v2/transfer/banPeers", data={"peers": peer_str})
 
-    # ---- Torrent Listeleme, Detay ve Kategoriler ----
+    # ---- Torrent listing, details and categories ----
 
     def get_torrents(
         self,
-        filter_state: Optional[str] = None,
-        category: Optional[str] = None,
+        filter_state: str | None = None,
+        category: str | None = None,
         sort: str = "added_on",
         reverse: bool = True,
-        hashes: Optional[str | Iterable[str]] = None,
-    ) -> List[Dict[str, Any]]:
+        hashes: str | Iterable[str] | None = None,
+    ) -> list[dict[str, Any]]:
         if filter_state == "paused" and self.is_v5:
             filter_state = "stopped"
         elif filter_state == "stopped" and not self.is_v5:
             filter_state = "paused"
 
-        params: Dict[str, Any] = {
+        params: dict[str, Any] = {
             "filter": filter_state,
             "category": category,
             "sort": sort,
@@ -359,20 +360,20 @@ class QBittorrentClient:
             params["hashes"] = _join_hashes(hashes)
         return self._get_json("/api/v2/torrents/info", params=params) or []
 
-    def get_torrent(self, torrent_hash: str) -> Optional[Dict[str, Any]]:
+    def get_torrent(self, torrent_hash: str) -> dict[str, Any] | None:
         cleaned = str(torrent_hash or "").strip()
         if not cleaned:
             return None
         items = self._get_json("/api/v2/torrents/info", params={"hashes": cleaned}) or []
         return items[0] if items else None
 
-    def get_torrent_trackers(self, torrent_hash: str) -> List[Dict[str, Any]]:
+    def get_torrent_trackers(self, torrent_hash: str) -> list[dict[str, Any]]:
         return self._get_json("/api/v2/torrents/trackers", params={"hash": torrent_hash}) or []
 
-    def get_torrent_files(self, torrent_hash: str) -> List[Dict[str, Any]]:
+    def get_torrent_files(self, torrent_hash: str) -> list[dict[str, Any]]:
         return self._get_json("/api/v2/torrents/files", params={"hash": torrent_hash}) or []
 
-    def get_categories(self) -> Dict[str, Any]:
+    def get_categories(self) -> dict[str, Any]:
         return self._get_json("/api/v2/torrents/categories") or {}
 
     def create_category(self, category: str, save_path: str = "") -> None:
@@ -403,11 +404,11 @@ class QBittorrentClient:
             data={"categories": cat_str},
         )
 
-    def get_tags(self) -> List[str]:
+    def get_tags(self) -> list[str]:
         res = self._get_json("/api/v2/torrents/tags")
         return [str(x) for x in res] if isinstance(res, list) else []
 
-    # ---- Torrent Ekleme ----
+    # ---- Adding torrents ----
 
     def _build_add_fields(
         self,
@@ -416,8 +417,8 @@ class QBittorrentClient:
         paused: bool = False,
         sequential: bool = False,
         first_last_piece_prio: bool = False,
-    ) -> Dict[str, str]:
-        fields: Dict[str, str] = {}
+    ) -> dict[str, str]:
+        fields: dict[str, str] = {}
         if save_path:
             fields["savepath"] = save_path
         if category:
@@ -475,7 +476,7 @@ class QBittorrentClient:
         )
         return raw.decode("utf-8", errors="replace").strip() == "Ok."
 
-    # ---- Torrent Kontrol, Yeniden Adlandirma, Konum, Kategori/Etiket, Kuyruk ve Tracker ----
+    # ---- Torrent control, rename, location, category/tags, queue and trackers ----
 
     def pause_torrents(self, hashes: str | Iterable[str]) -> None:
         endpoint = "/api/v2/torrents/stop" if self.is_v5 else "/api/v2/torrents/pause"
@@ -501,9 +502,9 @@ class QBittorrentClient:
         self._request("POST", "/api/v2/torrents/recheck", data={"hashes": _join_hashes(hashes)})
 
     def export_torrent(self, torrent_hash: str) -> bytes:
-        """.torrent dosyasini disa aktar (qBittorrent 4.5+, WebAPI 2.8.14+).
+        """.torrent export (qBittorrent 4.5+, WebAPI 2.8.14+).
 
-        Meta veri henuz yoksa (magnet indiriliyor) qBittorrent 409 dondurur.
+        qBittorrent answers 409 while the metadata is not there yet (magnet still resolving).
         """
         data = self._request("GET", "/api/v2/torrents/export", params={"hash": torrent_hash.strip()})
         if not data or not data.startswith(b"d"):
@@ -609,9 +610,9 @@ class QBittorrentClient:
             data={"hashes": _join_hashes(hashes), "limit": max(0, int(limit_bytes_per_sec))},
         )
 
-    # ---- RSS Akislari ve Otomatik Indirme Kurallari ----
+    # ---- RSS feeds and auto-download rules ----
 
-    def get_rss_items(self, with_data: bool = False) -> Dict[str, Any]:
+    def get_rss_items(self, with_data: bool = False) -> dict[str, Any]:
         return (
             self._get_json(
                 "/api/v2/rss/items",
@@ -626,11 +627,11 @@ class QBittorrentClient:
     def remove_rss_item(self, path: str) -> None:
         self._request("POST", "/api/v2/rss/removeItem", data={"path": path})
 
-    def get_rss_rules(self) -> Dict[str, Any]:
+    def get_rss_rules(self) -> dict[str, Any]:
         res = self._get_json("/api/v2/rss/rules")
         return res if isinstance(res, dict) else {}
 
-    def set_rss_rule(self, rule_name: str, rule_def: Dict[str, Any]) -> None:
+    def set_rss_rule(self, rule_name: str, rule_def: dict[str, Any]) -> None:
         self._request(
             "POST",
             "/api/v2/rss/setRule",
@@ -643,9 +644,9 @@ class QBittorrentClient:
     def remove_rss_rule(self, rule_name: str) -> None:
         self._request("POST", "/api/v2/rss/removeRule", data={"ruleName": rule_name.strip()})
 
-    # ---- Yerlesik qBittorrent Arama Motoru API ----
+    # ---- qBittorrent's built-in search engine API ----
 
-    def get_search_plugins(self) -> List[Dict[str, Any]]:
+    def get_search_plugins(self) -> list[dict[str, Any]]:
         res = self._get_json("/api/v2/search/plugins")
         return res if isinstance(res, list) else []
 
@@ -660,13 +661,13 @@ class QBittorrentClient:
         data = json.loads(raw.decode("utf-8"))
         return int(data["id"])
 
-    def get_search_status(self, job_id: int) -> List[Dict[str, Any]]:
+    def get_search_status(self, job_id: int) -> list[dict[str, Any]]:
         res = self._get_json("/api/v2/search/status", params={"id": int(job_id)})
         return res if isinstance(res, list) else []
 
     def get_search_results(
         self, job_id: int, limit: int = 30, offset: int = 0
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         res = self._get_json(
             "/api/v2/search/results",
             params={"id": int(job_id), "limit": int(limit), "offset": int(offset)},

@@ -76,10 +76,10 @@ class TrafficTests(unittest.TestCase):
         s = m.summary(date(2027, 1, 1))
         self.assertEqual(s["month"][0], GB)
         self.assertEqual(s["prev_month"][0], 2 * GB)
-        self.cnt["rx"] = 100  # PPPoE yeniden baglanma
+        self.cnt["rx"] = 100  # PPPoE reconnect
         m.sample(datetime(2027, 1, 1, 0, 2))
         self.assertEqual(m.summary(date(2027, 1, 1))["today"][0], GB + 100)
-        self.cnt["iface"] = "eth3"; self.cnt["rx"] = 50 * GB  # arayuz degisti: sahte artis yok
+        self.cnt["iface"] = "eth3"; self.cnt["rx"] = 50 * GB  # the interface changed: no fake increase
         m.sample(datetime(2027, 1, 1, 0, 3))
         self.assertEqual(m.summary(date(2027, 1, 1))["today"][0], GB + 100)
         m.flush(force=True)
@@ -93,6 +93,12 @@ class TrafficTests(unittest.TestCase):
 
 
 class WanMonitorTests(unittest.TestCase):
+    def setUp(self):
+        import core.formatters as F  # formats are English without a translator; other tests may have set one
+        saved = F._CTX["tr"]
+        F.set_translator(None)
+        self.addCleanup(F.set_translator, saved)
+
     def test_tcp_probe(self):
         srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
         self.assertTrue(W.tcp_probe([("127.0.0.1", srv.getsockname()[1])], timeout=1))
@@ -107,13 +113,13 @@ class WanMonitorTests(unittest.TestCase):
         t0 = 1_800_000_000
         net["up"] = False; w.check(t0 + 20); w.check(t0 + 40)
         net["up"] = True
-        self.assertIsNone(w.check(t0 + 60))  # kisa aksama
+        self.assertIsNone(w.check(t0 + 60))  # short hiccup
         net["up"] = False
         for i in range(3):
             w.check(t0 + 100 + i * 20)
         self.assertEqual(w.outage_since(), t0 + 100)
         w2 = W.WanMonitor(StateStore(d / "s.json"), {"enabled": True}, probe=lambda: net["up"])
-        self.assertEqual(w2.outage_since(), t0 + 100)  # yeniden baslatmada korunur
+        self.assertEqual(w2.outage_since(), t0 + 100)  # kept across a restart
         net["up"] = True
         self.assertEqual(w2.check(t0 + 1140), {"start": t0 + 100, "end": t0 + 1140})
         self.assertEqual(w2.stats(30, now=t0 + 2000)[0], 1)

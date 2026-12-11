@@ -3,9 +3,9 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Iterable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Iterable, List, Optional
 
 
 class RedactingFormatter(logging.Formatter):
@@ -20,9 +20,9 @@ class RedactingFormatter(logging.Formatter):
         secrets: Iterable[str],
     ) -> None:
         super().__init__(fmt=fmt, datefmt=datefmt)
-        # Listeyi kopyalamadan referans olarak tut; calisma aninda eklenen
-        # sifreler (ayarlar / profiller) de otomatik maskelenir.
-        self._secrets: List[str] = secrets if isinstance(secrets, list) else list(secrets)
+        # Keep the list by reference instead of copying it, so passwords added at run time
+        # (settings / profiles) are masked automatically as well.
+        self._secrets: list[str] = secrets if isinstance(secrets, list) else list(secrets)
 
     def _redact(self, text: str) -> str:
         masked = self._TOKEN_PATTERN.sub(r"\1[REDACTED]", text)
@@ -40,7 +40,7 @@ def setup_logger(
     level_name: str = "INFO",
     secrets: Iterable[str] = (),
     log_to_file: bool = False,
-    log_file: Optional[Path] = None,
+    log_file: Path | None = None,
 ) -> logging.Logger:
     logger = logging.getLogger("qbot")
     level = getattr(logging, level_name.upper(), logging.INFO)

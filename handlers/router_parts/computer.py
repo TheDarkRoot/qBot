@@ -1,9 +1,9 @@
-"""Bilgisayarim paneli: Wake-on-LAN, kapat / uyku / yeniden baslat (v2.17.0)."""
+"""My Computer panel: Wake-on-LAN, shutdown / sleep / restart (v2.17.0)."""
 
 from __future__ import annotations
 
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from core import notify_buttons as nb
 from core.computer import (
@@ -13,7 +13,7 @@ from core.computer import (
     validate_user,
     windows_setup_script,
 )
-from core.config import ConfigError, update_config_values
+from core.config import ConfigError
 from handlers.router_parts.base import RouterContext
 from telegram.client import TelegramError, escape_html
 
@@ -23,7 +23,7 @@ COMPUTER_NAV = ("💻", "btn_computer", "pc:m")
 
 
 class ComputerMixin(RouterContext):
-    """Bilgisayarim: uzaktan acma ve guc islemleri."""
+    """My Computer: remote wake-up and power actions."""
 
     def _pc(self):
         return getattr(self, "_computer", None)
@@ -32,8 +32,8 @@ class ComputerMixin(RouterContext):
         pc = self._pc()
         return (pc.cfg.get("name") if pc else "") or self._tr.t("btn_computer")
 
-    # ---- durum paneli satiri ----
-    def _dash_computer_line(self) -> Optional[str]:
+    # ---- status panel line ----
+    def _dash_computer_line(self) -> str | None:
         pc = self._pc()
         if pc is None:
             return None
@@ -45,10 +45,10 @@ class ComputerMixin(RouterContext):
         return self._tr.t("pc_dash_off", name=escape_html(self._pc_name()))
 
     # ---- paneller ----
-    def _render_computer_panel(self, banner: str = "") -> Tuple[str, Dict[str, Any]]:
+    def _render_computer_panel(self, banner: str = "") -> tuple[str, dict[str, Any]]:
         t = self._tr.t
         pc = self._pc()
-        home = [{"text": f"🏠 {t('btn_menu')}", "callback_data": "mn:home"}]
+        home = [self._btn_home()]
         if pc is None or not pc.configured():
             text = t("pc_not_configured")
             if banner:
@@ -66,7 +66,7 @@ class ComputerMixin(RouterContext):
         )
         if banner:
             text = f"{banner}\n\n{text}"
-        rows: List[List[Dict[str, str]]] = []
+        rows: list[list[dict[str, str]]] = []
         if not online:
             rows.append([{"text": f"⚡ {t('btn_pc_wake')}", "callback_data": "pc:wk"}])
         if online and pc.power_ready():
@@ -77,12 +77,12 @@ class ComputerMixin(RouterContext):
             rows.append([{"text": f"🔄 {t('btn_pc_reboot')}", "callback_data": "pc:ask:rb"}])
         rows.append([
             {"text": f"⚙️ {t('btn_pc_setup')}", "callback_data": "pc:set"},
-            {"text": f"🔄 {t('btn_refresh')}", "callback_data": "pc:m"},
+            self._btn_refresh("pc:m"),
         ])
         rows.append(home)
         return text, {"inline_keyboard": rows}
 
-    def _render_computer_setup(self, banner: str = "") -> Tuple[str, Dict[str, Any]]:
+    def _render_computer_setup(self, banner: str = "") -> tuple[str, dict[str, Any]]:
         t = self._tr.t
         pc = self._pc()
         be = pc.ssh.backend() if pc else ""
@@ -106,32 +106,26 @@ class ComputerMixin(RouterContext):
         ]
         if pc.ssh.has_key():
             rows.append([{"text": f"♻️ {t('btn_pc_keynew')}", "callback_data": "pc:keynew"}])
-        rows.append([{"text": f"⬅️ {t('btn_back')}", "callback_data": "pc:m"}, {"text": f"🏠 {t('btn_menu')}", "callback_data": "mn:home"}])
+        rows.append([self._btn_back("pc:m"), self._btn_home()])
         return text, {"inline_keyboard": rows}
 
-    def _render_computer_picker(self, chat_id: int) -> Tuple[str, Dict[str, Any]]:
+    def _render_computer_picker(self, chat_id: int) -> tuple[str, dict[str, Any]]:
         t = self._tr.t
         devices = read_arp_table()[:20]
         with self._lock:
             self._pc_arp_cache = getattr(self, "_pc_arp_cache", {})
             self._pc_arp_cache[chat_id] = devices
         rows = [[{"text": f"{d['ip']} · {d['mac']}", "callback_data": f"pc:pk:{i}"}] for i, d in enumerate(devices)]
-        rows.append([{"text": f"⬅️ {t('btn_back')}", "callback_data": "pc:set"}, {"text": f"🔄 {t('btn_refresh')}", "callback_data": "pc:arp"}])
+        rows.append([self._btn_back("pc:set"), self._btn_refresh("pc:arp")])
         return (t("pc_pick_msg") if devices else t("pc_pick_empty")), {"inline_keyboard": rows}
 
-    # ---- kayit ----
+    # ---- saving ----
     def _save_computer(self, **kwargs: Any) -> None:
-        pc = self._pc()
-        cfg = pc.update(**kwargs)
-        if self._config_path is not None:
-            update_config_values(self._config_path, {("computer", k): cfg[k] for k in kwargs})
-        sec = self._cfg.setdefault("computer", {})
-        for k in kwargs:
-            sec[k] = cfg[k]
+        self._settings.save({("computer", k): v for k, v in kwargs.items()})
 
-    # ---- arka plan islemleri ----
+    # ---- background jobs ----
     def _pc_thread(self, fn: Any, *args: Any) -> None:
-        """Uzun sureli bekleme (dakikalarca) yapan islemler havuzu tikamasin diye ayri is parcacigi."""
+        """A separate thread for actions that wait for a long time (minutes), so the pool is not blocked."""
         def _safe() -> None:
             try:
                 fn(*args)
@@ -218,12 +212,12 @@ class ComputerMixin(RouterContext):
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
 
     # ---- callback ----
-    def _handle_computer_callback(self, cb_id: str, chat_id: int, msg_id: int, user_id: int, parts: List[str]) -> None:
+    def _handle_computer_callback(self, cb_id: str, chat_id: int, msg_id: int, user_id: int, parts: list[str]) -> None:
         t = self._tr.t
         pc = self._pc()
         sub = parts[1]
         if pc is None:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         if sub == "m":
             text, markup = self._render_computer_panel()
@@ -242,22 +236,22 @@ class ComputerMixin(RouterContext):
         elif sub == "in" and len(parts) >= 3 and f"pc_{parts[2]}" in _PC_FIELDS:
             field = f"pc_{parts[2]}"
             self._arm_input(chat_id, user_id, field, msg_id, {})
-            markup = {"inline_keyboard": [[{"text": f"❌ {t('btn_cancel')}", "callback_data": "pc:set"}]]}
+            markup = {"inline_keyboard": [[self._btn_cancel("pc:set")]]}
             self._update_msg(chat_id, msg_id, t(f"pc_prompt_{parts[2]}"), reply_markup=markup)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         elif sub in ("key", "keynew"):
-            self._tg.answer_callback_query(cb_id, text=t("pc_key_preparing"))
+            self._ack(cb_id, t("pc_key_preparing"))
             self._run_bg(self._pc_send_key_bg, chat_id, msg_id, sub == "keynew")
             return
         elif sub == "test":
-            self._tg.answer_callback_query(cb_id, text=t("pc_testing"))
+            self._ack(cb_id, t("pc_testing"))
             text, markup = self._render_computer_setup(t("pc_testing"))
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._run_bg(self._pc_test_bg, chat_id, msg_id)
             return
         elif sub == "wk":
-            self._tg.answer_callback_query(cb_id, text=t("btn_pc_wake"))
+            self._ack(cb_id, t("btn_pc_wake"))
             self._pc_thread(self._pc_wake_bg, chat_id, msg_id, user_id)
             return
         elif sub == "ask" and len(parts) >= 3 and parts[2] in _POWER_LABELS:
@@ -265,17 +259,17 @@ class ComputerMixin(RouterContext):
             text = t("pc_confirm", name=escape_html(self._pc_name()), action=label)
             markup = {"inline_keyboard": [
                 [{"text": f"✅ {label}", "callback_data": f"pc:do:{parts[2]}"}],
-                [{"text": f"❌ {t('btn_cancel')}", "callback_data": "pc:m"}],
+                [self._btn_cancel("pc:m")],
             ]}
         elif sub == "do" and len(parts) >= 3 and parts[2] in _POWER_LABELS:
-            self._tg.answer_callback_query(cb_id, text=t(_POWER_LABELS[parts[2]]))
+            self._ack(cb_id, t(_POWER_LABELS[parts[2]]))
             self._pc_thread(self._pc_power_bg, chat_id, msg_id, user_id, parts[2])
             return
         else:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id)
+        self._ack(cb_id)
 
     def _consume_computer_input(self, chat_id: int, user_id: int, field: str, panel_msg_id: int, val: str) -> bool:
         banner = ""
@@ -294,7 +288,7 @@ class ComputerMixin(RouterContext):
                 banner = self._tr.t("settings_saved")
             except ValueError as exc:
                 self._arm_input(chat_id, user_id, field, panel_msg_id, {})
-                markup = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": "pc:set"}]]}
+                markup = {"inline_keyboard": [[self._btn_cancel("pc:set")]]}
                 prompt = self._tr.t(f"pc_prompt_{field[3:]}")
                 self._update_msg(chat_id, panel_msg_id, f"{self._tr.t('pc_invalid', error=escape_html(str(exc)))}\n\n{prompt}", reply_markup=markup)
                 return True

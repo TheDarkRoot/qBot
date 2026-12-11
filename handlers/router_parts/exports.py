@@ -1,4 +1,4 @@
-"""Disa aktarma: magnet, .torrent ve torrent listesi yedegi."""
+"""Export: magnet, .torrent and a torrent list backup."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from telegram.client import escape_html
 
 
 class ExportMixin(RouterContext):
-    """Disa aktarma: magnet, .torrent ve torrent listesi yedegi."""
+    """Export: magnet, .torrent and a torrent list backup."""
 
 
     # ---- Magnet / .torrent (v2.14.0) ----
@@ -31,7 +31,7 @@ class ExportMixin(RouterContext):
     def _handle_torrent_export_callback(self, cb_id: str, chat_id: int, kind: str, short_hash: str) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         fh = str(torrent.get("hash") or "")
         name = str(torrent.get("name") or fh[:12])
@@ -40,20 +40,20 @@ class ExportMixin(RouterContext):
             try:
                 full = uri if uri.startswith("magnet:?") else build_magnet(fh, name)
             except ValueError:
-                self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+                self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
                 return
             self._send_magnet_message(chat_id, name, fh, full)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         try:
             data = self._qbt.export_torrent(fh)
         except QBittorrentError as exc:
             msg = str(exc)
             key = "tx_no_meta" if "409" in msg else ("tx_unsupported" if "404" in msg or "405" in msg else None)
-            self._tg.answer_callback_query(cb_id, text=self._tr.t(key) if key else msg[:180], show_alert=True)
+            self._ack(cb_id, self._tr.t(key) if key else msg[:180], alert=True)
             return
         safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip(" ._")[:80] or fh[:12]
-        self._tg.answer_callback_query(cb_id, text=self._tr.t("export_preparing"))
+        self._ack(cb_id, self._tr.t("export_preparing"))
         res = self._tg.send_document(
             chat_id=chat_id,
             filename=f"{safe}.torrent",

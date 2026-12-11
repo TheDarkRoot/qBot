@@ -1,4 +1,4 @@
-"""deploy/qbot_update.sh uctan uca testi (git + POSIX sh gerekir)."""
+"""End-to-end test of deploy/qbot_update.sh (needs git + a POSIX sh)."""
 
 import json
 import os
@@ -36,7 +36,7 @@ class UpdaterEndToEnd(unittest.TestCase):
         self.git("init", "-q", "--bare", str(self.bare))
         self.src = self.base / "src"
         shutil.copytree(ROOT, self.src, ignore=IGNORE)
-        # Bu senaryolar imzasiz surumlerle calisir: deponun gercek anahtar listesi degil, bos sablon kullanilir.
+        # These scenarios use unsigned versions: an empty template instead of the repository's real key list.
         (self.src / "deploy" / "allowed_signers").write_text("# imza dogrulamasi kapali (test)\n", encoding="utf-8")
         self.git("init", "-q", cwd=self.src)
         self.release("2.7.0", first=True)
@@ -44,12 +44,12 @@ class UpdaterEndToEnd(unittest.TestCase):
         self.release("2.7.1")
         with (self.src / "core" / "formatters.py").open("a") as fh:
             fh.write("\nimport nonexistent_mod_xyz\n")
-        self.release("2.7.2")                                  # import testinden gecemez
+        self.release("2.7.2")                                  # cannot pass the import test
         self.git("checkout", "-q", "v2.7.1", "--", "core/formatters.py", cwd=self.src)
         (self.src / "CRASH").write_text("x")
-        self.release("2.7.3")                                  # acilista coker
+        self.release("2.7.3")                                  # crashes at start-up
         (self.src / "CRASH").unlink()
-        self.release("2.6.0")                                  # eski surum (dusurme testi)
+        self.release("2.6.0")                                  # older version (downgrade test)
         self.git("push", "-q", "origin", "main", "--tags", cwd=self.src)
 
         self.dir = self.base / "install"
@@ -107,7 +107,7 @@ class UpdaterEndToEnd(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "posix" and shutil.which("git") and shutil.which("sh"), "git ve POSIX sh gerekir")
 class SignedUpdaterEndToEnd(UpdaterEndToEnd):
-    """v2.23.0: kurulu surumdeki deploy/allowed_signers ile etiket imzasi dogrulanir."""
+    """v2.23.0: the tag signature is verified with deploy/allowed_signers of the installed version."""
 
     def setUp(self):
         from tests import sigtools as st
@@ -128,17 +128,17 @@ class SignedUpdaterEndToEnd(UpdaterEndToEnd):
         signers = self.src / "deploy" / "allowed_signers"
         signers.write_text(st.signer_line(st.public_key(self.key_a)) + "\n")
         self.git("init", "-q", cwd=self.src)
-        self.release("2.7.0")                                   # kurulu surum: yalnizca A anahtarina guvenir
+        self.release("2.7.0")                                   # installed version: trusts key A only
         self.git("remote", "add", "origin", "https://github.com/test/qbot", cwd=self.src)
-        self.release("2.7.1", key=self.key_a)                   # gecerli imza
+        self.release("2.7.1", key=self.key_a)                   # valid signature
         self.release("2.7.2")                                   # imzasiz
-        self.release("2.7.3", key=self.key_b)                   # yabanci anahtar
-        self.release("2.7.4", key=self.key_a, tamper=True)      # imzadan sonra degistirilmis
-        with signers.open("a") as fh:                           # anahtar degisimi: B eklenir, A ile imzali
+        self.release("2.7.3", key=self.key_b)                   # foreign key
+        self.release("2.7.4", key=self.key_a, tamper=True)      # modified after signing
+        with signers.open("a") as fh:                           # key rotation: B is added, signed with A
             fh.write(st.signer_line(st.public_key(self.key_b), "new@example.com") + "\n")
         self.release("2.7.5", key=self.key_a)
-        self.release("2.7.6", key=self.key_b)                   # artik B de gecerli
-        self.release("2.7.7")                                   # imzasiz (acil durum anahtari testi)
+        self.release("2.7.6", key=self.key_b)                   # B is valid now too
+        self.release("2.7.7")                                   # unsigned (emergency key test)
         self.git("push", "-q", "origin", "main", "--tags", cwd=self.src)
 
         self.dir = self.base / "install"
@@ -172,12 +172,12 @@ class SignedUpdaterEndToEnd(UpdaterEndToEnd):
             self.assertIn(why, res["error"])
         tag, res = self.run_updater("update", "v2.7.5")
         self.assertEqual(tag, "v2.7.5")
-        tag, res = self.run_updater("update", "v2.7.6")   # B anahtari artik kurulu surumde guvenilir
+        tag, res = self.run_updater("update", "v2.7.6")   # key B is now trusted by the installed version
         self.assertEqual(tag, "v2.7.6")
         tag, res = self.run_updater("update", "v2.7.7")
         self.assertEqual((tag, res.get("status")), ("v2.7.6", "failed"))
         (self.dir / ".allow_unsigned_update").write_text("")
-        tag, res = self.run_updater("update", "v2.7.7")   # cihazdaki acil durum dosyasi
+        tag, res = self.run_updater("update", "v2.7.7")   # the emergency file on the device
         self.assertEqual(tag, "v2.7.7")
         log = (self.dir / "logs" / "update.log").read_text()
         self.assertIn(".allow_unsigned_update exists", log)

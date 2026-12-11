@@ -809,5 +809,11 @@
   "err_cat_name_required": "Kategoriename erforderlich",
   "upd_err_invalid_tag": "Ungültiges Versions-Tag: {tag}",
   "upd_err_downgrade": "{tag} ist älter als die installierte {current}; Downgrades sind gesperrt.",
-  "help_tip": "<i>Tipp: Senden Sie einen Magnet-Link oder eine .torrent-Datei direkt in diesen Chat, um vor dem Start Kategorie, Dateien und freien Speicher zu prüfen.</i>"
+  "help_tip": "<i>Tipp: Senden Sie einen Magnet-Link oder eine .torrent-Datei direkt in diesen Chat, um vor dem Start Kategorie, Dateien und freien Speicher zu prüfen.</i>",
+  "err_hhmm": "Format: HH:MM (z. B. {example})",
+  "err_range": "Erlaubter Bereich: {min}–{max}",
+  "err_min": "Mindestens: {min}",
+  "err_not_negative": "Muss 0 oder größer sein",
+  "err_rss_format": "Format: Name | Stichwort [| Ausschluss | Kategorie]",
+  "err_profile_format": "Format: Name | http://ip:port | Benutzer | Passwort [| Speicherpfad]"
 }

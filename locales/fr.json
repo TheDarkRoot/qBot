@@ -809,5 +809,11 @@
   "err_cat_name_required": "Nom de catégorie requis",
   "upd_err_invalid_tag": "Étiquette de version invalide : {tag}",
   "upd_err_downgrade": "{tag} est plus ancienne que la {current} installée ; les retours en arrière sont bloqués.",
-  "help_tip": "<i>Astuce : Envoyez un lien magnet ou un fichier .torrent dans ce chat pour choisir la catégorie, les fichiers et vérifier l'espace disque avant le téléchargement.</i>"
+  "help_tip": "<i>Astuce : Envoyez un lien magnet ou un fichier .torrent dans ce chat pour choisir la catégorie, les fichiers et vérifier l'espace disque avant le téléchargement.</i>",
+  "err_hhmm": "Format : HH:MM (ex. {example})",
+  "err_range": "Plage autorisée : {min}–{max}",
+  "err_min": "Minimum : {min}",
+  "err_not_negative": "Doit être supérieur ou égal à 0",
+  "err_rss_format": "Format : Nom | mot-clé [| exclure | catégorie]",
+  "err_profile_format": "Format : Nom | http://ip:port | utilisateur | mot de passe [| dossier]"
 }

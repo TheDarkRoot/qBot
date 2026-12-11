@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 
 class BencodeError(ValueError):
     """Raised when a .torrent file cannot be decoded."""
 
 
-# Gercek .torrent dosyalari 5-6 seviyeden derin degildir; kotu niyetli/bozuk bir dosyanin
-# Python'un ozyineleme sinirina carpip botu cevapsiz birakmasini onlemek icin ust sinir.
+# Real .torrent files are never deeper than 5-6 levels; this upper bound stops a malicious or broken
+# file from hitting Python's recursion limit and leaving the bot unresponsive.
 MAX_DEPTH = 64
 
 
 def _decode_item(
     data: bytes, pos: int, capture_info: bool = False, depth: int = 0
-) -> Tuple[Any, int, Optional[Tuple[int, int]]]:
+) -> tuple[Any, int, tuple[int, int] | None]:
     if pos >= len(data):
         raise BencodeError("Unexpected end of bencoded data.")
     if depth > MAX_DEPTH:
@@ -27,7 +27,7 @@ def _decode_item(
         return int(data[pos + 1 : end]), end + 1, None
 
     if token == b"l":
-        items: List[Any] = []
+        items: list[Any] = []
         cur = pos + 1
         while cur < len(data) and data[cur : cur + 1] != b"e":
             val, cur, _ = _decode_item(data, cur, False, depth + 1)
@@ -37,9 +37,9 @@ def _decode_item(
         return items, cur + 1, None
 
     if token == b"d":
-        result: Dict[bytes, Any] = {}
+        result: dict[bytes, Any] = {}
         cur = pos + 1
-        info_span: Optional[Tuple[int, int]] = None
+        info_span: tuple[int, int] | None = None
         while cur < len(data) and data[cur : cur + 1] != b"e":
             key, cur, _ = _decode_item(data, cur, False, depth + 1)
             if not isinstance(key, bytes):
@@ -66,7 +66,7 @@ def _decode_item(
 
 
 def _length(raw: Any) -> int:
-    """Dosya boyutu: negatif ya da sayi olmayan degerler bozuk dosya demektir."""
+    """File size: a negative or non-integer value means the file is broken."""
     if raw is None:
         return 0
     if not isinstance(raw, int) or isinstance(raw, bool) or raw < 0:
@@ -82,7 +82,7 @@ def _decode_str(raw: Any, fallback: str = "") -> str:
     return fallback
 
 
-def parse_torrent_bytes(content: bytes) -> Dict[str, Any]:
+def parse_torrent_bytes(content: bytes) -> dict[str, Any]:
     """Parse a .torrent file using stdlib only and extract info_hash, folders, and files."""
     if not isinstance(content, (bytes, bytearray)) or not content:
         raise BencodeError("Empty .torrent payload.")
@@ -96,16 +96,16 @@ def parse_torrent_bytes(content: bytes) -> Dict[str, Any]:
     if not isinstance(root, dict) or b"info" not in root or not isinstance(root[b"info"], dict):
         raise BencodeError("Missing 'info' dictionary in .torrent file.")
 
-    info: Dict[bytes, Any] = root[b"info"]
+    info: dict[bytes, Any] = root[b"info"]
     info_hash = ""
     if info_span is not None:
         start, end = info_span
-        info_hash = hashlib.sha1(content[start:end], usedforsecurity=False).hexdigest()  # BitTorrent info-hash standardi.lower()
+        info_hash = hashlib.sha1(content[start:end], usedforsecurity=False).hexdigest()  # the BitTorrent info-hash standard.lower()
 
     torrent_name = _decode_str(info.get(b"name.utf-8") or info.get(b"name"), "torrent")
 
-    files: List[Dict[str, Any]] = []
-    folders: List[str] = []
+    files: list[dict[str, Any]] = []
+    folders: list[str] = []
     seen_folders = set()
 
     raw_files = info.get(b"files")
@@ -151,7 +151,7 @@ def parse_torrent_bytes(content: bytes) -> Dict[str, Any]:
         )
 
     total_size = sum(int(f["size"]) for f in files)
-    trackers: List[str] = []
+    trackers: list[str] = []
     announce = _decode_str(root.get(b"announce"), "")
     if announce:
         trackers.append(announce)

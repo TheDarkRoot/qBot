@@ -1,16 +1,17 @@
-"""qBittorrent RSS otomatik indirme kurali eslestiricisi (onizleme icin).
+"""qBittorrent RSS auto-download rule matcher (for previews).
 
-qBittorrent'in davranisini taklit eder:
-  - Regex kapaliyken: "|" VEYA, bosluk VE; "*" ve "?" joker; buyuk/kucuk harf duyarsiz.
-  - Regex acikken: "mustContain" / "mustNotContain" Python regex olarak aranir.
-  - Bos "mustContain" her basligi kabul eder; "mustNotContain" eslesirse baslik reddedilir.
+Mimics qBittorrent's behaviour:
+  - Regex off: "|" means OR, a space means AND; "*" and "?" are wildcards; case-insensitive.
+  - Regex on: "mustContain" / "mustNotContain" are searched as Python regular expressions.
+  - An empty "mustContain" accepts every title; a matching "mustNotContain" rejects the title.
 """
 
 from __future__ import annotations
 
 import fnmatch
 import re
-from typing import Any, Dict, Iterable, List, Tuple
+from collections.abc import Iterable
+from typing import Any
 
 
 def _wildcard_word(word: str, title: str) -> bool:
@@ -34,7 +35,7 @@ def _match_expression(expr: str, title: str, use_regex: bool) -> bool:
     return False
 
 
-def rule_matches(title: str, rule: Dict[str, Any]) -> bool:
+def rule_matches(title: str, rule: dict[str, Any]) -> bool:
     use_regex = bool(rule.get("useRegex", False))
     must = str(rule.get("mustContain") or "")
     mnot = str(rule.get("mustNotContain") or "")
@@ -45,9 +46,9 @@ def rule_matches(title: str, rule: Dict[str, Any]) -> bool:
     return True
 
 
-def preview_rule(titles: Iterable[str], rule: Dict[str, Any]) -> Tuple[List[str], int]:
-    """(eslesen basliklar, toplam baslik sayisi)"""
-    uniq: List[str] = []
+def preview_rule(titles: Iterable[str], rule: dict[str, Any]) -> tuple[list[str], int]:
+    """(matching titles, total number of titles)"""
+    uniq: list[str] = []
     seen = set()
     for t in titles:
         key = str(t).strip()
@@ -57,9 +58,9 @@ def preview_rule(titles: Iterable[str], rule: Dict[str, Any]) -> Tuple[List[str]
     return [t for t in uniq if rule_matches(t, rule)], len(uniq)
 
 
-def collect_article_titles(rss_items: Any, limit: int = 300) -> List[str]:
-    """/api/v2/rss/items?withData=true agacindaki makale basliklari (en yeniler once)."""
-    found: List[Tuple[str, str]] = []
+def collect_article_titles(rss_items: Any, limit: int = 300) -> list[str]:
+    """Article titles in the /api/v2/rss/items?withData=true tree (newest first)."""
+    found: list[tuple[str, str]] = []
 
     def _walk(node: Any) -> None:
         if not isinstance(node, dict):

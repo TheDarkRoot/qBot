@@ -1,17 +1,18 @@
-"""Bildirim altina ilgili menu dugmeleri (v2.14.0).
+"""Related menu buttons under notifications (v2.14.0).
 
-Dugmeler "nw:" onekiyle gonderilir: yonlendirici bunlari bildirimi DEGISTIRMEDEN
-yeni bir mesajda acar (bildirim sohbet gecmisinde kalir).
+The buttons are sent with the "nw:" prefix: the router opens them in a new message WITHOUT
+changing the notification (it stays in the chat history).
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from collections.abc import Iterable
+from typing import Any
 
-NavItem = Tuple[str, str, str]  # (emoji, locale_anahtari, callback_data)
+NavItem = tuple[str, str, str]  # (emoji, locale_key, callback_data)
 
-# Sik kullanilan hedefler
-STATUS: NavItem = ("🏠", "btn_menu", "mn:home")  # durum paneli ana menude
+# Frequently used targets
+STATUS: NavItem = ("🏠", "btn_menu", "mn:home")  # the status panel is on the main menu
 LIST_ALL: NavItem = ("📋", "menu_btn_list", "ls:all:0")
 LIST_DL: NavItem = ("⬇️", "filter_dl", "ls:dl:0")
 LIST_ERR: NavItem = ("⚠️", "filter_er", "ls:er:0")
@@ -31,12 +32,12 @@ TRAFFIC: NavItem = ("📶", "btn_traffic", "tf:m")
 RECOVER: NavItem = ("🩺", "btn_recover", "rc:m")
 
 
-def nav_rows(tr: Any, items: Iterable[NavItem], per_row: int = 2) -> List[List[Dict[str, str]]]:
-    rows: List[List[Dict[str, str]]] = []
-    row: List[Dict[str, str]] = []
+def nav_rows(tr: Any, items: Iterable[NavItem], per_row: int = 2) -> list[list[dict[str, str]]]:
+    rows: list[list[dict[str, str]]] = []
+    row: list[dict[str, str]] = []
     for emoji, key, cb in items:
         data = f"nw:{cb}"
-        if len(data.encode("utf-8")) > 64:  # Telegram callback_data siniri
+        if len(data.encode("utf-8")) > 64:  # Telegram's callback_data limit
             continue
         row.append({"text": f"{emoji} {tr.t(key)}", "callback_data": data})
         if len(row) >= per_row:
@@ -50,9 +51,9 @@ def nav_rows(tr: Any, items: Iterable[NavItem], per_row: int = 2) -> List[List[D
 def with_nav(
     tr: Any,
     items: Iterable[NavItem],
-    markup: Optional[Dict[str, Any]] = None,
+    markup: dict[str, Any] | None = None,
     per_row: int = 2,
-) -> Dict[str, Any]:
-    """Var olan klavyenin altina menu dugmelerini ekle."""
+) -> dict[str, Any]:
+    """Append the menu buttons below an existing keyboard."""
     base = list((markup or {}).get("inline_keyboard") or [])
     return {"inline_keyboard": base + nav_rows(tr, items, per_row)}

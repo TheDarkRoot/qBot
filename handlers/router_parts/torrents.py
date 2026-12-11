@@ -1,4 +1,4 @@
-"""Torrent gorunumleri: arama, liste, siralama, detay, canli izleme, dosyalar, toplu islemler, hiz."""
+"""Torrent views: search, list, sorting, details, live tracking, files, batch actions, speed."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import math
 import threading
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
+from typing import Any
 
 from api.qbittorrent import QBittorrentError
 from core.formatters import (
@@ -45,7 +46,8 @@ _LIVE_DURATION_SEC = 60
 
 _LIVE_INTERVAL_SEC = 8.0
 
-def _is_forced_state(torrent: Dict[str, Any]) -> bool:
+
+def _is_forced_state(torrent: dict[str, Any]) -> bool:
     return bool(torrent.get("force_start")) or str(torrent.get("state", "")).startswith("forced")
 
 
@@ -73,14 +75,12 @@ def _format_hours_duration(seconds: Any) -> str:
     return format_hours_total(seconds)
 
 
-
-
 class TorrentViewMixin(RouterContext):
-    """Torrent gorunumleri: arama, liste, siralama, detay, canli izleme, dosyalar, toplu islemler, hiz."""
+    """Torrent views: search, list, sorting, details, live tracking, files, batch actions, speed."""
 
 
     # =========================================================================
-    # HIZLI ARAMA (/find) & GITHUB GUNCELLEME (/update + RAPORLU YENIDEN BASLATMA)
+    # QUICK SEARCH (/find) & GITHUB UPDATE (/update + RESTART WITH REPORT)
     # =========================================================================
 
     def _run_find_command(self, chat_id: int, query: str) -> None:
@@ -109,21 +109,21 @@ class TorrentViewMixin(RouterContext):
         text, markup = self._render_find_results(sid, 0)
         self._send_panel(chat_id, text, reply_markup=markup)
 
-    def _render_find_results(self, sid: str, page: int) -> Tuple[str, Dict[str, Any]]:
+    def _render_find_results(self, sid: str, page: int) -> tuple[str, dict[str, Any]]:
         with self._lock:
             entry = self._find_cache.get(sid)
         if not entry:
-            return self._tr.t("find_expired"), {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
+            return self._tr.t("find_expired"), {"inline_keyboard": [[self._btn_home()]]}
         torrents = self._qbt.get_torrents(hashes=entry["hashes"]) if entry["hashes"] else []
         total = len(torrents)
         if total == 0:
-            return self._tr.t("find_empty", query=escape_html(entry["query"])), {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
+            return self._tr.t("find_empty", query=escape_html(entry["query"])), {"inline_keyboard": [[self._btn_home()]]}
         total_pages = max(1, math.ceil(total / self._per_page))
         page = max(0, min(page, total_pages - 1))
         start = page * self._per_page
         chunk = torrents[start : start + self._per_page]
         lines = [self._tr.t("find_header", query=escape_html(entry["query"]), total=total, page=page + 1, pages=total_pages), ""]
-        rows: List[List[Dict[str, str]]] = []
+        rows: list[list[dict[str, str]]] = []
         for idx, t in enumerate(chunk, start=start + 1):
             progress = float(t.get("progress", 0.0))
             pct = progress * 100.0
@@ -133,7 +133,7 @@ class TorrentViewMixin(RouterContext):
             lines.append(f"   ⬇️ {format_speed(t.get('dlspeed', 0))}  ⬆️ {format_speed(t.get('upspeed', 0))}\n")
             short_hash = self._remember_hash(str(t.get("hash", "")))
             rows.append([{"text": f"{idx}. {truncate(str(t.get('name', '')), 26)} ({fmt_pct_sign(pct, 1)})", "callback_data": f"dt:{short_hash}:all:0"}])
-        nav: List[Dict[str, str]] = []
+        nav: list[dict[str, str]] = []
         if page > 0:
             nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"fn:{sid}:{page - 1}"})
         if page + 1 < total_pages:
@@ -141,19 +141,19 @@ class TorrentViewMixin(RouterContext):
         if nav:
             rows.append(nav)
         rows.append([
-            {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "hb:tr"},
-            {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+            self._btn_back("hb:tr"),
+            self._btn_home(),
         ])
         return "\n".join(lines).strip(), {"inline_keyboard": rows}
 
     # =========================================================================
-    # SIRALAMA, BAKIM, TOPLU ISLEM, DURUM, LISTE, DETAY, SISTEM, RSS, ZAMANLAYICI
+    # SORTING, MAINTENANCE, BATCH ACTIONS, STATUS, LIST, DETAILS, SYSTEM, RSS, SCHEDULER
     # =========================================================================
 
-    def _render_sort_picker(self, chat_id: int, flt: str, page: int) -> Tuple[str, Dict[str, Any]]:
+    def _render_sort_picker(self, chat_id: int, flt: str, page: int) -> tuple[str, dict[str, Any]]:
         cur = self._get_sort(chat_id)
-        rows: List[List[Dict[str, str]]] = []
-        row: List[Dict[str, str]] = []
+        rows: list[list[dict[str, str]]] = []
+        row: list[dict[str, str]] = []
         for code in _SORT_ORDER:
             row.append({"text": f"{'• ' if code == cur else ''}{self._tr.t(_SORT_MODES[code][2])}", "callback_data": f"so:s:{code}:{flt}:{page}"})
             if len(row) == 2:
@@ -164,27 +164,27 @@ class TorrentViewMixin(RouterContext):
         rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}])
         return self._tr.t("sort_title", current=escape_html(self._tr.t(_SORT_MODES[cur][2]))), {"inline_keyboard": rows}
 
-    def _handle_sort_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: List[str], is_admin: bool) -> None:
+    def _handle_sort_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], is_admin: bool) -> None:
         if parts[1] == "m" and len(parts) >= 4:
             text, markup = self._render_sort_picker(chat_id, parts[2] if parts[2] in _FILTERS else "all", int(parts[3]) if parts[3].isdigit() else 0)
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
         elif parts[1] == "s" and len(parts) >= 5:
             code = self._set_sort(chat_id, parts[2])
             text, markup = self._render_list(parts[3] if parts[3] in _FILTERS else "all", 0, is_admin=is_admin, sort_code=code)
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-            self._tg.answer_callback_query(cb_id, text=self._tr.t(_SORT_MODES[code][2]))
+            self._ack(cb_id, self._tr.t(_SORT_MODES[code][2]))
         else:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
 
-    def _render_batch_panel(self, chat_id: int, flt: str, page: int) -> Tuple[str, Dict[str, Any]]:
+    def _render_batch_panel(self, chat_id: int, flt: str, page: int) -> tuple[str, dict[str, Any]]:
         torrents = self._qbt.get_torrents()
         comp = [t for t in torrents if float(t.get("progress", 0.0)) >= 1.0 and not is_paused_state(str(t.get("state", "")))]
         errs = [t for t in torrents if t.get("state") in ("error", "missingFiles")]
         cats = sorted({str(t.get("category", "")).strip() for t in torrents if str(t.get("category", "")).strip()})
         with self._lock:
             self._batch_cats[chat_id] = cats[:8]
-        rows: List[List[Dict[str, str]]] = [
+        rows: list[list[dict[str, str]]] = [
             [
                 {"text": f"⏸ {self._tr.t('btn_pause_all')}", "callback_data": f"ba:pa:{flt}:{page}"},
                 {"text": f"▶️ {self._tr.t('btn_resume_all')}", "callback_data": f"ba:rs:{flt}:{page}"},
@@ -195,15 +195,15 @@ class TorrentViewMixin(RouterContext):
         ]
         for idx, cn in enumerate(cats[:8]):
             rows.append([{"text": f"⏸ 🏷 {truncate(cn, 14)}", "callback_data": f"ba:cp:{idx}:{flt}:{page}"}, {"text": f"▶️ 🏷 {truncate(cn, 14)}", "callback_data": f"ba:cr:{idx}:{flt}:{page}"}])
-        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}])
+        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}, self._btn_home()])
         return self._tr.t("batch_title", total=len(torrents), seeding=len(comp), errored=len(errs)), {"inline_keyboard": rows}
 
-    def _handle_batch_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]) -> None:
+    def _handle_batch_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str]) -> None:
         sub = parts[1]
         if sub == "m" and len(parts) >= 4:
             text, markup = self._render_batch_panel(chat_id, parts[2] if parts[2] in _FILTERS else "all", int(parts[3]) if parts[3].isdigit() else 0)
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         toast, flt, page = self._tr.t("batch_none_affected"), "all", 0
         if sub == "pa" and len(parts) >= 4:
@@ -247,12 +247,12 @@ class TorrentViewMixin(RouterContext):
                     toast = self._tr.t("batch_cat_paused" if sub == "cp" else "batch_cat_resumed", cat=cn, count=len(hs))
         text, markup = self._render_batch_panel(chat_id, flt, page)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
     def _preset_label(self, kb: int) -> str:
         return "∞" if kb == 0 else (f"{kb // 1024}M" if kb >= 1024 else f"{kb}K")
 
-    def _render_speed_panel(self) -> Tuple[str, Dict[str, Any]]:
+    def _render_speed_panel(self) -> tuple[str, dict[str, Any]]:
         trf, t_on, unlim = self._qbt.get_transfer_info(), self._qbt.get_speed_limits_mode(), self._tr.t("unlimited")
         ts = self._tr.t("turtle_on" if t_on else "turtle_off")
         text = self._tr.t("speed_msg", dl=format_speed(trf.get("dl_info_speed", 0)), ul=format_speed(trf.get("up_info_speed", 0)), dl_limit=format_limit(trf.get("dl_rate_limit", 0), unlim), ul_limit=format_limit(trf.get("up_rate_limit", 0), unlim), turtle=ts)
@@ -260,11 +260,11 @@ class TorrentViewMixin(RouterContext):
             [{"text": f"⬇️ {self._preset_label(kb)}", "callback_data": f"sp:dl:{kb}"} for kb in _GLOBAL_DL_PRESETS_KB],
             [{"text": f"⬆️ {self._preset_label(kb)}", "callback_data": f"sp:ul:{kb}"} for kb in _GLOBAL_UL_PRESETS_KB],
             [{"text": f"🐢 {self._tr.t('btn_turtle_toggle')}: {ts}", "callback_data": "sp:tu"}],
-            [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:dl"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "sp:m"}, {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}],
+            [self._btn_back("cf:c:dl"), self._btn_refresh("sp:m"), self._btn_home()],
         ]
         return text, {"inline_keyboard": rows}
 
-    def _handle_speed_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]) -> None:
+    def _handle_speed_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str]) -> None:
         toast = self._tr.t("callback_refreshed")
         if parts[1] == "dl" and len(parts) >= 3 and parts[2].isdigit():
             self._qbt.set_global_download_limit(int(parts[2]) * 1024)
@@ -277,7 +277,7 @@ class TorrentViewMixin(RouterContext):
             toast = self._tr.t("turtle_toggled_on" if self._qbt.get_speed_limits_mode() else "turtle_toggled_off")
         text, markup = self._render_speed_panel()
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
     def _handle_speed_command(self, chat_id: int, arg: str) -> None:
         if not arg:
@@ -307,7 +307,7 @@ class TorrentViewMixin(RouterContext):
         text, markup = self._render_list(flt, page, is_admin=is_admin, sort_code=self._get_sort(chat_id))
         self._send_panel(chat_id, text, reply_markup=markup)
 
-    def _render_list(self, flt: str, page: int, is_admin: bool = True, sort_code: str = "ad") -> Tuple[str, Dict[str, Any]]:
+    def _render_list(self, flt: str, page: int, is_admin: bool = True, sort_code: str = "ad") -> tuple[str, dict[str, Any]]:
         api_filter, title_key = _FILTERS.get(flt, (None, "filter_all"))
         title = self._tr.t(title_key)
         sf, sr, sk = _SORT_MODES.get(sort_code, _SORT_MODES["ad"])
@@ -328,9 +328,9 @@ class TorrentViewMixin(RouterContext):
             }
             for c, ic in _flt_specs
         ]
-        rows: List[List[Dict[str, str]]] = [_flt_btns[:3], _flt_btns[3:]]
+        rows: list[list[dict[str, str]]] = [_flt_btns[:3], _flt_btns[3:]]
         if total == 0:
-            rows.append([{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:0"}])
+            rows.append([self._btn_home(), {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:0"}])
             return self._tr.t("list_empty", title=title), {"inline_keyboard": rows}
         tp = max(1, math.ceil(total / self._per_page))
         page = max(0, min(page, tp - 1))
@@ -350,18 +350,18 @@ class TorrentViewMixin(RouterContext):
             lines.append(sp + "\n")
             sh = self._remember_hash(str(t.get("hash", "")))
             rows.append([{"text": f"{idx}. {truncate(str(t.get('name', '')), 26)} ({fmt_pct_sign(pct, 1)})", "callback_data": f"dt:{sh}:{flt}:{page}"}])
-        # 1. satir: Menu · Sirala · Toplu Islem
+        # row 1: Menu · Sort · Batch
         ft = [
-            {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+            self._btn_home(),
             {"text": f"🔀 {self._tr.t('btn_sort')}", "callback_data": f"so:m:{flt}:{page}"},
         ]
         if is_admin:
             ft.append({"text": f"⚙️ {self._tr.t('btn_batch')}", "callback_data": f"ba:m:{flt}:{page}"})
         rows.append(ft)
-        # 2. satir: Geri (onceki sayfa, ilk sayfada Torrentler) · Yenile · Sonraki
+        # row 2: Back (previous page; Torrents on the first page) · Refresh · Next
         back_cb = f"ls:{flt}:{page - 1}" if page > 0 else "hb:tr"
-        nav: List[Dict[str, str]] = [
-            {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": back_cb},
+        nav: list[dict[str, str]] = [
+            self._btn_back(back_cb),
             {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:{page}"},
         ]
         if page + 1 < tp:
@@ -369,7 +369,7 @@ class TorrentViewMixin(RouterContext):
         rows.append(nav)
         return "\n".join(lines).strip(), {"inline_keyboard": rows}
 
-    def _wait_torrent_state(self, short_hash: str, pred: Callable[[Dict[str, Any]], bool], timeout_sec: float = 2.0) -> Optional[Dict[str, Any]]:
+    def _wait_torrent_state(self, short_hash: str, pred: Callable[[dict[str, Any]], bool], timeout_sec: float = 2.0) -> dict[str, Any] | None:
         dl = time.monotonic() + timeout_sec
         latest = None
         while time.monotonic() < dl:
@@ -379,7 +379,7 @@ class TorrentViewMixin(RouterContext):
                 return latest
         return latest
 
-    def _build_detail_view(self, torrent: Dict[str, Any], short_hash: str, flt: str, page: int, is_admin: bool, live_remaining: Optional[int] = None) -> Tuple[str, Dict[str, Any]]:
+    def _build_detail_view(self, torrent: dict[str, Any], short_hash: str, flt: str, page: int, is_admin: bool, live_remaining: int | None = None) -> tuple[str, dict[str, Any]]:
         state, progress = str(torrent.get("state", "")), float(torrent.get("progress", 0.0))
         full_hash = str(torrent.get("hash", ""))
         text = self._tr.t(
@@ -410,7 +410,7 @@ class TorrentViewMixin(RouterContext):
         top_row = [{"text": f"📂 {self._tr.t('btn_files')}", "callback_data": f"fl:{short_hash}:{flt}:{page}:0"}, {"text": f"📡 {self._tr.t('btn_trackers')}", "callback_data": f"tr:{short_hash}:{flt}:{page}"}]
         if is_admin:
             top_row.append({"text": f"👥 {self._tr.t('btn_peers')}", "callback_data": f"pr:ls:{short_hash}:{flt}:{page}:0"})
-        rows: List[List[Dict[str, str]]] = [top_row]
+        rows: list[list[dict[str, str]]] = [top_row]
         if is_admin:
             pb = {"text": f"▶️ {self._tr.t('btn_resume')}", "callback_data": f"ac:rs:{short_hash}:{flt}:{page}"} if is_paused_state(state) else {"text": f"⏸ {self._tr.t('btn_pause')}", "callback_data": f"ac:ps:{short_hash}:{flt}:{page}"}
             fb = {"text": f"🔄 {self._tr.t('btn_normal_mode')}", "callback_data": f"ac:nf:{short_hash}:{flt}:{page}"} if _is_forced_state(torrent) else {"text": f"⚡ {self._tr.t('btn_force')}", "callback_data": f"ac:fs:{short_hash}:{flt}:{page}"}
@@ -434,18 +434,18 @@ class TorrentViewMixin(RouterContext):
         self, cb_id: str, chat_id: int, action: str, short_hash: str, is_admin: bool
     ) -> None:
         if action in ("tm", "ps", "rs", "dl") and not is_admin:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
+            self._deny(cb_id)
             return
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         fh = str(torrent["hash"])
-        toast: Optional[str] = None
+        toast: str | None = None
         if action == "tm":
             text, markup = self.render_torrent_manage(torrent, short_hash, "all", 0)
             self._send_panel(chat_id, text, reply_markup=markup)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         if action == "dl":
             mk = {
@@ -460,7 +460,7 @@ class TorrentViewMixin(RouterContext):
                 self._tr.t("delete_confirm_msg", name=escape_html(str(torrent.get("name", "Unknown")))),
                 reply_markup=mk,
             )
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         if action == "ps":
             self._qbt.pause_torrents(fh)
@@ -472,29 +472,29 @@ class TorrentViewMixin(RouterContext):
             torrent = self._wait_torrent_state(short_hash, lambda t: not is_paused_state(str(t.get("state", "")))) or torrent
         text, markup = self._build_detail_view(torrent, short_hash, "all", 0, is_admin)
         self._send_panel(chat_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
-    def _show_detail(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, is_admin: bool, toast: Optional[str] = None, torrent: Optional[Dict[str, Any]] = None) -> None:
+    def _show_detail(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, is_admin: bool, toast: str | None = None, torrent: dict[str, Any] | None = None) -> None:
         if torrent is None:
             torrent = self._find_by_short_hash(short_hash)
         if not torrent:
             text, markup = self._render_list(flt, page, is_admin=is_admin, sort_code=self._get_sort(chat_id))
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         text, markup = self._build_detail_view(torrent, short_hash, flt, page, is_admin)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
     def _start_live_track(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, is_admin: bool) -> None:
         self._stop_live_track(chat_id)
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         text, markup = self._build_detail_view(torrent, short_hash, flt, page, is_admin, live_remaining=_LIVE_DURATION_SEC)
         tmid = self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=self._tr.t("live_started"))
+        self._ack(cb_id, self._tr.t("live_started"))
         inc = float(torrent.get("progress", 0.0)) < 1.0
         sev, tok = threading.Event(), uuid.uuid4().hex[:8]
         with self._lock:
@@ -529,23 +529,23 @@ class TorrentViewMixin(RouterContext):
 
         threading.Thread(target=self._lang_bound(_loop), name="qbot-live", daemon=True).start()
 
-    def _show_files(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, fpage: int, is_admin: bool, toast: Optional[str] = None) -> None:
+    def _show_files(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, fpage: int, is_admin: bool, toast: str | None = None) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         files = self._qbt.get_torrent_files(str(torrent["hash"]))
         tn = escape_html(truncate(str(torrent.get("name", "Unknown")), 44))
         if not files:
             self._update_msg(chat_id, msg_id, self._tr.t("files_empty", name=tn), reply_markup={"inline_keyboard": [[{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"fl:{short_hash}:{flt}:{page}:0"}]]})
-            self._tg.answer_callback_query(cb_id, text=toast)
+            self._ack(cb_id, toast)
             return
         tp = max(1, math.ceil(len(files) / _FILES_PER_PAGE))
         fpage = max(0, min(fpage, tp - 1))
         st = fpage * _FILES_PER_PAGE
         sel_c = sum(1 for f in files if int(f.get("priority", 1)) > 0)
         lines = [self._tr.t("files_header", name=tn, selected=sel_c, total=len(files), page=fpage + 1, pages=tp), self._tr.t("files_prio_legend"), ""]
-        rows: List[List[Dict[str, str]]] = []
+        rows: list[list[dict[str, str]]] = []
         for pos, f in enumerate(files[st : st + _FILES_PER_PAGE], start=st):
             fi, ic = int(f.get("index", pos)), _prio_icon(int(f.get("priority", 1)))
             rn, sz, pct = str(f.get("name", f"File {fi}")).split("/")[-1], format_size(f.get("size", 0)), float(f.get("progress", 0.0)) * 100.0
@@ -554,7 +554,7 @@ class TorrentViewMixin(RouterContext):
                 rows.append([{"text": f"{ic} {pos + 1}. {truncate(rn, 26)} ({sz})", "callback_data": f"ft:{short_hash}:{flt}:{page}:{fpage}:{fi}"}])
         if is_admin:
             rows.append([{"text": f"✅ {self._tr.t('btn_select_all')}", "callback_data": f"fa:1:{short_hash}:{flt}:{page}:{fpage}"}, {"text": f"⬜ {self._tr.t('btn_deselect_all')}", "callback_data": f"fa:0:{short_hash}:{flt}:{page}:{fpage}"}])
-        nav: List[Dict[str, str]] = []
+        nav: list[dict[str, str]] = []
         if fpage > 0:
             nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"fl:{short_hash}:{flt}:{page}:{fpage - 1}"})
         nav.append({"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"})
@@ -562,12 +562,12 @@ class TorrentViewMixin(RouterContext):
             nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"fl:{short_hash}:{flt}:{page}:{fpage + 1}"})
         rows.append(nav)
         self._update_msg(chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
     def _toggle_file_priority(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, fpage: int, file_idx: int) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         fh = str(torrent["hash"])
         cp = next((int(f.get("priority", 1)) for pos, f in enumerate(self._qbt.get_torrent_files(fh)) if int(f.get("index", pos)) == file_idx), 1)
@@ -578,7 +578,7 @@ class TorrentViewMixin(RouterContext):
     def _set_all_files_priority(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, fpage: int, enable: bool) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         fh = str(torrent["hash"])
         fids = [int(f.get("index", pos)) for pos, f in enumerate(self._qbt.get_torrent_files(fh))]
@@ -589,7 +589,7 @@ class TorrentViewMixin(RouterContext):
     def _show_trackers(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, is_admin: bool) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         trks = self._qbt.get_torrent_trackers(str(torrent["hash"]))
         lines = [self._tr.t("trackers_header", name=escape_html(truncate(str(torrent.get("name", "Unknown")), 44)), count=len(trks)), ""]
@@ -601,7 +601,7 @@ class TorrentViewMixin(RouterContext):
                 lines.append(f"• <code>{safe_tracker_host(str(trk.get('url', '')))}</code>\n  {format_tracker_status(int(trk.get('status', 0)))} | S: <b>{s if s >= 0 else '—'}</b> • P: <b>{p if p >= 0 else '—'}</b>")
                 if str(trk.get("msg", "")).strip():
                     lines.append(f"  <i>{escape_html(truncate(str(trk['msg']).strip(), 60))}</i>")
-        rows: List[List[Dict[str, str]]] = (
+        rows: list[list[dict[str, str]]] = (
             [
                 [
                     {"text": f"📡 {self._tr.t('btn_reannounce')}", "callback_data": f"ac:ra:{short_hash}:{flt}:{page}"},
@@ -613,12 +613,12 @@ class TorrentViewMixin(RouterContext):
         )
         rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"tr:{short_hash}:{flt}:{page}"}])
         self._update_msg(chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
-        self._tg.answer_callback_query(cb_id)
+        self._ack(cb_id)
 
-    def _show_torrent_limits(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, toast: Optional[str] = None) -> None:
+    def _show_torrent_limits(self, cb_id: str, chat_id: int, msg_id: int, short_hash: str, flt: str, page: int, toast: str | None = None) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         u = self._tr.t("unlimited")
         text = self._tr.t("tlimit_msg", name=escape_html(truncate(str(torrent.get("name", "Unknown")), 48)), dl_limit=format_limit(torrent.get("dl_limit", 0), u), ul_limit=format_limit(torrent.get("up_limit", 0), u))
@@ -628,12 +628,12 @@ class TorrentViewMixin(RouterContext):
             [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}],
         ]
         self._update_msg(chat_id, msg_id, text, reply_markup={"inline_keyboard": rows})
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
     def _apply_torrent_limit(self, cb_id: str, chat_id: int, msg_id: int, direction: str, limit_bytes: int, short_hash: str, flt: str, page: int) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         fh = str(torrent["hash"])
         self._qbt.set_torrent_download_limit(fh, limit_bytes) if direction == "d" else self._qbt.set_torrent_upload_limit(fh, limit_bytes)
@@ -642,13 +642,13 @@ class TorrentViewMixin(RouterContext):
     def _run_torrent_action(self, cb_id: str, chat_id: int, msg_id: int, action: str, short_hash: str, flt: str, page: int) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         fh = str(torrent["hash"])
         if action == "dl":
             mk = {"inline_keyboard": [[{"text": f"📄 {self._tr.t('btn_del_keep')}", "callback_data": f"dc:k:{short_hash}:{flt}:{page}"}], [{"text": f"🔥 {self._tr.t('btn_del_files')}", "callback_data": f"dc:f:{short_hash}:{flt}:{page}"}], [{"text": f"↩️ {self._tr.t('btn_cancel')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}]]}
             self._update_msg(chat_id, msg_id, self._tr.t("delete_confirm_msg", name=escape_html(str(torrent.get("name", "Unknown")))), reply_markup=mk)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         toast, upd = "", None
         if action == "ps":
@@ -675,7 +675,7 @@ class TorrentViewMixin(RouterContext):
     def _run_delete_confirmed(self, cb_id: str, chat_id: int, msg_id: int, mode: str, short_hash: str, flt: str, page: int) -> None:
         torrent = self._find_by_short_hash(short_hash)
         if not torrent:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("torrent_not_found"), show_alert=True)
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
             return
         df = mode == "f"
         self._qbt.delete_torrents(str(torrent["hash"]), delete_files=df)
@@ -684,4 +684,4 @@ class TorrentViewMixin(RouterContext):
         time.sleep(0.3)
         text, markup = self._render_list(flt, page, is_admin=True, sort_code=self._get_sort(chat_id))
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=self._tr.t("deleted_files" if df else "deleted_keep"))
+        self._ack(cb_id, self._tr.t("deleted_files" if df else "deleted_keep"))

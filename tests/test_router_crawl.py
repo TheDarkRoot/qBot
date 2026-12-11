@@ -1,8 +1,8 @@
-"""Tum botun dugme taramasi: gercek BotRouter, sahte qBittorrent / Telegram ve kapali dis dunya.
+"""Button crawl of the whole bot: the real BotRouter, fake qBittorrent / Telegram, no outside world.
 
-Her komut gonderilir, ana menuden ve komut yanitlarindan baslanarak ulasilabilen her dugmeye
-basilir. Hicbir komut ya da dugme istisna firlatmamali, hicbir arka plan isi hata vermemelidir.
-Dis komutlar (subprocess), ag (urllib, socket) ve is parcaciklari test boyunca kapatilir.
+Every command is sent and every button reachable from the main menu and the command replies is
+pressed. No command or button may raise, and no background job may fail. External commands
+(subprocess), the network (urllib, socket) and threads are switched off for the whole test.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from typing import Any, Dict, List, Set
+from typing import Any
 from unittest import mock
 
 from core.auth import AuthManager
@@ -28,7 +28,7 @@ H3 = "fedcba9876543210fedcba9876543210fedcba98"
 ADMIN = 7
 
 
-def _torrent(h: str, name: str, state: str, progress: float, save: str) -> Dict[str, Any]:
+def _torrent(h: str, name: str, state: str, progress: float, save: str) -> dict[str, Any]:
     return {"hash": h, "name": name, "state": state, "progress": progress, "size": 3 << 30, "total_size": 3 << 30,
             "downloaded": int((3 << 30) * progress), "uploaded": 1 << 30, "dlspeed": 1500000 if progress < 1 else 0,
             "upspeed": 25000, "ratio": 0.4, "eta": 3600 if progress < 1 else 8640000, "num_seeds": 12, "num_leechs": 3,
@@ -42,7 +42,7 @@ def _torrent(h: str, name: str, state: str, progress: float, save: str) -> Dict[
 class FakeQbt:
     def __init__(self, save: str) -> None:
         self.save = save
-        self.calls: List[str] = []
+        self.calls: list[str] = []
         self.torrents = [_torrent(H1, "Ubuntu 24.04 ISO", "downloading", 0.42, save),
                          _torrent(H2, "Debian <12> netinst", "uploading", 1.0, save),
                          _torrent(H3, "Fedora 41", "stoppedDL", 0.1, save)]
@@ -84,8 +84,8 @@ class FakeQbt:
 class FakeTG:
     def __init__(self) -> None:
         self.mid = 1000
-        self.out: List[Dict[str, Any]] = []
-        self.answers: List[tuple] = []
+        self.out: list[dict[str, Any]] = []
+        self.answers: list[tuple] = []
 
     def _msg(self, chat_id, text, markup):
         self.mid += 1
@@ -178,7 +178,7 @@ class RouterCrawlTests(unittest.TestCase):
         self.state = StateStore(self.d / "state.json")
         self.tg = FakeTG()
         self.qbt = FakeQbt(str(save))
-        self.bg_errors: List[str] = []
+        self.bg_errors: list[str] = []
         self.patches = [
             mock.patch.object(subprocess, "run", _no_proc),
             mock.patch.object(subprocess, "Popen", _NoPopen),
@@ -188,8 +188,8 @@ class RouterCrawlTests(unittest.TestCase):
             mock.patch.object(socket, "create_connection", lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))),
             mock.patch.object(threading.Thread, "start", lambda self: None),
             mock.patch("time.sleep", lambda s: None),
-            # Arama motorlari is parcacigi havuzu kullanir (testte is parcaciklari baslamaz): sahte sonuc
-            mock.patch("handlers.router_parts.tools_panels.search_torrents", _fake_search),
+            # The search engines use a thread pool (threads do not start in the test): fake results
+            mock.patch("handlers.features.search.search_torrents", _fake_search),
         ]
         for p in self.patches:
             p.start()
@@ -199,16 +199,16 @@ class RouterCrawlTests(unittest.TestCase):
                              watchdog_restart_cmd="/opt/etc/init.d/S89qbittorrent restart")
         (self.d / "qbot.log").write_text("2026-01-01 INFO started\n")
         from core.security import AuditLog
-        self.r._audit = AuditLog(self.d / "audit.log")  # depo klasorune yazmasin
+        self.r._audit = AuditLog(self.d / "audit.log")  # must not write into the repository folder
 
         def run_now(fn, *args):
             try:
                 fn(*args)
-            except Exception as exc:  # arka plan hatalari da tarama hatasidir
+            except Exception as exc:  # background errors count as crawl failures too
                 self.bg_errors.append(f"{getattr(fn, '__name__', fn)}: {type(exc).__name__}: {exc}")
         self.r._run_bg = run_now
         self.r._pc_thread = run_now
-        # durum degisimini bekleyen dongu: sahte qBittorrent'te durum degismez, beklemeden don
+        # loops that wait for a state change: the fake qBittorrent never changes, return without waiting
         self.r._wait_torrent_state = lambda sh, pred, timeout_sec=2.0: self.r._find_by_short_hash(sh)
 
     def tearDown(self) -> None:
@@ -216,11 +216,11 @@ class RouterCrawlTests(unittest.TestCase):
         for p in reversed(self.patches):
             p.stop()
 
-    def _message(self, text: str, uid: int = ADMIN) -> Dict[str, Any]:
+    def _message(self, text: str, uid: int = ADMIN) -> dict[str, Any]:
         return {"message": {"message_id": 1, "from": {"id": uid, "first_name": "Ali", "language_code": "tr"},
                             "chat": {"id": 100, "type": "private"}, "text": text}}
 
-    def _buttons(self, start: int) -> List[tuple]:
+    def _buttons(self, start: int) -> list[tuple]:
         found = []
         for m in self.tg.out[start:]:
             for row in (m.get("markup") or {}).get("inline_keyboard", []):
@@ -229,8 +229,8 @@ class RouterCrawlTests(unittest.TestCase):
                         found.append((b["callback_data"], m["message_id"]))
         return found
 
-    def _validate_outputs(self, failures: List[str]) -> None:
-        """Her mesaj: Telegram HTML'i gecerli, 4096 sinirinda; her dugme: veri <= 64 bayt, metin bos degil."""
+    def _validate_outputs(self, failures: list[str]) -> None:
+        """Every message: valid Telegram HTML within 4096; every button: data <= 64 bytes, text not empty."""
         for m in self.tg.out:
             text = m.get("text") or ""
             if text:
@@ -247,7 +247,7 @@ class RouterCrawlTests(unittest.TestCase):
                         failures.append(f"callback_data > 64 bytes: {data}")
 
     def test_every_command_and_reachable_button(self) -> None:
-        failures: List[str] = []
+        failures: list[str] = []
         for text in COMMANDS:
             before = len(self.tg.out)
             try:
@@ -263,7 +263,7 @@ class RouterCrawlTests(unittest.TestCase):
             failures.append(f"document: {type(exc).__name__}: {exc}")
 
         queue = self._buttons(0)
-        seen: Set[str] = set()
+        seen: set[str] = set()
         pressed = 0
         while queue and pressed < 2500:
             data, mid = queue.pop(0)
@@ -289,9 +289,9 @@ class RouterCrawlTests(unittest.TestCase):
             self.assertIn(k, kinds)
 
     def test_every_command_in_every_language(self) -> None:
-        """Her dilde her komut: hata yok, gecerli HTML, Telegram sinirlari icinde."""
+        """Every command in every language: no errors, valid HTML, within Telegram's limits."""
         from core.i18n import SUPPORTED_LANGUAGES
-        failures: List[str] = []
+        failures: list[str] = []
         for code, _flag, _name in SUPPORTED_LANGUAGES:
             self.r._tr.set_user_language(ADMIN, code)
             for text in COMMANDS:

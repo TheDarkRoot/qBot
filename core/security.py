@@ -1,10 +1,10 @@
-"""qBot guvenlik katmani (v2.8.0).
+"""qBot security layer (v2.8.0).
 
-- Komut politikasi: watchdog/OOM yeniden baslatma komutu yalnizca izinli
-  bicimlerde calistirilir (Entware init betigi veya systemctl).
-- PIN: kritik islemler icin PBKDF2 ile saklanan PIN, deneme siniri ve
-  dogru PIN sonrasi kisa sureli kilit acma.
-- Denetim kaydi: kritik islemler logs/audit.log dosyasina yazilir.
+- Command policy: the watchdog/OOM restart command only runs in allowed forms
+  (an Entware init script or systemctl).
+- PIN: a PBKDF2-stored PIN for critical actions, an attempt limit and a short
+  unlock window after the correct PIN.
+- Audit log: critical actions are written to logs/audit.log.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ import secrets
 import shlex
 import threading
 import time
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
 
 # =============================================================================
-# 1) KOMUT POLITIKASI
+# 1) COMMAND POLICY
 # =============================================================================
 
 _INIT_DIR = "/opt/etc/init.d"
@@ -33,11 +33,11 @@ _SYSTEMCTL_PATHS = ("systemctl", "/bin/systemctl", "/usr/bin/systemctl")
 _ALLOWED_ACTIONS = ("restart", "start")
 
 _policy_lock = threading.Lock()
-_policy = {"allow_custom_command": False}  # global degisken yerine kilitli sozluk
+_policy = {"allow_custom_command": False}  # a locked dict instead of a global variable
 
 
 def configure_command_policy(allow_custom: bool) -> None:
-    """Yalnizca config.json'daki watchdog.allow_custom_command ile acilabilir."""
+    """Can only be enabled with watchdog.allow_custom_command in config.json."""
     with _policy_lock:
         _policy["allow_custom_command"] = bool(allow_custom)
 
@@ -47,8 +47,8 @@ def custom_commands_allowed() -> bool:
         return _policy["allow_custom_command"]
 
 
-def list_init_services() -> List[str]:
-    """/opt/etc/init.d altindaki SXXad betiklerinin tam yollari."""
+def list_init_services() -> list[str]:
+    """Full paths of the SXXname scripts in /opt/etc/init.d."""
     try:
         names = sorted(os.listdir(_INIT_DIR))
     except OSError:
@@ -56,13 +56,13 @@ def list_init_services() -> List[str]:
     return [f"{_INIT_DIR}/{n}" for n in names if _INIT_RE.match(f"{_INIT_DIR}/{n}")]
 
 
-def safe_command_argv(cmd: str) -> List[str]:
-    """Komutu dogrula ve subprocess icin arguman listesine cevir.
+def safe_command_argv(cmd: str) -> list[str]:
+    """Validate the command and turn it into an argument list for subprocess.
 
-    Izinli bicimler:
+    Allowed forms:
       /opt/etc/init.d/S89qbittorrent restart|start
       systemctl restart|start qbittorrent-nox
-    Uygun degilse ValueError firlatir.
+    Raises ValueError otherwise.
     """
     raw = str(cmd or "").strip()
     if not raw:
@@ -113,7 +113,7 @@ def _derive(pin: str, salt: bytes, iterations: int) -> bytes:
     try:
         return hashlib.pbkdf2_hmac("sha256", data, salt, iterations)
     except (AttributeError, ValueError):
-        # OpenSSL'siz Python icin yedek: ayni PBKDF2-HMAC-SHA256, tek blok.
+        # Fallback for Python without OpenSSL: the same PBKDF2-HMAC-SHA256, single block.
         u = hmac.new(data, salt + b"\x00\x00\x00\x01", hashlib.sha256).digest()
         out = bytearray(u)
         for _ in range(iterations - 1):
@@ -141,7 +141,7 @@ def verify_pin(pin: str, stored: str) -> bool:
 
 
 class PinGuard:
-    """PIN dogrulama, deneme siniri ve kullanici bazli kisa sureli kilit acma."""
+    """PIN check, attempt limit and a short per-user unlock window."""
 
     def __init__(
         self,
@@ -155,9 +155,9 @@ class PinGuard:
         self._grace = max(0.0, float(grace_min)) * 60.0
         self._max_attempts = max(1, int(max_attempts))
         self._lock_sec = max(1.0, float(lock_min)) * 60.0
-        self._unlocked_until: Dict[int, float] = {}
-        self._fails: Dict[int, int] = {}
-        self._locked_until: Dict[int, float] = {}
+        self._unlocked_until: dict[int, float] = {}
+        self._fails: dict[int, int] = {}
+        self._locked_until: dict[int, float] = {}
 
     @property
     def enabled(self) -> bool:
@@ -189,8 +189,8 @@ class PinGuard:
             left = self._locked_until.get(int(user_id), 0.0) - time.monotonic()
             return int(left // 60) + 1 if left > 0 else 0
 
-    def check(self, user_id: int, pin: str) -> Tuple[str, int]:
-        """Sonuc: ("ok", 0) | ("wrong", kalan_deneme) | ("locked", dakika)."""
+    def check(self, user_id: int, pin: str) -> tuple[str, int]:
+        """Result: ("ok", 0) | ("wrong", attempts_left) | ("locked", minutes)."""
         uid = int(user_id)
         with self._lock:
             locked = self.locked_remaining_min(uid)
@@ -209,8 +209,8 @@ class PinGuard:
             return "wrong", self._max_attempts - fails
 
 
-# Kritik islemler: callback_data on ekleri (kind, sub[, alan])
-CRITICAL_CALLBACKS: Tuple[Tuple[str, ...], ...] = (
+# Critical actions: callback_data prefixes (kind, sub[, field])
+CRITICAL_CALLBACKS: tuple[tuple[str, ...], ...] = (
     ("up", "go"),
     ("up", "rbok"),
     ("bk", "fe"),
@@ -247,12 +247,12 @@ def is_critical_callback(parts: Sequence[str]) -> bool:
 
 
 # =============================================================================
-# 3) DENETIM KAYDI
+# 3) AUDIT LOG
 # =============================================================================
 
 
 class AuditLog:
-    """logs/audit.log: satir bazli, 256 KB'de dondurulen, chmod 600 kayit."""
+    """logs/audit.log: one line per entry, rotated at 256 KB, chmod 600."""
 
     _MAX_BYTES = 262_144
 
@@ -287,7 +287,7 @@ class AuditLog:
                 self._logger.warning("Audit log write failed: %s", exc)
         self._logger.info("AUDIT %s", line)
 
-    def tail(self, count: int = 15) -> List[str]:
+    def tail(self, count: int = 15) -> list[str]:
         with self._lock:
             try:
                 size = self._path.stat().st_size

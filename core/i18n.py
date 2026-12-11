@@ -4,11 +4,11 @@ import contextlib
 import json
 import logging
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
 
-SUPPORTED_LANGUAGES: Tuple[Tuple[str, str, str], ...] = (
+SUPPORTED_LANGUAGES: tuple[tuple[str, str, str], ...] = (
     ("tr", "🇹🇷", "Türkçe"),
     ("en", "🇬🇧", "English"),
     ("de", "🇩🇪", "Deutsch"),
@@ -24,7 +24,7 @@ SUPPORTED_LANGUAGES: Tuple[Tuple[str, str, str], ...] = (
     ("zh", "🇨🇳", "简体中文"),
 )
 
-_LANG_LABELS: Dict[str, str] = {
+_LANG_LABELS: dict[str, str] = {
     code: f"{flag} {name}" for code, flag, name in SUPPORTED_LANGUAGES
 }
 _VALID_CODES = {code for code, _, _ in SUPPORTED_LANGUAGES}
@@ -53,16 +53,16 @@ class Translator:
         self._dir = Path(locales_dir)
         self._lock = threading.RLock()
         self._logger = logging.getLogger("qbot.i18n")
-        self._cache: Dict[str, Dict[str, str]] = {}
-        self._fallback: Dict[str, str] = self._load_file("en")
+        self._cache: dict[str, dict[str, str]] = {}
+        self._fallback: dict[str, str] = self._load_file("en")
         self._cache["en"] = self._fallback
         self._language: str = "en"
-        self._messages: Dict[str, str] = {}
-        self._user_langs: Dict[int, str] = {}
+        self._messages: dict[str, str] = {}
+        self._user_langs: dict[int, str] = {}
         self._local = threading.local()
         self.set_language(language)
 
-    def _load_file(self, code: str) -> Dict[str, str]:
+    def _load_file(self, code: str) -> dict[str, str]:
         path = self._dir / f"{code}.json"
         if not path.exists():
             return {}
@@ -74,7 +74,7 @@ class Translator:
             self._logger.warning("Failed to load locale '%s': %s", path, exc)
         return {}
 
-    def _messages_for(self, code: str) -> Dict[str, str]:
+    def _messages_for(self, code: str) -> dict[str, str]:
         with self._lock:
             cached = self._cache.get(code)
             if cached is None:
@@ -82,7 +82,7 @@ class Translator:
                 self._cache[code] = cached
             return cached
 
-    # ---- Varsayilan (bot geneli) dil ----
+    # ---- Default (bot-wide) language ----
 
     @property
     def default_language(self) -> str:
@@ -91,7 +91,7 @@ class Translator:
 
     @property
     def language(self) -> str:
-        """Etkin dil: bu is parcacigi icin secilmis dil, yoksa varsayilan."""
+        """Active language: the one chosen for this thread, otherwise the default."""
         code = getattr(self._local, "lang", None)
         if code:
             return str(code)
@@ -102,7 +102,7 @@ class Translator:
     def native_label(self) -> str:
         return get_language_label(self.language)
 
-    def available_languages(self) -> List[Tuple[str, str, str]]:
+    def available_languages(self) -> list[tuple[str, str, str]]:
         """Return supported languages in fixed display order."""
         return list(SUPPORTED_LANGUAGES)
 
@@ -125,11 +125,11 @@ class Translator:
             self._cache[code] = loaded
             return self._language
 
-    # ---- Kisiye ozel dil ----
+    # ---- Personal language ----
 
     def load_user_languages(self, mapping: object) -> None:
-        """Kalici durumdan ({"123": "de"}) kisi dillerini yukle; gecersizleri yok say."""
-        clean: Dict[int, str] = {}
+        """Load the personal languages from persisted state ({"123": "de"}); invalid entries are ignored."""
+        clean: dict[int, str] = {}
         if isinstance(mapping, dict):
             for uid, code in mapping.items():
                 try:
@@ -142,7 +142,7 @@ class Translator:
         with self._lock:
             self._user_langs = clean
 
-    def export_user_languages(self) -> Dict[str, str]:
+    def export_user_languages(self) -> dict[str, str]:
         with self._lock:
             return {str(uid): code for uid, code in sorted(self._user_langs.items())}
 
@@ -154,8 +154,8 @@ class Translator:
             self._user_langs[int(user_id)] = code
         return code
 
-    def user_language(self, user_id: Optional[int], fallback: str = "") -> str:
-        """Kisinin sectigi dil; secim yoksa `fallback` (desteklenirse) ya da varsayilan."""
+    def user_language(self, user_id: int | None, fallback: str = "") -> str:
+        """The person's chosen language; without a choice `fallback` (if supported) or the default."""
         with self._lock:
             if user_id is not None:
                 chosen = self._user_langs.get(int(user_id))
@@ -169,8 +169,8 @@ class Translator:
             return int(user_id) in self._user_langs
 
     @contextmanager
-    def using(self, language: Optional[str]) -> Iterator[None]:
-        """Bu is parcacigindaki t() cagrilarini gecici olarak `language` ile yap."""
+    def using(self, language: str | None) -> Iterator[None]:
+        """Temporarily make t() calls on this thread use `language`."""
         code = str(language or "").strip().lower()
         prev = getattr(self._local, "lang", None)
         self._local.lang = code if code in _VALID_CODES else None
@@ -179,7 +179,7 @@ class Translator:
         finally:
             self._local.lang = prev
 
-    def for_user(self, user_id: Optional[int], fallback: str = "") -> "contextlib.AbstractContextManager[None]":
+    def for_user(self, user_id: int | None, fallback: str = "") -> contextlib.AbstractContextManager[None]:
         return self.using(self.user_language(user_id, fallback))
 
     # ---- Ceviri ----

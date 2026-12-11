@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 _REAL_FS_TYPES = {
     "ext2",
@@ -38,9 +38,9 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-def _read_meminfo() -> Dict[str, int]:
+def _read_meminfo() -> dict[str, int]:
     """Read /proc/meminfo values in bytes on Linux/Entware/OpenWrt/RPi."""
-    info: Dict[str, int] = {}
+    info: dict[str, int] = {}
     path = Path("/proc/meminfo")
     if not path.exists():
         return info
@@ -85,9 +85,9 @@ def _read_process_rss(keyword: str) -> int:
     return 0
 
 
-def _read_swaps() -> List[Dict[str, Any]]:
+def _read_swaps() -> list[dict[str, Any]]:
     """Read active swap partitions and zRAM devices from /proc/swaps."""
-    swaps: List[Dict[str, Any]] = []
+    swaps: list[dict[str, Any]] = []
     path = Path("/proc/swaps")
     if not path.exists():
         return swaps
@@ -114,9 +114,9 @@ def _read_swaps() -> List[Dict[str, Any]]:
     return swaps
 
 
-def _read_thermal_zones() -> List[Dict[str, Any]]:
+def _read_thermal_zones() -> list[dict[str, Any]]:
     """Read SoC/board thermal sensors from /sys/class/thermal if available."""
-    zones: List[Dict[str, Any]] = []
+    zones: list[dict[str, Any]] = []
     base = Path("/sys/class/thermal")
     if not base.exists():
         return zones
@@ -137,7 +137,7 @@ def _read_thermal_zones() -> List[Dict[str, Any]]:
     return zones
 
 
-def _read_uptime_and_load() -> Dict[str, Any]:
+def _read_uptime_and_load() -> dict[str, Any]:
     uptime_sec = 0.0
     load_str = "—"
     uptime_text = _read_text(Path("/proc/uptime"))
@@ -163,7 +163,7 @@ def _read_uptime_and_load() -> Dict[str, Any]:
     return {"uptime_sec": int(uptime_sec), "load": load_str}
 
 
-def _parent_block_device(dev_path: str) -> Optional[str]:
+def _parent_block_device(dev_path: str) -> str | None:
     if not dev_path or not dev_path.startswith("/dev/"):
         return None
     if re.search(r"(nvme\d+n\d+|mmcblk\d+)p\d+$", dev_path):
@@ -231,7 +231,7 @@ def _mount_priority(mount_path: str, preferred_path: str = "") -> int:
 
 def _classify_mount(
     mount_path: str, fstype: str, device: str, preferred_path: str = ""
-) -> Dict[str, str]:
+) -> dict[str, str]:
     vol_label = _get_partition_label(device)
     if mount_path == "/opt":
         return {"label": "Entware", "label_key": "", "vol_label": vol_label}
@@ -259,7 +259,7 @@ def _classify_mount(
     return {"label": Path(mount_path).name or mount_path, "label_key": "", "vol_label": ""}
 
 
-def _stat_path_usage(path_str: str) -> Optional[Dict[str, Any]]:
+def _stat_path_usage(path_str: str) -> dict[str, Any] | None:
     p = Path(path_str)
     if not p.exists():
         return None
@@ -289,7 +289,7 @@ def _stat_path_usage(path_str: str) -> Optional[Dict[str, Any]]:
 
 
 def _compact_mount_path(mount_path: str) -> str:
-    # Uzun Keenetic UUID baglama yollarini (/tmp/mnt/bfee1e76-...) kisa tut
+    # Keep long Keenetic UUID mount paths (/tmp/mnt/bfee1e76-...) short
     m = re.match(r"^(/tmp/mnt/)([0-9a-fA-F-]{16,})(.*)$", mount_path)
     if m:
         prefix, uuid_part, rest = m.groups()
@@ -297,103 +297,99 @@ def _compact_mount_path(mount_path: str) -> str:
     return mount_path
 
 
-def discover_storage_mounts(
-    explicit_paths: Optional[List[str]] = None,
-    preferred_path: str = "",
-) -> List[Dict[str, Any]]:
-    """Discover all real mounted storage filesystems (internal flash, Entware, external HDD/USB)."""
-    mounts_file = Path("/proc/mounts")
-    if not mounts_file.exists():
-        fallback_paths = list(explicit_paths or [])
-        if preferred_path and preferred_path not in fallback_paths:
-            fallback_paths.append(preferred_path)
-        if not fallback_paths:
-            fallback_paths = [str(Path.cwd())]
-        results: List[Dict[str, Any]] = []
-        for raw in fallback_paths:
-            usage = _stat_path_usage(raw)
-            if usage:
-                results.append(
-                    {
-                        "label": Path(raw).name or raw,
-                        "label_key": "",
-                        "path": raw,
-                        "display_path": raw,
-                        "device": "",
-                        "parent_device": None,
-                        "fstype": "",
-                        "exists": True,
-                        **usage,
-                    }
-                )
-            else:
-                results.append({"label": raw, "label_key": "", "path": raw, "display_path": raw, "exists": False})
-        return results
+def _fallback_storage(explicit_paths: list[str] | None, preferred_path: str) -> list[dict[str, Any]]:
+    """Without /proc/mounts (e.g. Windows/macOS while testing): report the configured paths only."""
+    paths = list(explicit_paths or [])
+    if preferred_path and preferred_path not in paths:
+        paths.append(preferred_path)
+    results: list[dict[str, Any]] = []
+    for raw in paths or [str(Path.cwd())]:
+        usage = _stat_path_usage(raw)
+        if usage:
+            results.append({"label": Path(raw).name or raw, "label_key": "", "path": raw, "display_path": raw, "device": "",
+                            "parent_device": None, "fstype": "", "exists": True, **usage})
+        else:
+            results.append({"label": raw, "label_key": "", "path": raw, "display_path": raw, "exists": False})
+    return results
 
-    raw_mounts: List[Dict[str, str]] = []
+
+def _read_mount_table(mounts_file: Path) -> list[dict[str, str]]:
+    table: list[dict[str, str]] = []
     for line in _read_text(mounts_file).splitlines():
         parts = line.split()
-        if len(parts) < 3:
-            continue
-        dev = parts[0]
-        mnt = parts[1].replace("\\040", " ")
-        fstype = parts[2].lower()
-        raw_mounts.append({"device": dev, "mount": mnt, "fstype": fstype})
+        if len(parts) >= 3:
+            table.append({"device": parts[0], "mount": parts[1].replace("\\040", " "), "fstype": parts[2].lower()})
+    return table
 
-    by_st_dev: Dict[int, Dict[str, Any]] = {}
 
-    def _consider_mount(dev: str, mnt: str, fstype: str) -> None:
-        usage = _stat_path_usage(mnt)
-        if not usage:
-            return
-        try:
-            st_dev = os.stat(mnt).st_dev
-        except OSError:
-            return
+def _mount_containing(path: str, table: list[dict[str, str]]) -> dict[str, str] | None:
+    """The mount entry with the longest mount point that contains `path`."""
+    target = os.path.realpath(path)
+    best: dict[str, str] | None = None
+    best_len = -1
+    for entry in table:
+        m = entry["mount"].rstrip("/") or "/"
+        if (target == m or m == "/" or target.startswith(m + "/")) and len(m) > best_len:
+            best, best_len = entry, len(m)
+    return best
 
-        prio = _mount_priority(mnt, preferred_path)
-        meta = _classify_mount(mnt, fstype, dev, preferred_path)
-        candidate = {
-            "label": meta["label"],
-            "label_key": meta["label_key"],
-            "path": mnt,
-            "display_path": _compact_mount_path(mnt),
-            "device": dev,
-            "parent_device": _parent_block_device(dev),
-            "fstype": fstype,
-            "exists": True,
-            "_prio": prio,
-            **usage,
-        }
-        existing = by_st_dev.get(st_dev)
-        if existing is None or (prio, len(mnt)) < (existing["_prio"], len(existing["path"])):
-            by_st_dev[st_dev] = candidate
 
-    for entry in raw_mounts:
-        fstype = entry["fstype"]
-        mnt = entry["mount"]
-        dev = entry["device"]
-        is_special = mnt in ("/opt", "/storage")
-        if fstype in _REAL_FS_TYPES or is_special:
-            if fstype == "squashfs":
-                continue
-            _consider_mount(dev, mnt, fstype)
+def _storage_candidate(entry: dict[str, str], preferred_path: str) -> tuple[int, dict[str, Any]] | None:
+    """(st_dev, item) for a mounted filesystem, or None when it cannot be read."""
+    dev, mnt, fstype = entry["device"], entry["mount"], entry["fstype"]
+    usage = _stat_path_usage(mnt)
+    if not usage:
+        return None
+    try:
+        st_dev = os.stat(mnt).st_dev
+    except OSError:
+        return None
+    meta = _classify_mount(mnt, fstype, dev, preferred_path)
+    return st_dev, {
+        "label": meta["label"],
+        "label_key": meta["label_key"],
+        "path": mnt,
+        "display_path": _compact_mount_path(mnt),
+        "device": dev,
+        "parent_device": _parent_block_device(dev),
+        "fstype": fstype,
+        "exists": True,
+        "_prio": _mount_priority(mnt, preferred_path),
+        **usage,
+    }
 
-    for raw in list(explicit_paths or []):
+
+def discover_storage_mounts(
+    explicit_paths: list[str] | None = None,
+    preferred_path: str = "",
+) -> list[dict[str, Any]]:
+    """Discover all real mounted storage filesystems (internal flash, Entware, external HDD/USB).
+
+    Bind mounts and aliases of the same filesystem (same st_dev) are reported once, under the most
+    meaningful mount point (lowest priority value, then the shortest path).
+    """
+    mounts_file = Path("/proc/mounts")
+    if not mounts_file.exists():
+        return _fallback_storage(explicit_paths, preferred_path)
+
+    table = _read_mount_table(mounts_file)
+    entries = [e for e in table if (e["fstype"] in _REAL_FS_TYPES or e["mount"] in ("/opt", "/storage")) and e["fstype"] != "squashfs"]
+    for raw in explicit_paths or []:
         cleaned = str(raw or "").strip()
-        if not cleaned or not Path(cleaned).exists():
+        if cleaned and Path(cleaned).exists():
+            owner = _mount_containing(cleaned, table)
+            if owner:
+                entries.append(owner)
+
+    by_st_dev: dict[int, dict[str, Any]] = {}
+    for entry in entries:
+        found = _storage_candidate(entry, preferred_path)
+        if found is None:
             continue
-        target = os.path.realpath(cleaned)
-        best = None
-        best_len = -1
-        for entry in raw_mounts:
-            m = entry["mount"].rstrip("/") or "/"
-            if target == m or m == "/" or target.startswith(m + "/"):
-                if len(m) > best_len:
-                    best_len = len(m)
-                    best = entry
-        if best:
-            _consider_mount(best["device"], best["mount"], best["fstype"])
+        st_dev, cand = found
+        existing = by_st_dev.get(st_dev)
+        if existing is None or (cand["_prio"], len(cand["path"])) < (existing["_prio"], len(existing["path"])):
+            by_st_dev[st_dev] = cand
 
     items = sorted(by_st_dev.values(), key=lambda x: (x["_prio"], x["path"]))
     for item in items:
@@ -416,11 +412,11 @@ def _format_usb_speed(raw_speed: str) -> str:
     return mapping.get(cleaned, f"USB ({cleaned} Mbps)")
 
 
-def _read_sysfs_block_info(device_path: str) -> Dict[str, Any]:
+def _read_sysfs_block_info(device_path: str) -> dict[str, Any]:
     """Read hardware vendor, model, USB serial, removable flag, link speed, and physical size."""
     dev_name = Path(device_path).name
     block_dir = Path("/sys/block") / dev_name
-    info: Dict[str, Any] = {
+    info: dict[str, Any] = {
         "device": device_path,
         "vendor": "",
         "model": "",
@@ -485,7 +481,7 @@ def _run_smartctl_json(
     device: str,
     sat_mode: bool = False,
     skip_standby: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     cmd = [smartctl_bin]
     if sat_mode:
         cmd.extend(["-d", "sat"])
@@ -505,7 +501,7 @@ def _run_smartctl_json(
     return data
 
 
-def _extract_attr_raw(attrs_by_id: Dict[int, Dict[str, Any]], attr_id: int) -> Optional[int]:
+def _extract_attr_raw(attrs_by_id: dict[int, dict[str, Any]], attr_id: int) -> int | None:
     attr = attrs_by_id.get(attr_id)
     if not attr:
         return None
@@ -521,7 +517,7 @@ def _extract_attr_raw(attrs_by_id: Dict[int, Dict[str, Any]], attr_id: int) -> O
     return None
 
 
-def _extract_temperature(data: Dict[str, Any], attrs_by_id: Dict[int, Dict[str, Any]]) -> Optional[int]:
+def _extract_temperature(data: dict[str, Any], attrs_by_id: dict[int, dict[str, Any]]) -> int | None:
     temp_obj = data.get("temperature") or {}
     if isinstance(temp_obj, dict) and isinstance(temp_obj.get("current"), int):
         return temp_obj["current"]
@@ -542,7 +538,7 @@ def _extract_temperature(data: Dict[str, Any], attrs_by_id: Dict[int, Dict[str, 
     return None
 
 
-def _is_standby_response(data: Dict[str, Any]) -> bool:
+def _is_standby_response(data: dict[str, Any]) -> bool:
     power_mode = str(data.get("power_mode") or "").upper()
     if "STANDBY" in power_mode or "SLEEP" in power_mode:
         return True
@@ -554,8 +550,8 @@ def _is_standby_response(data: Dict[str, Any]) -> bool:
 
 
 def collect_block_devices_info(
-    devices: List[str], skip_standby: bool = False
-) -> List[Dict[str, Any]]:
+    devices: list[str], skip_standby: bool = False
+) -> list[dict[str, Any]]:
     """Collect /sys hardware details + full S.M.A.R.T. metrics for all physical disks."""
     smartctl_bin = shutil.which("smartctl") or next(
         (
@@ -566,7 +562,7 @@ def collect_block_devices_info(
         None,
     )
 
-    output: List[Dict[str, Any]] = []
+    output: list[dict[str, Any]] = []
     seen = set()
 
     for dev in devices:
@@ -576,7 +572,7 @@ def collect_block_devices_info(
         seen.add(cleaned)
 
         sys_info = _read_sysfs_block_info(cleaned)
-        record: Dict[str, Any] = {
+        record: dict[str, Any] = {
             "device": cleaned,
             "vendor": sys_info["vendor"],
             "model": sys_info["model"],
@@ -673,7 +669,7 @@ def collect_block_devices_info(
             except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError):
                 pass
 
-        # Cikarilabilir USB bellekleri yanlislikla HDD olarak isaretleme
+        # Do not mark removable USB sticks as HDDs by mistake
         if not record["smart_supported"] and (record["removable"] or record["usb_speed"]):
             if record["rpm"] is None and record["physical_bytes"] <= 128 * 1024**3:
                 record["media_type"] = "USB_FLASH"
@@ -683,8 +679,8 @@ def collect_block_devices_info(
     return output
 
 
-def _discover_physical_block_devices(mounts: List[Dict[str, Any]]) -> List[str]:
-    found: List[str] = []
+def _discover_physical_block_devices(mounts: list[dict[str, Any]]) -> list[str]:
+    found: list[str] = []
     sys_block = Path("/sys/block")
     if sys_block.exists():
         try:
@@ -706,11 +702,11 @@ def _discover_physical_block_devices(mounts: List[Dict[str, Any]]) -> List[str]:
 
 
 def collect_system_snapshot(
-    disk_paths: Optional[List[str]] = None,
-    smart_devices: Optional[List[str]] = None,
+    disk_paths: list[str] | None = None,
+    smart_devices: list[str] | None = None,
     preferred_save_path: str = "",
     skip_standby: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     mem = _read_meminfo()
     ul = _read_uptime_and_load()
 
@@ -738,7 +734,7 @@ def collect_system_snapshot(
         preferred_path=preferred_save_path,
     )
 
-    resolved_devices: List[str] = []
+    resolved_devices: list[str] = []
     req_devices = list(smart_devices) if smart_devices is not None else ["auto"]
     for item in req_devices:
         if str(item).strip().lower() == "auto":

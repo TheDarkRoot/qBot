@@ -1,12 +1,12 @@
-"""BotRouter parcalarinin ortak sabitleri ve yardimci fonksiyonlari."""
+"""Shared constants and helper functions of the BotRouter parts."""
 
 from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
-_FILTERS: Dict[str, Tuple[Optional[str], str]] = {
+_FILTERS: dict[str, tuple[str | None, str]] = {
     "all": (None, "filter_all"),
     "dl": ("downloading", "filter_dl"),
     "up": ("seeding", "filter_up"),
@@ -15,7 +15,7 @@ _FILTERS: Dict[str, Tuple[Optional[str], str]] = {
     "er": ("errored", "filter_er"),
 }
 
-_SORT_MODES: Dict[str, Tuple[str, bool, str]] = {
+_SORT_MODES: dict[str, tuple[str, bool, str]] = {
     "ad": ("added_on", True, "sort_added"),
     "sp": ("dlspeed", True, "sort_speed"),
     "sz": ("size", True, "sort_size"),
@@ -26,8 +26,9 @@ _SORT_MODES: Dict[str, Tuple[str, bool, str]] = {
 
 _FILES_PER_PAGE = 6
 
-# Kurulum dizini (main.py'nin bulundugu yer): handlers/router_parts/common.py -> ../../
+# Install directory (where main.py lives): handlers/router_parts/common.py -> ../../
 _BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
 
 def _format_timestamp(ts: Any) -> str:
     try:

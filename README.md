@@ -1,5 +1,5 @@
 <p align="center"><a href="https://turkhackteam.org"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.26.0</b></h2>
+<h2 align="center"><b>qBot v2.27.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -85,10 +85,10 @@
 [21] > Autonomous installer: one command + bot token. Admin ID & language captured from a /start deep link, qBittorrent
        auto-detected, one-question protection pack incl. a "wait for the download disk" boot patch, git-based install pinned to
        the latest release, fully unattended mode and a localized "qBot is ready" report in Telegram.
-[22] > Quality gate on every push: 179 automated tests on Python 3.11 / 3.12 / 3.13 (incl. end-to-end updater & signature tests,
-       a crawler that sends every command in all 13 languages and presses 1,300+ reachable buttons while checking every
-       message against Telegram's HTML and length rules, simulated router /proc & /sys, opkg and smartctl, .torrent fuzzing),
-       coverage report with a minimum threshold, shellcheck, ruff and mypy.
+[22] > Quality gate on every push: 199 automated tests on Python 3.11 / 3.12 / 3.13 (incl. end-to-end updater & signature tests,
+       a crawler that sends every command in all 13 languages, presses 1,300+ reachable buttons and answers every text prompt
+       while checking every message against Telegram's HTML and length rules, simulated router /proc & /sys, opkg and smartctl,
+       .torrent fuzzing), coverage report with a minimum threshold, shellcheck, ruff (incl. a complexity ceiling) and mypy.
 ```
 
 # Commands

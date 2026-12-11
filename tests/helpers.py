@@ -1,4 +1,4 @@
-"""Testler icin ortak sahte nesneler (yalnizca standart kutuphane)."""
+"""Shared fakes for the tests (standard library only)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import logging
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCALES = ROOT / "locales"
@@ -23,12 +23,12 @@ def tmpdir() -> Path:
 
 
 class FakeTG:
-    """Telegram istemcisi yerine gecer; tum cagrilari kaydeder."""
+    """Stands in for the Telegram client; records every call."""
 
     def __init__(self) -> None:
-        self.calls: List[tuple] = []
-        self.sent: List[Dict[str, Any]] = []
-        self.docs: List[Dict[str, Any]] = []
+        self.calls: list[tuple] = []
+        self.sent: list[dict[str, Any]] = []
+        self.docs: list[dict[str, Any]] = []
         self._mid = 1000
 
     def send_message(self, chat_id, text, reply_markup=None, **kw):
@@ -52,8 +52,8 @@ class FakeTG:
         return None
 
 
-def bare_router(cfg_path: Optional[Path] = None, lang: str = "tr"):
-    """BotRouter'i __init__ calistirmadan, testlerin ihtiyac duydugu alanlarla kur."""
+def bare_router(cfg_path: Path | None = None, lang: str = "tr"):
+    """Build a BotRouter without running __init__, with the fields the tests need."""
     import core.security as S
     import handlers.router as R
 
@@ -73,8 +73,8 @@ def bare_router(cfg_path: Optional[Path] = None, lang: str = "tr"):
     r._automation = None
     r._stop_live_track = lambda chat_id: False
     r._track_msg = lambda chat_id, mid: None
-    r.updates: List[tuple] = []
-    r.sent_msgs: List[tuple] = []
+    r.updates: list[tuple] = []
+    r.sent_msgs: list[tuple] = []
 
     def _update_msg(chat_id, msg_id, text, reply_markup=None):
         r.updates.append((msg_id, text, reply_markup))
@@ -88,12 +88,12 @@ def bare_router(cfg_path: Optional[Path] = None, lang: str = "tr"):
     r._update_msg = _update_msg
     r._send_msg = _send_msg
     r._render_menu = lambda is_admin: ("MENU", {"inline_keyboard": []})
-    r._init_ops_state()
-    r._init_tools_state()
+    r._init_settings()
+    r._init_feature_state()
     return r
 
 
-def callback(data: str, user_id: int = 7, chat_type: str = "private", msg_id: int = 5) -> Dict[str, Any]:
+def callback(data: str, user_id: int = 7, chat_type: str = "private", msg_id: int = 5) -> dict[str, Any]:
     return {"id": "cb1", "from": {"id": user_id}, "data": data, "message": {"message_id": msg_id, "chat": {"id": 100, "type": chat_type}}}
 
 
@@ -111,23 +111,23 @@ def bencode(obj: Any) -> bytes:
     raise TypeError(type(obj))
 
 
-# ---- Telegram HTML dogrulayicisi (parse_mode=HTML kurallari) ----
+# ---- Telegram HTML validator (parse_mode=HTML rules) ----
 
 TELEGRAM_TAGS = frozenset({"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "code", "pre", "a",
                            "tg-spoiler", "span", "blockquote", "tg-emoji"})
 
 
-def telegram_html_errors(text: str) -> List[str]:
-    """Telegram'in HTML ayristiricisinin reddedecegi durumlari listele (bos liste = gecerli)."""
+def telegram_html_errors(text: str) -> list[str]:
+    """List what Telegram's HTML parser would reject (empty list = valid)."""
     import re
     from html.parser import HTMLParser
 
-    errors: List[str] = []
+    errors: list[str] = []
 
     class _V(HTMLParser):
         def __init__(self) -> None:
             super().__init__(convert_charrefs=False)
-            self.stack: List[str] = []
+            self.stack: list[str] = []
 
         def handle_starttag(self, tag: str, attrs: Any) -> None:
             if tag not in TELEGRAM_TAGS:
@@ -158,3 +158,38 @@ def telegram_html_errors(text: str) -> List[str]:
 
 def utf16_len(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
+
+
+# ---- Helpers for the routing table (handlers/routing.py) ----
+
+def press(r, data: str, uid: int = 7, admin: bool = True, chat_id: int = 100, msg_id: int = 5) -> bool:
+    """Call the matching `_cb_<kind>` handler as if a button was pressed (with the routing table's rules).
+
+    False when there is no route; a non-admin pressing an admin button gets the "admin_only" answer."""
+    from core.auth import Role
+    from handlers.routing import ROUTES, CallbackCtx, handler_name
+
+    parts = data.split(":")
+    route = ROUTES.get(parts[0])
+    if route is None:
+        return False
+    if len(parts) < route.min_parts:
+        r._tg.answer_callback_query("cb")
+        return True
+    if route.admin and not admin:
+        r._tg.answer_callback_query("cb", text=r._tr.t("admin_only"), show_alert=True)
+        return True
+    ctx = CallbackCtx(cb={"id": "cb", "data": data}, cb_id="cb", chat_id=chat_id, msg_id=msg_id, user_id=uid,
+                      parts=parts, role=Role.ADMIN if admin else Role.USER)
+    getattr(r, handler_name(parts[0]))(ctx)
+    return True
+
+
+def consume(r, field: str, val: str, meta=None, chat_id: int = 100, msg_id: int = 5) -> bool:
+    """Call the matching `_input_<kind>` handler as if the pending text input was answered."""
+    from handlers.routing import INPUT_KINDS
+
+    kind = field.split(":", 1)[0]
+    if kind not in INPUT_KINDS:
+        return False
+    return r._consume_feature_input(kind, chat_id, field, msg_id, val, meta or {})

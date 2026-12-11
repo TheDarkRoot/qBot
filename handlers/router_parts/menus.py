@@ -1,4 +1,4 @@
-"""Ana menu (durum paneli) ve merkez sayfalar: Torrentler, Sistem (v2.16.0)."""
+"""Main menu (status panel) and hub pages: Torrents, System (v2.16.0)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import shutil
 import threading
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from api.qbittorrent import QBittorrentError
 from core.formatters import fmt_num, format_size, format_speed, is_paused_state, truncate
@@ -27,8 +27,8 @@ _cache_lock = threading.Lock()
 _cache_refreshing = {"flag": False}
 
 
-def _semver(ver: str) -> Tuple[int, ...]:
-    nums: List[int] = []
+def _semver(ver: str) -> tuple[int, ...]:
+    nums: list[int] = []
     for part in str(ver or "").strip().lstrip("vV").split("."):
         digits = "".join(ch for ch in part if ch.isdigit())
         if not digits:
@@ -38,13 +38,13 @@ def _semver(ver: str) -> Tuple[int, ...]:
 
 
 class MenuMixin(RouterContext):
-    """Ana menu durum paneli, Torrentler ve Sistem merkez sayfalari."""
+    """Main menu status panel, plus the Torrents and System hub pages."""
 
     # ------------------------------------------------------------------ #
-    # Durum onbellegi (GitHub surumu, Entware paketleri)                  #
+    # Status cache (GitHub version, Entware packages)                     #
     # ------------------------------------------------------------------ #
 
-    def _cache_get(self, key: str) -> Dict[str, Any]:
+    def _cache_get(self, key: str) -> dict[str, Any]:
         raw = self._state.get(key) if self._state is not None else None
         return raw if isinstance(raw, dict) else {}
 
@@ -56,15 +56,15 @@ class MenuMixin(RouterContext):
         opkg_stale = opk.get("supported", True) and now - float(opk.get("checked_at") or 0) > _OPKG_CACHE_TTL
         return bool(upd_stale or opkg_stale)
 
-    def _record_update_check(self, latest: Optional[str], err: str = "") -> None:
-        """GitHub surum kontrolunun sonucunu panel onbellegine yaz (elle ya da otomatik)."""
+    def _record_update_check(self, latest: str | None, err: str = "") -> None:
+        """Store the GitHub version check result in the panel cache (manual or automatic)."""
         if self._state is None:
             return
         upd = self._cache_get(_UPDATE_CACHE_KEY)
         self._state.set(_UPDATE_CACHE_KEY, {"latest": latest or upd.get("latest") or "", "error": err, "checked_at": time.time()})
 
-    def _record_opkg_check(self, res: Dict[str, Any]) -> None:
-        """opkg kontrolunun sonucunu panel onbellegine yaz (elle ya da otomatik)."""
+    def _record_opkg_check(self, res: dict[str, Any]) -> None:
+        """Store the opkg check result in the panel cache (manual or automatic)."""
         if self._state is None:
             return
         self._state.set(
@@ -78,10 +78,10 @@ class MenuMixin(RouterContext):
         )
 
     def _refresh_status_caches(self, force: bool = False, min_interval: float = 60.0) -> None:
-        """Eskiyen (ya da force ile hepsi) durum bilgilerini yenile.
+        """Refresh the stale status entries (or all of them with force).
 
-        force: Yenile dugmesi; yine de son {min_interval} sn icinde bakildiysa tekrar sorgulanmaz
-        (GitHub'in kimliksiz istek sinirini korur). Baska bir yenileme surerken onun bitmesi beklenir.
+        force: the Refresh button; still nothing is queried again within {min_interval} s of the last
+        check (protects GitHub's anonymous rate limit). A refresh already running is waited for.
         """
         deadline = time.monotonic() + 120
         while True:
@@ -109,7 +109,7 @@ class MenuMixin(RouterContext):
                 _cache_refreshing["flag"] = False
 
     def _dashboard_force_refresh(self, chat_id: int, msg_id: int, is_admin: bool) -> None:
-        """Yenile: qBot ve Entware'i hemen kontrol et, bitince ayni paneli guncelle."""
+        """Refresh: check qBot and Entware right away, then update the same panel."""
         try:
             self._refresh_status_caches(force=True)
         finally:
@@ -118,7 +118,7 @@ class MenuMixin(RouterContext):
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
 
     # ------------------------------------------------------------------ #
-    # Durum paneli                                                        #
+    # Status panel                                                        #
     # ------------------------------------------------------------------ #
 
     def _checked_label(self, ts: Any) -> str:
@@ -131,14 +131,14 @@ class MenuMixin(RouterContext):
 
     @staticmethod
     def _dash_line(on: bool, name: str, detail: str = "") -> str:
-        """Yalnizca acik sistemler listelenir: kapaliysa bos metin (bolumden elenir)."""
+        """Only enabled systems are listed: an empty text when off (dropped from the section)."""
         if not on:
             return ""
         return f"🟢 <b>{name}</b>" + (f" — {detail}" if detail else "")
 
-    def _dash_qbt_section(self, is_admin: bool) -> Tuple[List[str], List[Dict[str, Any]]]:
-        lines: List[str] = []
-        torrents: List[Dict[str, Any]] = []
+    def _dash_qbt_section(self, is_admin: bool) -> tuple[list[str], list[dict[str, Any]]]:
+        lines: list[str] = []
+        torrents: list[dict[str, Any]] = []
         try:
             ver = self._qbt.get_app_version()
             tr_info = self._qbt.get_transfer_info() or {}
@@ -168,7 +168,7 @@ class MenuMixin(RouterContext):
         )
         return lines, torrents
 
-    def _dash_disk_line(self) -> Optional[str]:
+    def _dash_disk_line(self) -> str | None:
         path = ""
         if self._automation is not None:
             try:
@@ -185,7 +185,7 @@ class MenuMixin(RouterContext):
         pct = int(round((usage.total - usage.free) * 100 / usage.total)) if usage.total else 0
         return self._tr.t("dash_disk", free=format_size(usage.free), total=format_size(usage.total), pct=pct)
 
-    def _dash_updates_section(self) -> List[str]:
+    def _dash_updates_section(self) -> list[str]:
         lines = [self._tr.t("dash_section_updates")]
         if getattr(self, "_dash_checking", False):
             lines.append(self._tr.t("dash_checking"))
@@ -209,14 +209,14 @@ class MenuMixin(RouterContext):
                 lines.append(self._tr.t("dash_opkg_none", checked=self._checked_label(opk.get("checked_at"))))
         return lines
 
-    def _dash_automation_section(self, torrents: List[Dict[str, Any]]) -> List[str]:
+    def _dash_automation_section(self, torrents: list[dict[str, Any]]) -> list[str]:
         t = self._tr.t
         lines = [t("dash_section_auto")]
         auto = self._automation
         notifier = self._notifier
         gib = 1024 ** 3
 
-        # Disk korumasi
+        # Disk guard
         if auto is not None:
             dg = auto.get_disk_guard_config()
             _p, free = auto.disk_guard_free_bytes()
@@ -226,7 +226,7 @@ class MenuMixin(RouterContext):
                 detail += " · " + t("dash_dg_paused", count=paused)
             lines.append(self._dash_line(dg["enabled"], t("btn_disk_guard"), detail))
 
-        # Otomatik kurtarma
+        # Auto recovery
         if notifier is not None:
             errored = sum(1 for x in torrents if x.get("state") in _ERR_STATES)
             lines.append(self._dash_line(notifier.recover_enabled, t("btn_recover"), t("dash_rc", errored=errored)))
@@ -256,7 +256,7 @@ class MenuMixin(RouterContext):
                 )
             )
 
-        # Akilli kurallar ve seed hedefi
+        # Smart rules and seeding target
         if notifier is not None:
             sr = notifier.get_smart_rules_config()
             lines.append(
@@ -316,7 +316,7 @@ class MenuMixin(RouterContext):
         return [lines[0]] + (active or [t("dash_auto_none")])
 
     def _render_dashboard_text(self, is_admin: bool) -> str:
-        parts: List[str] = [self._tr.t("menu_title"), ""]
+        parts: list[str] = [self._tr.t("menu_title"), ""]
         qbt_lines, torrents = self._dash_qbt_section(is_admin)
         parts.extend(qbt_lines)
         if not is_admin:
@@ -342,43 +342,43 @@ class MenuMixin(RouterContext):
             self._run_bg(self._refresh_status_caches)
         return "\n".join(parts)
 
-    def _render_menu(self, is_admin: bool) -> Tuple[str, Dict[str, Any]]:
+    def _render_menu(self, is_admin: bool) -> tuple[str, dict[str, Any]]:
         text = self._render_dashboard_text(is_admin)
         t = self._tr.t
         if not is_admin:
             user_rows = [[
                 {"text": f"📋 {t('menu_btn_list')}", "callback_data": "hb:tr"},
-                {"text": f"🔄 {t('btn_refresh')}", "callback_data": "mn:home"},
+                self._btn_refresh("mn:home"),
             ]]
             return text, {"inline_keyboard": user_rows}
-        # Ana menu sirasi: Bilgisayarim, Sistem, Terminal, Torrentler, Ayarlar
-        main: List[Dict[str, str]] = [
+        # Main menu order: My Computer, System, Terminal, Torrents, Settings
+        main: list[dict[str, str]] = [
             {"text": f"💻 {t('btn_computer')}", "callback_data": "pc:m"},
             {"text": f"🖥 {t('btn_system')}", "callback_data": "hb:sy"},
             {"text": f"⌨️ {t('btn_terminal')}", "callback_data": "sh:m"},
             {"text": f"📋 {t('menu_btn_list')}", "callback_data": "hb:tr"},
         ]
         main.append({"text": f"⚙️ {t('menu_btn_settings')}", "callback_data": "cf:m"})
-        rows: List[List[Dict[str, str]]] = [main[i:i + 2] for i in range(0, len(main), 2)]
+        rows: list[list[dict[str, str]]] = [main[i:i + 2] for i in range(0, len(main), 2)]
         pins = []
         for code in self.get_pinned_shortcuts():
             emoji, lkey, cb = self._pinnable_map()[code]
             pins.append({"text": f"{emoji} {t(lkey)}", "callback_data": cb})
         rows.extend(pins[i:i + 2] for i in range(0, len(pins), 2))
-        rows.append([{"text": f"🔄 {t('btn_refresh')}", "callback_data": "mn:rf"}])
+        rows.append([self._btn_refresh("mn:rf")])
         return text, {"inline_keyboard": rows}
 
     @staticmethod
-    def _pinnable_map() -> Dict[str, Tuple[str, str, str]]:
-        from handlers.router_parts.tools_panels import PINNABLE_MAP
+    def _pinnable_map() -> dict[str, tuple[str, str, str]]:
+        from handlers.features._shared import PINNABLE_MAP
 
         return PINNABLE_MAP
 
     # ------------------------------------------------------------------ #
-    # Merkez sayfalar                                                     #
+    # Hub pages                                                           #
     # ------------------------------------------------------------------ #
 
-    def _render_torrents_hub(self, is_admin: bool, notice: str = "", chat_id: Optional[int] = None) -> Tuple[str, Dict[str, Any]]:
+    def _render_torrents_hub(self, is_admin: bool, notice: str = "", chat_id: int | None = None) -> tuple[str, dict[str, Any]]:
         t = self._tr.t
         sort_code = self._get_sort(chat_id) if chat_id is not None else "ad"
         sf, sr, sk = _SORT_MODES.get(sort_code, _SORT_MODES["ad"])
@@ -401,17 +401,17 @@ class MenuMixin(RouterContext):
             text = f"{head}\n\n{names}{sep}{rest}" if sep else f"{text}\n\n{names}"
         if notice:
             text = f"{notice}\n\n{text}"
-        rows: List[List[Dict[str, str]]] = [[{"text": f"📋 {t('filter_all')}", "callback_data": "ls:all:0"}]]
+        rows: list[list[dict[str, str]]] = [[{"text": f"📋 {t('filter_all')}", "callback_data": "ls:all:0"}]]
         if is_admin:
             rows[0].append({"text": f"🔎 {t('menu_btn_search')}", "callback_data": "sr:m"})
             rows.append([{"text": f"🏷 {t('menu_btn_categories')}", "callback_data": "ct:m"}, {"text": f"📡 {t('menu_btn_rss')}", "callback_data": "rs:fd"}])
             rows.append([{"text": f"⚡ {t('settings_cat_dl')}", "callback_data": "cf:c:dl"}])
-        rows.append([{"text": f"🏠 {t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {t('btn_refresh')}", "callback_data": "hb:tr"}])
+        rows.append([self._btn_home(), self._btn_refresh("hb:tr")])
         return text, {"inline_keyboard": rows}
 
     @staticmethod
-    def _hub_torrent_names(torrents: List[Dict[str, Any]], sort_label: str, limit: int = 60) -> str:
-        """Torrent adlari (secili siralamayla); Telegram 4096 karakter sinirina sigacak kadar."""
+    def _hub_torrent_names(torrents: list[dict[str, Any]], sort_label: str, limit: int = 60) -> str:
+        """Torrent names (in the chosen sort order), as many as fit Telegram's 4096-character limit."""
         icons = {**{s: "⬇️" for s in _DL_STATES}, **{s: "⬆️" for s in _UP_STATES}, **{s: "⚠️" for s in _ERR_STATES}}
         lines = [f"🔀 <i>{escape_html(sort_label)}</i>"]
         budget = 2600
@@ -429,26 +429,26 @@ class MenuMixin(RouterContext):
                 lines.append(f"… +{len(torrents) - limit}")
         return "\n".join(lines)
 
-    def _render_system_hub(self) -> Tuple[str, Dict[str, Any]]:
+    def _render_system_hub(self) -> tuple[str, dict[str, Any]]:
         t = self._tr.t
         rows = [
             [{"text": f"🖥 {t('menu_btn_sysinfo')}", "callback_data": "sy:sum"}, {"text": f"📶 {t('btn_traffic')}", "callback_data": "tf:m"}],
             [{"text": f"🌐 {t('btn_wan_monitor')}", "callback_data": "wn:m"}, {"text": f"🧩 {t('menu_btn_services')}", "callback_data": "sv:ls"}],
             [{"text": f"📦 {t('menu_btn_opkg')}", "callback_data": "op:ck"}, {"text": f"⬆️ {t('menu_btn_update')}", "callback_data": "up:ck"}],
             [{"text": f"📜 {t('menu_btn_logs')}", "callback_data": "lg:qbot"}, {"text": f"🧹 {t('menu_btn_cleanup')}", "callback_data": "cl:sc"}],
-            [{"text": f"🏠 {t('btn_menu')}", "callback_data": "mn:home"}, {"text": f"🔄 {t('btn_refresh')}", "callback_data": "hb:sy"}],
+            [self._btn_home(), self._btn_refresh("hb:sy")],
         ]
         lines = [t("hub_system_msg"), ""]
         lines.extend(self._dash_updates_section())
         return "\n".join(lines), {"inline_keyboard": rows}
 
-    def _handle_hub_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: List[str], is_admin: bool) -> None:
+    def _handle_hub_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], is_admin: bool) -> None:
         if parts[1] == "tr":
             text, markup = self._render_torrents_hub(is_admin, chat_id=chat_id)
         elif parts[1] == "sy" and is_admin:
             text, markup = self._render_system_hub()
         else:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
+            self._deny(cb_id)
             return
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id)
+        self._ack(cb_id)

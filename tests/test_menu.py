@@ -1,4 +1,4 @@
-"""Ana menu, durum paneli, merkez sayfalar ve gezinme butunlugu (v2.16.0)."""
+"""Main menu, status panel, hub pages and navigation integrity (v2.16.0)."""
 
 import re
 import threading
@@ -19,10 +19,14 @@ def _all_code() -> str:
 
 class NavigationIntegrityTests(unittest.TestCase):
     def test_every_button_kind_has_a_handler(self):
+        import handlers.router as R
+        from handlers.routing import INPUT_KINDS, ROUTES, handler_name
         code = _all_code()
-        handled = set(re.findall(r'kind == "(\w+)"', code))
-        for group in re.findall(r"kind (?:not )?in \(([^)]*)\)", code):
-            handled |= set(re.findall(r'"(\w+)"', group))
+        handled = set(ROUTES) | {"nw"}  # nw: opens the notification button in a new message (pre-processing)
+        for kind in ROUTES:
+            self.assertTrue(callable(getattr(R.BotRouter, handler_name(kind), None)), kind)
+        for kind in INPUT_KINDS:
+            self.assertTrue(callable(getattr(R.BotRouter, f"_input_{kind}", None)), kind)
         used = set(re.findall(r'"callback_data": f?"(\w+):', code))
         used |= set(re.findall(r'NavItem = \("[^"]+", "\w+", "(\w+):', code))
         self.assertFalse(used - handled, f"islenmeyen dugme turleri: {sorted(used - handled)}")
@@ -71,11 +75,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("qBot Ana Kontrol Paneli", text)
         self.assertIn("v5.0.2", text)
         self.assertIn("⬇️ 1", text)  # 1 inen
-        self.assertIn("v99.0.0", text)  # yeni surum bilgisi
-        self.assertIn("<b>3</b> paket", text)  # Entware guncellemeleri
+        self.assertIn("v99.0.0", text)  # new version info
+        self.assertIn("<b>3</b> paket", text)  # Entware updates
         self.assertIn("🟢 Bağlı", text)
         for gone in ("DHT", "🐢", "Port", "AÇIK", "KAPALI", "⚪ <b>"):
-            self.assertNotIn(gone, text)  # port/DHT/kaplumbaga yok; yalnizca acik sistemler, etiketsiz
+            self.assertNotIn(gone, text)  # no port/DHT/turtle; enabled systems only, without labels
         self.assertIn("🟢 <b>Disk Koruması</b> — eşik 5,00 GB", text)
         self.assertIn("🟢 <b>Otomatik Kurtarma</b> — şu an 1 hatalı", text)
         self.assertIn("🟢 <b>Watchdog</b> — komut: <code>S89qbittorrent</code>", text)
@@ -95,12 +99,12 @@ class DashboardTests(unittest.TestCase):
 
     def test_list_footer_rows(self):
         r = self._router()
-        r._per_page = 1  # 3 torrent -> 3 sayfa
+        r._per_page = 1  # 3 torrents -> 3 pages
         _t, mk = r._render_list("all", 0, is_admin=True)
         rows = [[b["callback_data"] for b in row] for row in mk["inline_keyboard"]]
         self.assertEqual(rows[-2], ["mn:home", "so:m:all:0", "ba:m:all:0"])
         self.assertEqual(rows[-1], ["hb:tr", "ls:all:0", "ls:all:1"])
-        _t, mk = r._render_list("all", 2, is_admin=True)  # son sayfa: Geri onceki sayfaya, Sonraki yok
+        _t, mk = r._render_list("all", 2, is_admin=True)  # last page: Back to the previous page, no Next
         self.assertEqual([b["callback_data"] for b in mk["inline_keyboard"][-1]], ["ls:all:1", "ls:all:2"])
         _t, mk = r._render_list("all", 0, is_admin=False)
         self.assertEqual([b["callback_data"] for b in mk["inline_keyboard"][-2]], ["mn:home", "so:m:all:0"])
@@ -108,9 +112,10 @@ class DashboardTests(unittest.TestCase):
     def test_refresh_button_forces_update_check(self):
         import time
         from unittest import mock
+
         import handlers.router_parts.menus as M
         r = self._router()
-        hour_ago = time.time() - 3600  # 6/12 saatlik sureden yeni: normalde kontrol edilmez
+        hour_ago = time.time() - 3600  # newer than the 6/12-hour interval: normally not checked
         r._state.set("update_cache", {"latest": "v2.16.0", "checked_at": hour_ago})
         r._state.set("opkg_cache", {"supported": True, "count": 0, "checked_at": hour_ago})
         r._run_bg = lambda fn, *a: fn(*a)
@@ -123,8 +128,8 @@ class DashboardTests(unittest.TestCase):
              mock.patch.object(M, "check_opkg_updates", lambda: {"supported": True, "ok": True, "packages": ["a", "b"]}):
             r._handle_callback({"id": "c", "from": {"id": 7}, "data": "mn:rf",
                                 "message": {"message_id": 5, "chat": {"id": 7, "type": "private"}}})
-        self.assertIn("kontrol ediliyor", updates[0])  # once "kontrol ediliyor" satiri
-        self.assertIn("v99.1.0", updates[-1])          # sonra ayni mesaj yeni sonucla
+        self.assertIn("kontrol ediliyor", updates[0])  # first the "kontrol ediliyor" (checking) line
+        self.assertIn("v99.1.0", updates[-1])          # then the same message with the new result
         self.assertIn("<b>2</b> paket", updates[-1])
         self.assertNotIn("kontrol ediliyor", updates[-1])
         self.assertGreater(r._state.get("update_cache")["checked_at"], hour_ago + 3000)
@@ -138,7 +143,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("<b>1</b> paket", text)
 
     def test_callback_without_user_id_is_refused(self):
-        # mypy'nin yakaladigi hata: from.id olmayan geri cagri get_role(None) ile cokuyordu
+        # the bug mypy caught: a callback without from.id crashed in get_role(None)
         r = self._router()
         answers = []
         r._tg.answer_callback_query = lambda cb_id, text=None, show_alert=False: answers.append((text, show_alert))
@@ -160,9 +165,9 @@ class DashboardTests(unittest.TestCase):
         text, markup = r._render_torrents_hub(is_admin=True, chat_id=100)
         self.assertLess(text.index("Torrentler"), text.index("1. ⬇️ Ubuntu 24.04 ISO"))
         self.assertLess(text.index("3. ⬆️ Fedora 41"), text.index("Toplam"))
-        self.assertIn("Debian &lt;12&gt;", text)  # HTML guvenli
+        self.assertIn("Debian &lt;12&gt;", text)  # HTML-safe
         from handlers.router_parts.common import _SORT_MODES
-        self.assertEqual(r._qbt.last_sort, _SORT_MODES["sz"][:2])  # son secilen siralama
+        self.assertEqual(r._qbt.last_sort, _SORT_MODES["sz"][:2])  # the last chosen sort order
         cbs = {b["callback_data"] for row in markup["inline_keyboard"] for b in row}
         self.assertTrue({"ls:all:0", "sr:m", "rs:fd", "ct:m", "cf:c:dl"} <= cbs)
         for gone in ("ls:dl:0", "ls:er:0", "gl:pa", "gl:ra", "sp:m"):
@@ -182,11 +187,11 @@ class DashboardTests(unittest.TestCase):
         info, _mk = r._render_settings_home(7)
         for needle in ("Ali", "@ali_k", "<code>7</code>", "Yönetici", "1 yönetici", "Yönlendirici", "qBittorrent"):
             self.assertIn(needle, info)
-        self.assertRegex(info, r"• \w+.*: <code>\d+\.\d+\.\d+\.\d+</code>")  # en az bir arayuz IP'si
+        self.assertRegex(info, r"• \w+.*: <code>\d+\.\d+\.\d+\.\d+</code>")  # at least one interface IP
         for cat in ("sec", "aut", "ntf", "mnt"):
             _t, mk = r._render_settings_category(cat)
             self.assertEqual(mk["inline_keyboard"][-1][0]["callback_data"], "cf:m", cat)
-        _t, mk = r._render_settings_category("dl")  # Indirme & Hiz artik Torrentler'de
+        _t, mk = r._render_settings_category("dl")  # Download & Speed now live under Torrents
         self.assertEqual(mk["inline_keyboard"][-1][0]["callback_data"], "hb:tr")
         _t, mk = r._render_disk_guard_panel()
         self.assertEqual(mk["inline_keyboard"][-1][0]["callback_data"], "cf:c:aut")

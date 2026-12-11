@@ -1,21 +1,21 @@
-# Gercek yapilandirma ve gizli anahtarlar (ASLA GitHub'a gitmez)
+# Real configuration and secret keys (NEVER pushed to GitHub)
 config.json
 .env
 *.pem
 *.key
 
-# Loglar ve gecici dosyalar
+# Logs and temporary files
 logs/
 *.log
 *.tmp
 
-# Python onbellek ve sanal ortam dosyalari
+# Python caches and virtual environments
 __pycache__/
 *.py[cod]
 .venv/
 venv/
 
-# Editor ve isletim sistemi dosyalari
+# Editor and operating system files
 .vscode/
 .idea/
 .DS_Store
@@ -23,19 +23,19 @@ Thumbs.db
 state.json
 state.json.tmp
 
-# Geri yukleme oncesi otomatik yedekler (sifre/token icerir)
+# Automatic backups made before a restore (contain passwords/tokens)
 *.bak
 
-# Guvenli guncelleyici calisma dosyalari
+# Working files of the safe updater
 .qbot_ready
 .update_prev
 .update_result.json
 .update_result.json.tmp
 
-# Bilgisayarim icin router'da olusturulan SSH anahtari (gizli)
+# SSH key created on the router for My Computer (secret)
 .ssh/
 
-# Gelistirme araclari (ruff, mypy, coverage) onbellekleri
+# Caches of the development tools (ruff, mypy, coverage)
 .ruff_cache/
 .mypy_cache/
 .coverage

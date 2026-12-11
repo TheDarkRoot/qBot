@@ -1,6 +1,6 @@
-"""GitHub'daki en yeni qBot surumunu bulma (yalnizca standart kutuphane).
+"""Find the newest qBot release on GitHub (standard library only).
 
-Hem `/update` paneli hem de arka plandaki gunluk "yeni surum var mi" gorevi bunu kullanir.
+Used both by the `/update` panel and by the daily background "is there a new version" task.
 """
 
 from __future__ import annotations
@@ -10,14 +10,13 @@ import re
 import ssl
 import urllib.error
 import urllib.request
-from typing import List, Optional, Tuple
 
 TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+$")
 
 
-def parse_semver(ver: str) -> Tuple[int, ...]:
-    """'v2.10.3' -> (2, 10, 3). Gecersiz girdi (0, 0, 0) olur."""
-    nums: List[int] = []
+def parse_semver(ver: str) -> tuple[int, ...]:
+    """'v2.10.3' -> (2, 10, 3). Invalid input becomes (0, 0, 0)."""
+    nums: list[int] = []
     for part in str(ver or "").strip().lstrip("vV").split("."):
         digits = "".join(ch for ch in part if ch.isdigit())
         if digits:
@@ -27,19 +26,19 @@ def parse_semver(ver: str) -> Tuple[int, ...]:
     return tuple(nums) if nums else (0, 0, 0)
 
 
-def is_newer(latest: Optional[str], current: str) -> bool:
+def is_newer(latest: str | None, current: str) -> bool:
     return bool(latest) and TAG_RE.match(str(latest)) is not None and parse_semver(str(latest)) > parse_semver(current)
 
 
-def fetch_latest_version(repo: str, app_version: str, timeout: int = 10) -> Tuple[Optional[str], str]:
-    """Release ve tag listesinin IKISINI de sorgula, en yuksek gecerli surumu don.
+def fetch_latest_version(repo: str, app_version: str, timeout: int = 10) -> tuple[str | None, str]:
+    """Query BOTH the release and the tag lists and return the highest valid version.
 
-    Eski bir "Latest Release" daha yeni bir tag'i gizleyemez; sadece vX.Y.Z bicimindeki
-    tag'ler dikkate alinir. Donus: (surum ya da None, hata metni).
+    An old "Latest Release" cannot hide a newer tag; only vX.Y.Z tags are considered.
+    Returns (version or None, error text).
     """
     ctx = ssl.create_default_context()
     headers = {"User-Agent": f"qbot/{app_version}", "Accept": "application/vnd.github+json"}
-    candidates: List[str] = []
+    candidates: list[str] = []
     last_err = ""
     for url in (
         f"https://api.github.com/repos/{repo}/releases/latest",

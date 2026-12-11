@@ -1,7 +1,7 @@
-"""Testler icin Ed25519 imzalama ve SSH imzali git etiketi uretimi (RFC 8032 referans, saf Python).
+"""Ed25519 signing and SSH-signed git tag creation for the tests (RFC 8032 reference, pure Python).
 
-Dogrulayici (core/release_verify.py) ile ayni matematigi paylasir; bu yuzden bagimsiz kanit icin
-testlerde ayrica RFC 8032 test vektoru, cryptography capraz kontrolu ve gercek git+ssh-keygen kullanilir.
+Shares the maths with the verifier (core/release_verify.py); for independent evidence the tests also
+use the RFC 8032 test vector, a cross-check with cryptography and real git + ssh-keygen.
 """
 
 import base64
@@ -65,7 +65,7 @@ def sshsig(secret: bytes, payload: bytes, namespace: bytes = b"git", hash_alg: b
 
 def make_signed_tag(repo, name: str, secret: bytes, env=None, *, commit: str = "HEAD", tag_header: str = "",
                     tamper: bool = False, namespace: bytes = b"git") -> str:
-    """repo'da SSH imzali bir annotated etiket olusturur (git tag -s ile ayni bicim); nesne SHA'sini dondurur."""
+    """Create an SSH-signed annotated tag in repo (same format as git tag -s); return the object SHA."""
     sha = subprocess.run(["git", "-C", str(repo), "rev-parse", f"{commit}^{{commit}}"], capture_output=True,
                          text=True, check=True, env=env).stdout.strip()
     payload = (f"object {sha}\ntype commit\ntag {tag_header or name}\n"

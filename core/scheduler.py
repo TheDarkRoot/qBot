@@ -2,18 +2,19 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterable
 from datetime import datetime
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
-from core.formatters import format_limit
-from core.localize import per_recipient_language, recipients
-from core.i18n import Translator
 from core import notify_buttons as nb
+from core.formatters import format_limit
+from core.i18n import Translator
+from core.localize import per_recipient_language, recipients
 from telegram.client import TelegramClient, TelegramError
 
 
-def _parse_hhmm(value: str, fallback: Tuple[int, int]) -> Tuple[int, int]:
+def _parse_hhmm(value: str, fallback: tuple[int, int]) -> tuple[int, int]:
     try:
         parts = str(value).strip().split(":")
         hour = int(parts[0])
@@ -35,7 +36,7 @@ class SpeedScheduler:
         translator: Translator,
         notify_chat_ids: Iterable[int],
         stop_event: threading.Event,
-        cfg: Dict[str, Any],
+        cfg: dict[str, Any],
     ) -> None:
         self._qbt = qbt
         self._tg = tg
@@ -47,15 +48,17 @@ class SpeedScheduler:
 
         self._enabled = bool(cfg.get("enabled", False))
         self._interval = max(15, int(cfg.get("check_interval", 60)))
-        self._night_start = _parse_hhmm(cfg.get("night_start", "01:00"), (1, 0))
-        self._night_end = _parse_hhmm(cfg.get("night_end", "07:00"), (7, 0))
-        self._night_dl_kb = max(0, int(cfg.get("night_dl_limit_kb", 0)))
-        self._night_ul_kb = max(0, int(cfg.get("night_ul_limit_kb", 0)))
-        self._day_dl_kb = max(0, int(cfg.get("day_dl_limit_kb", 3072)))
-        self._day_ul_kb = max(0, int(cfg.get("day_ul_limit_kb", 512)))
-        self._notify = bool(cfg.get("notify_on_switch", False))
+        self._night_start = (1, 0)
+        self._night_end = (7, 0)
+        self._night_dl_kb = 0
+        self._night_ul_kb = 0
+        self._day_dl_kb = 3072
+        self._day_ul_kb = 512
+        self._notify = False
+        self._set_fields({k: v for k, v in cfg.items() if k in self.FIELDS})
 
-        self._active_profile: Optional[str] = None
+        self._active_profile: str | None = None
+        self._pending_apply = False  # changed limits that could not be pushed to qBittorrent yet
         self._thread = threading.Thread(
             target=self._run, name="qbot-scheduler", daemon=True
         )
@@ -72,7 +75,7 @@ class SpeedScheduler:
         with self._lock:
             return self._enabled
 
-    def current_window_profile(self, now: Optional[datetime] = None) -> str:
+    def current_window_profile(self, now: datetime | None = None) -> str:
         cur = now or datetime.now()
         cur_min = cur.hour * 60 + cur.minute
         start_min = self._night_start[0] * 60 + self._night_start[1]
@@ -83,11 +86,11 @@ class SpeedScheduler:
         if start_min < end_min:
             is_night = start_min <= cur_min < end_min
         else:
-            # Gece yarisini asan araliklar (ornek: 23:00 -> 07:00)
+            # Ranges that cross midnight (e.g. 23:00 -> 07:00)
             is_night = cur_min >= start_min or cur_min < end_min
         return "night" if is_night else "day"
 
-    def get_summary(self) -> Dict[str, Any]:
+    def get_summary(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "enabled": self._enabled,
@@ -100,6 +103,56 @@ class SpeedScheduler:
                 "day_dl_bytes": self._day_dl_kb * 1024,
                 "day_ul_bytes": self._day_ul_kb * 1024,
             }
+
+    FIELDS = ("night_start", "night_end", "night_dl_limit_kb", "night_ul_limit_kb", "day_dl_limit_kb",
+              "day_ul_limit_kb", "notify_on_switch", "check_interval")
+
+    def _set_fields(self, changes: dict[str, Any]) -> None:
+        with self._lock:
+            if "night_start" in changes:
+                self._night_start = _parse_hhmm(str(changes["night_start"]), self._night_start)
+            if "night_end" in changes:
+                self._night_end = _parse_hhmm(str(changes["night_end"]), self._night_end)
+            for key, attr in (("night_dl_limit_kb", "_night_dl_kb"), ("night_ul_limit_kb", "_night_ul_kb"),
+                              ("day_dl_limit_kb", "_day_dl_kb"), ("day_ul_limit_kb", "_day_ul_kb")):
+                if key in changes:
+                    setattr(self, attr, max(0, int(changes[key] or 0)))
+            if "notify_on_switch" in changes:
+                self._notify = bool(changes["notify_on_switch"])
+            if "check_interval" in changes:
+                self._interval = max(15, int(changes["check_interval"] or 60))
+
+    def config_values(self) -> dict[str, Any]:
+        """Current settings in config.json form (HH:MM strings, KB/s limits)."""
+        with self._lock:
+            return {
+                "enabled": self._enabled,
+                "check_interval": self._interval,
+                "night_start": f"{self._night_start[0]:02d}:{self._night_start[1]:02d}",
+                "night_end": f"{self._night_end[0]:02d}:{self._night_end[1]:02d}",
+                "night_dl_limit_kb": self._night_dl_kb,
+                "night_ul_limit_kb": self._night_ul_kb,
+                "day_dl_limit_kb": self._day_dl_kb,
+                "day_ul_limit_kb": self._day_ul_kb,
+                "notify_on_switch": self._notify,
+            }
+
+    def update_config(self, **changes: Any) -> dict[str, Any]:
+        """Apply settings changed from Telegram live (no restart needed); return the effective values.
+
+        `enabled` goes through set_enabled; other fields are parsed (e.g. "01:30" -> (1, 30)) and,
+        while the scheduler is on, the new limits are applied to qBittorrent immediately.
+        """
+        if "enabled" in changes:
+            self.set_enabled(bool(changes["enabled"]))
+        rest = {k: v for k, v in changes.items() if k in self.FIELDS}
+        if rest:
+            self._set_fields(rest)
+            with self._lock:
+                self._pending_apply = True  # cleared by a successful apply_now (now, or on the next tick)
+            if self.enabled:
+                self.apply_now(notify=False)
+        return self.config_values()
 
     def set_enabled(self, state: bool) -> bool:
         with self._lock:
@@ -125,6 +178,7 @@ class SpeedScheduler:
 
         with self._lock:
             self._active_profile = profile
+            self._pending_apply = False
 
         self._logger.info(
             "Applied '%s' speed profile (DL=%s B/s, UL=%s B/s).",
@@ -167,6 +221,8 @@ class SpeedScheduler:
                     target = self.current_window_profile()
                     if target != self._active_profile:
                         self.apply_now(notify=True)
+                    elif self._pending_apply:  # a settings change that qBittorrent did not accept yet
+                        self.apply_now(notify=False)
             except QBittorrentError as exc:
                 self._logger.debug("Scheduler tick skipped (qBittorrent error): %s", exc)
             except Exception as exc:

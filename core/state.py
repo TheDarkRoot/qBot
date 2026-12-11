@@ -5,7 +5,7 @@ import logging
 import os
 import threading
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 
 class StateStore:
@@ -15,7 +15,7 @@ class StateStore:
         self._path = Path(path)
         self._lock = threading.RLock()
         self._logger = logging.getLogger("qbot.state")
-        self._data: Dict[str, Any] = {}
+        self._data: dict[str, Any] = {}
         self._load()
 
     def _load(self) -> None:

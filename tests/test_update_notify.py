@@ -1,4 +1,4 @@
-"""Gunluk "yeni qBot surumu" denetimi ve bildirimi."""
+"""Daily "new qBot version" check and notification."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from unittest import mock
 import core.automation as A
 from core.release_check import is_newer, parse_semver
 from core.state import StateStore
-from tests.helpers import FakeTG, bare_router, tmpdir, translator
+from tests.helpers import FakeTG, bare_router, consume, press, tmpdir, translator
 
 
 class VersionCompareTests(unittest.TestCase):
@@ -54,13 +54,13 @@ class DailyUpdateCheckTests(unittest.TestCase):
         self.assertIn("v2.24.0", msg["text"])
         self.assertTrue(msg["markup"]["inline_keyboard"][-1][0]["callback_data"].endswith("up:ck"))
         self.assertEqual(st.get("update_cache")["latest"], "v2.25.0")
-        # ayni gun tekrar sorgulanmaz
+        # not queried again on the same day
         self.assertEqual(self._run(svc, "v2.25.0"), [])
-        # ertesi gun ayni surum: sorgulanir ama tekrar bildirilmez
+        # the next day, same version: queried but not announced again
         st.set("auto_upd_last_run", "2000-01-01")
         self.assertEqual(len(self._run(svc, "v2.25.0")), 1)
         self.assertEqual(len(tg.sent), 1)
-        # daha da yeni surum: bir kez daha bildirilir
+        # an even newer version: announced once more
         st.set("auto_upd_last_run", "2000-01-01")
         self._run(svc, "v2.26.0")
         self.assertEqual(len(tg.sent), 2)
@@ -73,7 +73,7 @@ class DailyUpdateCheckTests(unittest.TestCase):
         self._run(svc, None, "HTTP 403")
         self.assertEqual(tg.sent, [])
         cache = st.get("update_cache")
-        self.assertEqual(cache["latest"], "v2.24.0")  # hata onceki sonucu silmez
+        self.assertEqual(cache["latest"], "v2.24.0")  # an error does not erase the previous result
         self.assertEqual(cache["error"], "HTTP 403")
 
     def test_disabled_or_not_yet_time(self):
@@ -112,12 +112,12 @@ class AutoTasksPanelTests(unittest.TestCase):
         datas = [b["callback_data"] for row in mk["inline_keyboard"] for b in row]
         self.assertIn("at:ut", datas)
         self.assertIn("at:um", datas)
-        r._tools_handle_callback("at", "c", 100, 5, 7, ["at", "ut"], True)
+        press(r, "at:ut")
         self.assertTrue(json.loads(cfg.read_text())["auto_tasks"]["qbot_update_enabled"])
         self.assertTrue(r._automation.get_auto_tasks_config()["qbot_update_enabled"])
-        r._tools_handle_callback("at", "c", 100, 5, 7, ["at", "um"], True)
-        self.assertEqual(r._pending_inputs[100]["field"], "v26:at:qbot_update_time")
-        r._tools_consume_input(100, "v26:at:qbot_update_time", 5, "06:30", {})
+        press(r, "at:um")
+        self.assertEqual(r._pending_inputs[100]["field"], "at:qbot_update_time")
+        consume(r, "at:qbot_update_time", "06:30")
         self.assertEqual(json.loads(cfg.read_text())["auto_tasks"]["qbot_update_time"], "06:30")
         self.assertEqual(r._automation.get_auto_tasks_config()["qbot_update_time"], "06:30")
 

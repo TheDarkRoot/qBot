@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Iterable
 from enum import Enum
-from typing import Dict, Iterable, List, Set
 
 
 class Role(Enum):
@@ -22,10 +22,10 @@ class AuthManager:
         unauth_cooldown_sec: int = 300,
     ) -> None:
         self._lock = threading.RLock()
-        self._admins: Set[int] = {int(uid) for uid in admin_ids}
-        self._users: Set[int] = {int(uid) for uid in user_ids} - self._admins
+        self._admins: set[int] = {int(uid) for uid in admin_ids}
+        self._users: set[int] = {int(uid) for uid in user_ids} - self._admins
         self._cooldown = max(30, int(unauth_cooldown_sec))
-        self._unauth_last: Dict[int, float] = {}
+        self._unauth_last: dict[int, float] = {}
 
     def get_role(self, user_id: int) -> Role:
         uid = int(user_id)
@@ -36,11 +36,11 @@ class AuthManager:
                 return Role.USER
             return Role.UNAUTHORIZED
 
-    def list_admins(self) -> List[int]:
+    def list_admins(self) -> list[int]:
         with self._lock:
             return sorted(self._admins)
 
-    def list_users(self) -> List[int]:
+    def list_users(self) -> list[int]:
         with self._lock:
             return sorted(self._users)
 

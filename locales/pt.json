@@ -809,5 +809,11 @@
   "err_cat_name_required": "Nome da categoria obrigatório",
   "upd_err_invalid_tag": "Tag de versão inválida: {tag}",
   "upd_err_downgrade": "{tag} é anterior à {current} instalada; downgrades são bloqueados.",
-  "help_tip": "<i>Dica: Envie um link magnet ou arquivo .torrent neste chat para escolher categoria, arquivos/pastas e verificar o espaço livre antes de baixar.</i>"
+  "help_tip": "<i>Dica: Envie um link magnet ou arquivo .torrent neste chat para escolher categoria, arquivos/pastas e verificar o espaço livre antes de baixar.</i>",
+  "err_hhmm": "Formato: HH:MM (ex.: {example})",
+  "err_range": "Intervalo permitido: {min}–{max}",
+  "err_min": "Mínimo: {min}",
+  "err_not_negative": "Deve ser 0 ou maior",
+  "err_rss_format": "Formato: Nome | palavra-chave [| excluir | categoria]",
+  "err_profile_format": "Formato: Nome | http://ip:port | usuário | senha [| pasta]"
 }

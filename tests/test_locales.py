@@ -33,7 +33,7 @@ class LocaleTests(unittest.TestCase):
                     else:
                         stack.append(name)
                 self.assertEqual(stack, [], f"{Path(path).stem}:{key}")
-                if Path(path).stem in ("uk", "fa", "ar", "zh"):  # Ingilizceden birebir cevrilen diller
+                if Path(path).stem in ("uk", "fa", "ar", "zh"):  # languages translated one-to-one from English
                     self.assertEqual(len(tag.findall(val)), len(tag.findall(self.en[key])), f"{Path(path).stem}:{key}")
 
     def test_same_keys_and_placeholders(self):
@@ -54,7 +54,7 @@ class LocaleTests(unittest.TestCase):
             tr = Translator(LOCALES, code)
             for key, val in self.en.items():
                 names = PLACEHOLDER.findall(val)
-                tr.t(key, **{n: "x" for n in names})  # KeyError / ValueError olmamali
+                tr.t(key, **{n: "x" for n in names})  # no KeyError / ValueError
 
 
 if __name__ == "__main__":

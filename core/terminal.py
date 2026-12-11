@@ -1,12 +1,12 @@
-"""PIN korumali Telegram terminali: oturumlar, komut siniflandirma ve guvenli calistirma (v2.18.0).
+"""PIN-protected Telegram terminal: sessions, command classification and safe execution (v2.18.0).
 
-Korumalar
-- Varsayilan kapali; acmak icin PIN tanimli olmali ve her oturum icin PIN yeniden sorulur.
-- Yalnizca admin + ozel sohbet; oturum (sohbet, kullanici) cifti icin gecerlidir.
-- Islem yapilmazsa `idle_minutes` sonra kapanir.
-- Her komutun suresi `command_timeout` ile sinirli; asilirsa surec grubu oldurulur.
-- Cikti sinirli okunur (bellek korumasi), ANSI kodlari temizlenir.
-- Tehlikeli komutlar ayrica onay ister; etkilesimli programlar calistirilmaz (stdin kapali).
+Safeguards
+- Off by default; enabling it requires a PIN, and the PIN is asked again for every session.
+- Admins in a private chat only; a session belongs to one (chat, user) pair.
+- Closes after `idle_minutes` without activity.
+- Every command is limited by `command_timeout`; when exceeded, its process group is killed.
+- Output is read up to a cap (memory protection) and ANSI codes are removed.
+- Dangerous commands need an extra confirmation; interactive programs are not run (stdin is closed).
 """
 
 from __future__ import annotations
@@ -20,14 +20,14 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 _SEARCH_PATH = os.pathsep.join(["/opt/bin", "/opt/sbin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", os.environ.get("PATH", "")])
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
 _CD_RE = re.compile(r"^cd(?:\s+(.+))?$")
-_READ_CAP = 512 * 1024  # bu kadardan fazlasi okunup atilir (router bellegi)
+_READ_CAP = 512 * 1024  # anything beyond this is read and discarded (router memory)
 
-# Ek onay isteyen komutlar (geri donusu zor ya da sistemi/botu durdurabilir)
+# Commands that need an extra confirmation (hard to undo, or may stop the system/bot)
 _DANGER_PATTERNS = [
     r"\brm\s+(-\S*[rRf]|.*[*?])",
     r"\b(mkfs\S*|fdisk|parted|sgdisk|wipefs|mkswap)\b",
@@ -47,7 +47,7 @@ _DANGER_PATTERNS = [
 ]
 _DANGER_RE = re.compile("|".join(_DANGER_PATTERNS), re.IGNORECASE)
 
-# Etkilesimli programlar: (komut, oneri). Oneri None ise "kullanilamaz" mesaji yeter.
+# Interactive programs: (command, suggestion). With a None suggestion the "not available" message is enough.
 _INTERACTIVE = {
     "vi": None, "vim": None, "nano": None, "mc": None, "less": "cat", "more": "cat", "man": None,
     "top": "top -bn1 | head -n 25", "htop": "top -bn1 | head -n 25", "watch": None,
@@ -65,8 +65,8 @@ class Session:
     opened_at: float
     last: float
     count: int = 0
-    proc: Optional[subprocess.Popen] = None
-    pending: Dict[str, str] = field(default_factory=dict)
+    proc: subprocess.Popen | None = None
+    pending: dict[str, str] = field(default_factory=dict)
     kill_requested: bool = False
 
     @property
@@ -85,8 +85,8 @@ class Result:
     cwd: str = ""
 
 
-def classify(cmd: str) -> Tuple[str, str]:
-    """('ok'|'danger'|'interactive'|'empty', oneri)."""
+def classify(cmd: str) -> tuple[str, str]:
+    """('ok'|'danger'|'interactive'|'empty', suggestion)."""
     c = (cmd or "").strip()
     if not c:
         return "empty", ""
@@ -111,14 +111,26 @@ def clean_output(raw: bytes) -> str:
 
 
 class TerminalManager:
-    def __init__(self, cfg: Optional[Dict[str, Any]], home: str = "/opt") -> None:
+    def __init__(self, cfg: dict[str, Any] | None, home: str = "/opt") -> None:
         c = cfg or {}
         self._lock = threading.RLock()
-        self.enabled = bool(c.get("enabled", False))
-        self.idle_sec = max(60, int(c.get("idle_minutes", 5) or 5) * 60)
-        self.timeout = min(600, max(5, int(c.get("command_timeout", 60) or 60)))
+        self.enabled = False
+        self.idle_sec = 5 * 60
+        self.timeout = 60
+        self.update_config(**{k: c[k] for k in ("enabled", "idle_minutes", "command_timeout") if k in c})
         self.home = home if os.path.isdir(home) else "/"
-        self._sessions: Dict[Tuple[int, int], Session] = {}
+        self._sessions: dict[tuple[int, int], Session] = {}
+
+    def update_config(self, **changes: Any) -> dict[str, Any]:
+        """Apply terminal settings live and return the effective (clamped) values."""
+        with self._lock:
+            if "enabled" in changes:
+                self.enabled = bool(changes["enabled"])
+            if "idle_minutes" in changes:
+                self.idle_sec = max(60, int(changes["idle_minutes"] or 5) * 60)
+            if "command_timeout" in changes:
+                self.timeout = min(600, max(5, int(changes["command_timeout"] or 60)))
+            return {"enabled": self.enabled, "idle_minutes": self.idle_sec // 60, "command_timeout": self.timeout}
 
     # ---- oturumlar ----
     def open(self, chat_id: int, user_id: int) -> Session:
@@ -128,7 +140,7 @@ class TerminalManager:
             self._sessions[(int(chat_id), int(user_id))] = s
             return s
 
-    def close(self, chat_id: int, user_id: int) -> Optional[Session]:
+    def close(self, chat_id: int, user_id: int) -> Session | None:
         with self._lock:
             s = self._sessions.pop((int(chat_id), int(user_id)), None)
         if s is not None:
@@ -142,7 +154,7 @@ class TerminalManager:
             self.close(*k)
         return len(keys)
 
-    def get(self, chat_id: int, user_id: int) -> Optional[Session]:
+    def get(self, chat_id: int, user_id: int) -> Session | None:
         with self._lock:
             return self._sessions.get((int(chat_id), int(user_id)))
 
@@ -155,7 +167,7 @@ class TerminalManager:
     def touch(self, s: Session) -> None:
         s.last = time.monotonic()
 
-    def open_sessions(self) -> List[Session]:
+    def open_sessions(self) -> list[Session]:
         with self._lock:
             return [s for s in self._sessions.values() if not self.expired(s)]
 
@@ -167,16 +179,16 @@ class TerminalManager:
             s.pending[token] = cmd
         return token
 
-    def pop_pending(self, s: Session, token: str) -> Optional[str]:
+    def pop_pending(self, s: Session, token: str) -> str | None:
         with self._lock:
             return s.pending.pop(token, None)
 
-    # ---- calistirma ----
+    # ---- execution ----
     @staticmethod
     def _shell() -> str:
         return shutil.which("sh", path=_SEARCH_PATH) or "/bin/sh"
 
-    def _env(self) -> Dict[str, str]:
+    def _env(self) -> dict[str, str]:
         env = dict(os.environ)
         env["PATH"] = "/opt/bin:/opt/sbin:" + env.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         env["TERM"] = "dumb"
@@ -185,7 +197,7 @@ class TerminalManager:
             env[k] = "cat"
         return env
 
-    def change_dir(self, s: Session, arg: Optional[str]) -> Result:
+    def change_dir(self, s: Session, arg: str | None) -> Result:
         target = (arg or "").strip().strip("'\"") or self.home
         target = os.path.expanduser(target)
         path = os.path.normpath(target if os.path.isabs(target) else os.path.join(s.cwd, target))
@@ -214,15 +226,16 @@ class TerminalManager:
         s.proc = proc
 
         stdout = proc.stdout
-        if stdout is None:  # stdout=PIPE ile her zaman dolu; tip denetimi icin
+        if stdout is None:  # always set with stdout=PIPE; checked for the type checker
             raise OSError("no stdout pipe")
 
         def _reader() -> None:
-            for chunk in iter(lambda: stdout.read(8192), b""):
-                if len(buf) < _READ_CAP:
-                    buf.extend(chunk[: _READ_CAP - len(buf)])
-                else:
-                    state["truncated"] = True
+            with stdout:  # closed by the reader itself once every writer has gone (no fd leak)
+                for chunk in iter(lambda: stdout.read(8192), b""):
+                    if len(buf) < _READ_CAP:
+                        buf.extend(chunk[: _READ_CAP - len(buf)])
+                    else:
+                        state["truncated"] = True
 
         reader = threading.Thread(target=_reader, name="qbot-sh-read", daemon=True)
         reader.start()

@@ -1,10 +1,10 @@
-"""Komut kaydi: botun tum metin komutlari icin TEK kaynak.
+"""Command registry: the SINGLE source for all of the bot's text commands.
 
-Ayni liste uc yerde kullanilir; boylece birbirinden kopamazlar:
-  * komutlarin islenmesi (`BotRouter._dispatch_command`),
-  * Telegram'daki "/" komut menusu (her dil icin, yonetici ve kullaniciya gore),
-  * `/help` metni (yalnizca kisinin kullanabildigi komutlar, gruplanmis).
-README'deki komut listesi de testlerle bu kayda karsi denetlenir.
+The same list is used in three places, so they can never drift apart:
+  * handling the commands (`BotRouter._dispatch_command`),
+  * Telegram's "/" command menu (per language, for admins and for users),
+  * the `/help` text (only the commands the person can use, grouped).
+The command list in the README is checked against this registry by the tests as well.
 """
 
 from __future__ import annotations
@@ -12,8 +12,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 from telegram.client import escape_html
 
@@ -25,7 +26,7 @@ class Command:
     name: str
     group: str
     admin: bool = True
-    aliases: Tuple[str, ...] = field(default_factory=tuple)
+    aliases: tuple[str, ...] = field(default_factory=tuple)
     usage_key: str = ""
     in_menu: bool = True
 
@@ -38,9 +39,9 @@ class Command:
         return f"_cmd_{self.name}"
 
 
-GROUPS: Tuple[str, ...] = ("general", "torrents", "system", "automation", "settings")
+GROUPS: tuple[str, ...] = ("general", "torrents", "system", "automation", "settings")
 
-COMMANDS: Tuple[Command, ...] = (
+COMMANDS: tuple[Command, ...] = (
     # Genel
     Command("menu", "general", admin=False),
     Command("status", "general", admin=False),
@@ -79,7 +80,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command("oom", "automation"),
     Command("digest", "automation", aliases=("ozet",)),
     Command("quiet", "automation"),
-    # Ayarlar
+    # Settings
     Command("settings", "settings", aliases=("ayarlar",)),
     Command("backup", "settings", aliases=("import",)),
     Command("export", "settings"),
@@ -88,7 +89,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command("audit", "settings", aliases=("denetim",)),
 )
 
-_BY_NAME: Dict[str, Command] = {}
+_BY_NAME: dict[str, Command] = {}
 for _c in COMMANDS:
     for _n in (_c.name, *_c.aliases):
         if _n in _BY_NAME:
@@ -96,22 +97,22 @@ for _c in COMMANDS:
         _BY_NAME[_n] = _c
 
 
-# /help'te gosterilen kisa adlar (digerleri eski surumlerle uyum icin sessizce calisir)
+# short names shown in /help (the others keep working silently for older versions)
 _HELP_ALIASES = frozenset({"all", "dl", "up", "done", "errors", "cats"})
 
 
-def resolve(text_cmd: str) -> Optional[Command]:
-    """'/List@qbot_bot' -> Command('list'); bilinmeyen komut -> None."""
+def resolve(text_cmd: str) -> Command | None:
+    """'/List@qbot_bot' -> Command('list'); an unknown command -> None."""
     name = str(text_cmd or "").strip().lstrip("/").split("@")[0].lower()
     return _BY_NAME.get(name)
 
 
-def visible_commands(is_admin: bool) -> List[Command]:
+def visible_commands(is_admin: bool) -> list[Command]:
     return [c for c in COMMANDS if is_admin or not c.admin]
 
 
 def build_help(tr: Any, is_admin: bool, version: str) -> str:
-    """Kisinin kullanabildigi komutlari gruplanmis, cevrilmis olarak listeler."""
+    """Lists the commands the person can use, grouped and translated."""
     lines = [tr.t("help_title", version=escape_html(version))]
     cmds = visible_commands(is_admin)
     for group in GROUPS:
@@ -130,9 +131,9 @@ def build_help(tr: Any, is_admin: bool, version: str) -> str:
     return "\n".join(lines)
 
 
-def menu_payload(tr: Any, is_admin: bool) -> List[Dict[str, str]]:
-    """setMyCommands icin [{command, description}] (Telegram: aciklama 1-256 karakter)."""
-    out: List[Dict[str, str]] = []
+def menu_payload(tr: Any, is_admin: bool) -> list[dict[str, str]]:
+    """[{command, description}] for setMyCommands (Telegram: description 1-256 characters)."""
+    out: list[dict[str, str]] = []
     for c in visible_commands(is_admin):
         if not c.in_menu:
             continue
@@ -142,15 +143,15 @@ def menu_payload(tr: Any, is_admin: bool) -> List[Dict[str, str]]:
 
 
 def plan_menu_registration(
-    tr: Any, languages: Iterable[str], admin_ids: Iterable[int], user_languages: Dict[int, str]
-) -> List[Tuple[Dict[str, Any], List[Dict[str, str]]]]:
-    """Telegram komut menusu icin (kapsam, komutlar) listesi.
+    tr: Any, languages: Iterable[str], admin_ids: Iterable[int], user_languages: dict[int, str]
+) -> list[tuple[dict[str, Any], list[dict[str, str]]]]:
+    """(scope, commands) list for Telegram's command menu.
 
-    * Varsayilan kapsam: yonetici olmayanlarin komutlari; dil koduyla her dil icin ayri.
-    * Her yoneticinin ozel sohbeti: tum komutlar, yoneticinin kendi dilinde.
-    * Dilini secmis her kullanici: kendi dilinde, kullanici komutlari.
+    * Default scope: the non-admin commands; a separate entry per language via language_code.
+    * Every admin's private chat: all commands, in that admin's own language.
+    * Every user who chose a language: the user commands, in their own language.
     """
-    plan: List[Tuple[Dict[str, Any], List[Dict[str, str]]]] = []
+    plan: list[tuple[dict[str, Any], list[dict[str, str]]]] = []
     with tr.using(tr.default_language):
         plan.append(({}, menu_payload(tr, False)))
     for code in languages:
@@ -168,18 +169,18 @@ def plan_menu_registration(
     return plan
 
 
-def apply_menu_plan(tg: Any, plan: List[Tuple[Dict[str, Any], List[Dict[str, str]]]]) -> int:
-    """Plani Telegram'a yaz; basarili cagri sayisini dondur (hata, digerlerini durdurmaz)."""
+def apply_menu_plan(tg: Any, plan: list[tuple[dict[str, Any], list[dict[str, str]]]]) -> int:
+    """Write the plan to Telegram; return the number of successful calls (an error does not stop the rest)."""
     ok = 0
     for opts, commands in plan:
         try:
             tg.set_my_commands(commands, scope=opts.get("scope"), language_code=opts.get("language_code"))
             ok += 1
-        except Exception as exc:  # tek bir kapsamdaki hata menunun geri kalanini engellemesin
+        except Exception as exc:  # an error in one scope must not block the rest of the menu
             _LOG.warning("setMyCommands failed for %s: %s", opts or "default", exc)
     return ok
 
 
-def plan_signature(plan: List[Tuple[Dict[str, Any], List[Dict[str, str]]]]) -> str:
+def plan_signature(plan: list[tuple[dict[str, Any], list[dict[str, str]]]]) -> str:
     raw = json.dumps(plan, ensure_ascii=False, sort_keys=True).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()

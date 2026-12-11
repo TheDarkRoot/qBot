@@ -2,26 +2,26 @@ from __future__ import annotations
 
 import ipaddress
 import socket
-import struct
 import ssl
+import struct
 import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-try:  # Windows'ta yok
+try:  # not available on Windows
     import fcntl
 except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
 
 _SAMPLE_LOCK = threading.Lock()
-_LAST_SAMPLE: Dict[str, Tuple[float, int, int]] = {}
+_LAST_SAMPLE: dict[str, tuple[float, int, int]] = {}
 
 _IGNORED_PREFIXES = ("lo", "dummy", "sit", "ip6tnl", "teql", "gre", "ifb", "imq")
 
-_PUBLIC_IP_ENDPOINTS: Tuple[Tuple[str, str], ...] = (
+_PUBLIC_IP_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("https://api.ipify.org", "ipify.org"),
     ("https://ifconfig.me/ip", "ifconfig.me"),
     ("https://icanhazip.com", "icanhazip.com"),
@@ -48,12 +48,12 @@ def detect_default_route_interface() -> str:
     return ""
 
 
-def _read_proc_net_dev() -> Dict[str, Tuple[int, int]]:
+def _read_proc_net_dev() -> dict[str, tuple[int, int]]:
     """Return {iface: (rx_bytes, tx_bytes)} from /proc/net/dev."""
     dev_file = Path("/proc/net/dev")
     if not dev_file.is_file():
         return {}
-    result: Dict[str, Tuple[int, int]] = {}
+    result: dict[str, tuple[int, int]] = {}
     try:
         lines = dev_file.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
@@ -71,7 +71,7 @@ def _read_proc_net_dev() -> Dict[str, Tuple[int, int]]:
     return result
 
 
-def collect_network_snapshot(sample_sec: float = 0.5) -> Dict[str, Any]:
+def collect_network_snapshot(sample_sec: float = 0.5) -> dict[str, Any]:
     """Collect live interface RX/TX totals and real-time speeds (bytes/sec) from /proc/net/dev."""
     first = _read_proc_net_dev()
     if not first:
@@ -103,7 +103,7 @@ def collect_network_snapshot(sample_sec: float = 0.5) -> Dict[str, Any]:
         now_ts = t1
         dt = 0.0
 
-    interfaces: List[Dict[str, Any]] = []
+    interfaces: list[dict[str, Any]] = []
     with _SAMPLE_LOCK:
         for name, (rx_b, tx_b) in curr_map.items():
             prev = prev_map.get(name)
@@ -144,7 +144,7 @@ def collect_network_snapshot(sample_sec: float = 0.5) -> Dict[str, Any]:
     }
 
 
-def get_public_ip(timeout: int = 6) -> Tuple[Optional[str], str]:
+def get_public_ip(timeout: int = 6) -> tuple[str | None, str]:
     """Fetch external WAN IPv4/IPv6 address with multi-provider fallback."""
     ctx = ssl.create_default_context()
     last_err = "no response"
@@ -166,7 +166,7 @@ def get_public_ip(timeout: int = 6) -> Tuple[Optional[str], str]:
     return None, last_err
 
 def _iface_ipv4(name: str) -> str:
-    """Arayuzun IPv4 adresi (SIOCGIFADDR ioctl; alt surec yok)."""
+    """IPv4 address of the interface (SIOCGIFADDR ioctl; no subprocess)."""
     if fcntl is None:
         return ""
     try:
@@ -177,9 +177,9 @@ def _iface_ipv4(name: str) -> str:
         return ""
 
 
-def list_interfaces(sys_net: str = "/sys/class/net") -> List[Dict[str, str]]:
-    """IPv4 adresi olan arayuzler: [{'name', 'ip', 'mac'}], once yerel ag (ozel IP) arayuzleri."""
-    out: List[Dict[str, str]] = []
+def list_interfaces(sys_net: str = "/sys/class/net") -> list[dict[str, str]]:
+    """Interfaces with an IPv4 address: [{'name', 'ip', 'mac'}], local network (private IP) interfaces first."""
+    out: list[dict[str, str]] = []
     try:
         names = sorted(p.name for p in Path(sys_net).iterdir())
     except OSError:

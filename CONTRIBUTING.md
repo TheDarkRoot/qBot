@@ -14,9 +14,13 @@ Contributions, bug reports, and new locale translations are welcome.
 
 ## Project Layout
 
-- `handlers/router.py` — `BotRouter`: constructor and message/callback dispatch.
+- `main.py` — start-up in small steps: `build_services()` (connect, build and start the background services), `announce_startup()`, `poll_updates()`, `shutdown()`.
+- `handlers/router.py` — `BotRouter`: constructor and the update / callback entry points. It must stay under 700 lines (`tests/test_structure.py`).
+- `handlers/routing.py` — the **callback routing table**: every `kind` prefix of `callback_data` with its admin rule and minimum parts, the `CallbackCtx` passed to handlers and the text-input kinds.
 - `handlers/commands.py` — the **command registry**: the single source for command handling, the Telegram `/` menu (per language and role) and `/help`.
-- `handlers/router_parts/` — topic mixins (menus/dashboard, settings, torrents, pre-add, updates, security, monitoring, exports, system, computer, terminal, ops_panels, tools_panels). Add new panels here, not to `router.py` (it must stay under 1200 lines; `tests/test_structure.py` checks this).
+- `handlers/features/` — one module per feature panel (RSS, services, OOM guardian, digest, quiet hours, backup, profiles, …). Shared helpers live in `_shared.py` (`FeatureBase`).
+- `handlers/router_parts/` — the core screens (menus/dashboard, settings, torrents, add wizard, updates, security, monitoring, exports, system, computer, terminal), `command_handlers.py`, `core_callbacks.py` and `live_settings.py` (settings → running services).
+- `core/settings_store.py` — the **only** code that writes `config.json` at run time.
 - `core/`, `monitor/`, `api/`, `telegram/` — services, system helpers, and stdlib HTTP clients.
 - `locales/*.json` — 13 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh).
 
@@ -32,7 +36,7 @@ GitHub Actions runs, for every push, pull request and tag:
 |---|---|---|
 | **Tests** on Python 3.11 / 3.12 / 3.13 | behavior regressions | `tests/` |
 | **Coverage** (Python 3.13) | untested code; fails below `fail_under` | `[tool.coverage]` in `pyproject.toml` |
-| **Ruff** | bugs and security issues (pyflakes, bugbear, bandit, pylint errors), not style | `[tool.ruff]` |
+| **Ruff** | bugs and security issues (pyflakes, bugbear, bandit, pylint errors), modern typing, import order and a complexity ceiling (`C901`, a ratchet: lower it, never raise it) | `[tool.ruff]` |
 | **Mypy** | type mismatches, `None` handling | `[tool.mypy]` |
 | **Shellcheck** | errors in `install.sh` and `deploy/*` | `.github/workflows/tests.yml` |
 
@@ -45,7 +49,7 @@ mypy .
 coverage run -m unittest discover -s tests -t . && coverage report
 ```
 
-Rules: new features come with tests; never lower `fail_under`, raise it as coverage grows. Router mixins inherit `RouterContext` (`handlers/router_parts/base.py`), which declares the shared attributes for mypy — add new shared attributes there. If a security rule fires on intentional code, fix it or add `# noqa: <rule> - <reason>` with a reason.
+Rules: new features come with tests; never lower `fail_under`, raise it as coverage grows. Router mixins inherit `RouterContext` (`handlers/router_parts/base.py`), which declares the shared attributes for mypy — add new shared attributes there. If a security rule fires on intentional code, fix it or add `# noqa: <rule> - <reason>` with a reason. Code comments, docstrings and log messages are written in English; user-facing text always comes from `locales/`.
 
 ## Release Signing (maintainers)
 
@@ -64,6 +68,17 @@ gh ssh-key add "$HOME\.ssh\qbot_release.pub" --type signing --title "qBot releas
 ```
 
 For every release: `git tag -s vX.Y.Z -m "qBot vX.Y.Z"`, check with `git tag -v vX.Y.Z`, then push. Keep a backup of the private key. **Key rotation:** add the new key to `deploy/allowed_signers`, release a version signed with the old key, then remove the old key in a later release. **Lost key:** devices can be updated only after `touch <install dir>/.allow_unsigned_update` on the device (or by re-running the installer); then ship a release with the new key.
+
+## Adding a Feature Panel
+
+1. Create `handlers/features/<name>.py` with a mixin that inherits `FeatureBase`: a `render_<name>_panel()` method, a button handler `_cb_<kind>(self, ctx)` and, when the panel asks for text, `_input_<kind>(self, chat_id, field, panel_msg_id, val, meta, cancelled)`. Pending text inputs are named `"<kind>:<field>"`.
+2. Register the mixin in `FEATURE_MIXINS` and its route in `FEATURE_ROUTES` (`handlers/features/__init__.py`): `kind -> (minimum callback parts, takes text input)`. Feature routes are admin-only.
+3. Build the UI with the shared helpers: `self._ack()`, `self._deny()`, `self._btn_back()`, `self._btn_home()`, `self._btn_cancel()`, `self._btn_refresh()`; keep `callback_data` within 64 bytes.
+4. Add the entry screen to the seeds of `tests/test_panels.py`; the crawler then presses every reachable button and answers every text prompt.
+
+## Changing Settings at Run Time
+
+Read a section with `self._cfg_section(name)` (defaults merged with the live values). Write **only** with `self._settings.save({(section, field): value})`. The store checks every key and value type against `DEFAULT_CONFIG` (an unknown key or a wrong type raises `ConfigError` before anything changes), hands the change to the running component, persists it atomically to `config.json` (chmod 600) and mirrors it in memory. A component that must follow a section live exposes `update_config(**changes)` returning the effective (clamped) values, mapped in `handlers/router_parts/live_settings.py`. `tests/test_v227.py` fails if a handler writes `config.json` directly.
 
 ## Adding a Command
 

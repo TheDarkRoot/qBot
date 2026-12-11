@@ -809,5 +809,11 @@
   "err_cat_name_required": "需要分类名称",
   "upd_err_invalid_tag": "无效的版本标签：{tag}",
   "upd_err_downgrade": "{tag} 比已安装的 {current} 更旧；禁止降级。",
-  "help_tip": "<i>提示：在此聊天中粘贴磁力链接或直接发送 .torrent 文件，即可在下载前选择分类、文件/文件夹并检查剩余空间。</i>"
+  "help_tip": "<i>提示：在此聊天中粘贴磁力链接或直接发送 .torrent 文件，即可在下载前选择分类、文件/文件夹并检查剩余空间。</i>",
+  "err_hhmm": "格式：HH:MM（例如 {example}）",
+  "err_range": "允许范围：{min}–{max}",
+  "err_min": "最小值：{min}",
+  "err_not_negative": "必须大于或等于 0",
+  "err_rss_format": "格式：名称 | 关键词 [| 排除 | 分类]",
+  "err_profile_format": "格式：名称 | http://ip:port | 用户 | 密码 [| 保存路径]"
 }

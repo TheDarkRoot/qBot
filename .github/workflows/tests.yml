@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Shell betikleri sozdizimi ve shellcheck
+      - name: Shell script syntax and shellcheck
         run: |
           for f in install.sh deploy/S99qbot deploy/qbot_update.sh; do
             sh -n "$f" && echo "OK  $f"
@@ -39,26 +39,26 @@ jobs:
             shellcheck --version | head -n 2
             shellcheck -s sh -S error install.sh deploy/S99qbot deploy/qbot_update.sh
           else
-            echo "::warning::shellcheck bulunamadi; adim atlandi"
+            echo "::warning::shellcheck not found; step skipped"
           fi
 
-      - name: Birim ve uctan uca testler
+      - name: Unit and end-to-end tests
         if: matrix.python != '3.13'
         run: python -m unittest discover -s tests -t . -v
 
-      - name: Testler + kapsama olcumu (Python 3.13)
+      - name: Tests + coverage (Python 3.13)
         if: matrix.python == '3.13'
         run: |
-          python -m pip install --quiet "coverage==7.*" cryptography  # cryptography: imza dogrulayicisinin capraz kontrolu
+          python -m pip install --quiet "coverage==7.*" cryptography  # cryptography: cross-check of the signature verifier
           python -m coverage run -m unittest discover -s tests -t . -v
           python -m coverage report --sort=cover > coverage.txt || status=$?
           cat coverage.txt
           {
-            echo "### Test kapsami"
+            echo "### Test coverage"
             echo '```'
             tail -n 1 coverage.txt
             echo '```'
-            echo "<details><summary>Dosya bazinda</summary>"
+            echo "<details><summary>Per file</summary>"
             echo
             echo '```'
             cat coverage.txt
@@ -67,24 +67,24 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit ${status:-0}
 
-      - name: Etiket imzasi (deploy/allowed_signers'da anahtar varsa)
+      - name: Tag signature (when deploy/allowed_signers holds a key)
         if: startsWith(github.ref, 'refs/tags/v') && matrix.python == '3.13'
         run: |
           git fetch --force --no-tags origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
           rc=0
           python -B -m core.release_verify . "${GITHUB_REF_NAME}" deploy/allowed_signers || rc=$?
           if [ "$rc" -eq 3 ]; then
-            echo "::warning::Surum imzalama yapilandirilmamis (deploy/allowed_signers bos)"
+            echo "::warning::Release signing is not configured (deploy/allowed_signers is empty)"
             exit 0
           fi
           exit "$rc"
 
-      - name: Tag ile APP_VERSION eslesiyor mu
+      - name: Tag matches APP_VERSION
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           v=$(python -c "import main; print(main.APP_VERSION)")
           if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} ile main.py APP_VERSION (v$v) eslesmiyor"
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match main.py APP_VERSION (v$v)"
             exit 1
           fi
           echo "Tag ${GITHUB_REF_NAME} = APP_VERSION v$v"
@@ -100,12 +100,12 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Araclari kur (yalnizca CI'da; bot paket kullanmaz)
+      - name: Install tools (CI only; the bot itself uses no packages)
         run: python -m pip install --quiet "ruff==0.16.*" "mypy==2.3.*"
 
-      - name: Ruff (hata ve guvenlik kurallari)
+      - name: Ruff (bug, security and modernisation rules)
         run: ruff check --output-format=github .
 
-      - name: Mypy (tip denetimi)
+      - name: Mypy (type checking)
         run: mypy .
 

@@ -5,8 +5,9 @@ import json
 import os
 import stat
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any
 
 _CONFIG_WRITE_LOCK = threading.RLock()
 
@@ -15,8 +16,8 @@ class ConfigError(Exception):
     """Raised when configuration is missing or invalid."""
 
 
-def _parse_int_list(value: str) -> List[int]:
-    result: List[int] = []
+def _parse_int_list(value: str) -> list[int]:
+    result: list[int] = []
     for item in value.split(","):
         cleaned = item.strip()
         if not cleaned:
@@ -34,8 +35,8 @@ def _parse_bool(value: str) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
-def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
-    """Ic ice birlestir; sonuc base ile hicbir alt sozlugu paylasmaz (varsayilanlar degismesin)."""
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Deep merge; the result shares no nested dict with `base` (defaults stay untouched)."""
     merged = copy.deepcopy(base)
     for key, val in override.items():
         if isinstance(val, dict) and isinstance(merged.get(key), dict):
@@ -45,7 +46,7 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
     return merged
 
 
-DEFAULT_CONFIG: Dict[str, Any] = {
+DEFAULT_CONFIG: dict[str, Any] = {
     "telegram": {
         "bot_token": "",
         "admin_ids": [],
@@ -197,12 +198,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 
 
 def update_config_values(
-    config_path: Path, updates: Dict[Tuple[str, str], Any]
+    config_path: Path, updates: dict[tuple[str, str], Any]
 ) -> None:
     """Thread-safely update selected section/key fields in config.json with chmod 600."""
     cfg_path = Path(config_path)
     with _CONFIG_WRITE_LOCK:
-        data: Dict[str, Any] = {}
+        data: dict[str, Any] = {}
         if cfg_path.exists():
             try:
                 raw = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -240,10 +241,10 @@ def update_config_values(
             raise ConfigError(f"Failed to save '{cfg_path}': {exc}") from exc
 
 
-def load_config(config_path: Path) -> Tuple[Dict[str, Any], List[str]]:
+def load_config(config_path: Path) -> tuple[dict[str, Any], list[str]]:
     """Load config from JSON file and apply QBOT_* ENV overrides."""
-    warnings: List[str] = []
-    file_data: Dict[str, Any] = {}
+    warnings: list[str] = []
+    file_data: dict[str, Any] = {}
 
     if config_path.exists():
         if os.name == "posix":
@@ -266,7 +267,7 @@ def load_config(config_path: Path) -> Tuple[Dict[str, Any], List[str]]:
 
     cfg = _deep_merge(DEFAULT_CONFIG, file_data)
 
-    env_map: List[Tuple[str, Tuple[str, str], Callable[[str], Any]]] = [
+    env_map: list[tuple[str, tuple[str, str], Callable[[str], Any]]] = [
         ("QBOT_BOT_TOKEN", ("telegram", "bot_token"), str),
         ("QBOT_ADMIN_IDS", ("telegram", "admin_ids"), _parse_int_list),
         ("QBOT_USER_IDS", ("telegram", "user_ids"), _parse_int_list),
@@ -293,7 +294,7 @@ def load_config(config_path: Path) -> Tuple[Dict[str, Any], List[str]]:
     return cfg, warnings
 
 
-def _validate_config(cfg: Dict[str, Any]) -> None:
+def _validate_config(cfg: dict[str, Any]) -> None:
     token = str(cfg["telegram"].get("bot_token", "")).strip()
     if (
         not token

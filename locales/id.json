@@ -809,5 +809,11 @@
   "err_cat_name_required": "Nama kategori wajib diisi",
   "upd_err_invalid_tag": "Tag versi tidak valid: {tag}",
   "upd_err_downgrade": "{tag} lebih lama dari {current} yang terpasang; penurunan versi diblokir.",
-  "help_tip": "<i>Tips: Tempel tautan magnet atau kirim file .torrent langsung ke chat ini untuk memilih kategori, file/folder &amp; cek ruang kosong sebelum mengunduh.</i>"
+  "help_tip": "<i>Tips: Tempel tautan magnet atau kirim file .torrent langsung ke chat ini untuk memilih kategori, file/folder &amp; cek ruang kosong sebelum mengunduh.</i>",
+  "err_hhmm": "Format: JJ:MM (mis. {example})",
+  "err_range": "Rentang yang diizinkan: {min}–{max}",
+  "err_min": "Minimal: {min}",
+  "err_not_negative": "Harus 0 atau lebih",
+  "err_rss_format": "Format: Nama | kata kunci [| kecualikan | kategori]",
+  "err_profile_format": "Format: Nama | http://ip:port | pengguna | kata sandi [| folder]"
 }

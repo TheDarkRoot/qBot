@@ -9,7 +9,7 @@ export SSL_CERT_FILE=/opt/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_DIR=/opt/etc/ssl/certs
 export PYTHONUNBUFFERED=1
 
-# Log ve PID dosyalarini sadece sahibi okuyabilsin (token/sifre sizintisina karsi)
+# Only the owner may read the log and PID files (protects against token/password leaks)
 umask 077
 
 start() {

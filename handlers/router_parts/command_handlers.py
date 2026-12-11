@@ -1,5 +1,5 @@
-"""Metin komutlarinin isleyicileri. Hangi komutun var oldugu, yetkisi ve takma adlari
-`handlers/commands.py` kaydindadir; burada yalnizca her komutun ne yaptigi durur."""
+"""Handlers of the text commands. Which commands exist, who may use them and their aliases live in
+the `handlers/commands.py` registry; this module only holds what each command does."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from telegram.client import escape_html
 
 
 class CommandHandlersMixin(RouterContext):
-    """`/komut` metinlerini kayittaki tanima gore ilgili `_cmd_<ad>` metoduna yonlendirir."""
+    """Route `/command` texts to the matching `_cmd_<name>` method according to the registry."""
 
     def _dispatch_command(self, chat_id: int, user_id: int, role: Role, cmd: str, arg: str) -> None:
         is_admin = role is Role.ADMIN
@@ -162,7 +162,7 @@ class CommandHandlersMixin(RouterContext):
     def _cmd_quiet(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
         self._panel(chat_id, self.render_quiet_panel())
 
-    # ---- Ayarlar ----
+    # ---- Settings ----
 
     def _cmd_settings(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
         self._panel(chat_id, self._render_settings_home(user_id))

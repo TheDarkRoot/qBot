@@ -1,46 +1,68 @@
-"""Telegram guncellemelerini yonlendiren ana sinif. Konu bazli metotlar handlers/router_parts/ altindaki mixin'lerde."""
+"""The main class that routes Telegram updates. Topic methods live in the mixins under handlers/router_parts/."""
 
 from __future__ import annotations
 
 import logging
 import re
 import threading
-import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
+
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core.auth import AuthManager, Role
 from core.automation import AutomationService
+from core.computer import ComputerManager
 from core.formatters import set_translator
 from core.i18n import Translator
-from core.security import AuditLog, PinGuard, is_critical_callback
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
+from core.security import AuditLog, PinGuard, is_critical_callback
 from core.state import StateStore
-from monitor.health_watcher import HealthWatcher
-from telegram.client import TelegramClient, TelegramError
-from handlers.router_parts.common import (
-    _BASE_DIR,
-    _FILTERS,
-    _SORT_MODES,
+from core.terminal import TerminalManager
+from handlers.features import (
+    AutoTasksMixin,
+    BackupMixin,
+    CategoriesMixin,
+    DigestMixin,
+    HealthMonitorMixin,
+    OomMixin,
+    OpkgMixin,
+    PeersMixin,
+    PinsMixin,
+    ProfilesMixin,
+    QuietHoursMixin,
+    RssMixin,
+    SearchMixin,
+    ServicesMixin,
+    SmartMixin,
+    SmartRulesMixin,
+    SpeedScheduleMixin,
+    TorrentManageMixin,
+    UsersMixin,
 )
 from handlers.router_parts.command_handlers import CommandHandlersMixin
+from handlers.router_parts.common import (
+    _BASE_DIR,
+    _SORT_MODES,
+)
 from handlers.router_parts.computer import ComputerMixin
-from handlers.router_parts.terminal import TerminalMixin
-from handlers.router_parts.menus import MenuMixin
-from core.computer import ComputerManager
-from core.terminal import TerminalManager
-from handlers.router_parts.updates import UpdateMixin
-from handlers.router_parts.security_ui import SecurityUIMixin
-from handlers.router_parts.monitoring import MonitoringMixin
+from handlers.router_parts.core_callbacks import CoreCallbacksMixin
 from handlers.router_parts.exports import ExportMixin
-from handlers.router_parts.settings import SettingsMixin
+from handlers.router_parts.live_settings import LiveSettingsMixin
+from handlers.router_parts.menus import MenuMixin
+from handlers.router_parts.monitoring import MonitoringMixin
 from handlers.router_parts.preadd import PreaddMixin
-from handlers.router_parts.torrents import TorrentViewMixin
+from handlers.router_parts.security_ui import SecurityUIMixin
+from handlers.router_parts.settings import SettingsMixin
 from handlers.router_parts.system import SystemMixin
-from handlers.router_parts.ops_panels import OpsPanelsMixin
-from handlers.router_parts.tools_panels import ToolsPanelsMixin
+from handlers.router_parts.terminal import TerminalMixin
+from handlers.router_parts.torrents import TorrentViewMixin
+from handlers.router_parts.updates import UpdateMixin
+from handlers.routing import ROUTES, CallbackCtx, handler_name
+from monitor.health_watcher import HealthWatcher
+from telegram.client import TelegramClient, TelegramError
 
 _MAGNET_RE = re.compile(r"magnet:\?xt=urn:[^\s]+", re.IGNORECASE)
 
@@ -50,7 +72,9 @@ _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 class BotRouter(
+    LiveSettingsMixin,
     CommandHandlersMixin,
+    CoreCallbacksMixin,
     MenuMixin,
     ComputerMixin,
     TerminalMixin,
@@ -62,8 +86,25 @@ class BotRouter(
     PreaddMixin,
     TorrentViewMixin,
     SystemMixin,
-    OpsPanelsMixin,
-    ToolsPanelsMixin,
+    TorrentManageMixin,
+    RssMixin,
+    ServicesMixin,
+    OpkgMixin,
+    SmartMixin,
+    OomMixin,
+    DigestMixin,
+    SpeedScheduleMixin,
+    HealthMonitorMixin,
+    UsersMixin,
+    SearchMixin,
+    CategoriesMixin,
+    PeersMixin,
+    BackupMixin,
+    QuietHoursMixin,
+    SmartRulesMixin,
+    AutoTasksMixin,
+    ProfilesMixin,
+    PinsMixin,
 ):
     """Routes Telegram messages and inline callback queries to qBittorrent & Entware actions."""
 
@@ -75,22 +116,22 @@ class BotRouter(
         translator: Translator,
         default_save_path: str = "",
         items_per_page: int = 5,
-        scheduler: Optional[SpeedScheduler] = None,
-        disk_paths: Optional[List[str]] = None,
-        smart_devices: Optional[List[str]] = None,
-        watcher: Optional[HealthWatcher] = None,
-        state: Optional[StateStore] = None,
-        log_file: Optional[Path] = None,
-        secrets: Optional[List[str]] = None,
+        scheduler: SpeedScheduler | None = None,
+        disk_paths: list[str] | None = None,
+        smart_devices: list[str] | None = None,
+        watcher: HealthWatcher | None = None,
+        state: StateStore | None = None,
+        log_file: Path | None = None,
+        secrets: list[str] | None = None,
         seed_target_hours: float = 150,
         watchdog_restart_cmd: str = "",
         app_version: str = "2.6.0",
         github_repo: str = "TheDarkRoot/qBot",
-        on_language_change: Optional[Callable[[], None]] = None,
-        config_path: Optional[Path] = None,
-        notifier: Optional[CompletionNotifier] = None,
-        cfg: Optional[Dict[str, Any]] = None,
-        automation: Optional[AutomationService] = None,
+        on_language_change: Callable[[], None] | None = None,
+        config_path: Path | None = None,
+        notifier: CompletionNotifier | None = None,
+        cfg: dict[str, Any] | None = None,
+        automation: AutomationService | None = None,
     ) -> None:
         self._tg = tg
         self._qbt = qbt
@@ -104,27 +145,28 @@ class BotRouter(
         self._watcher = watcher
         self._state = state
         self._log_file = log_file
-        # Ayni liste nesnesini paylas: sonradan eklenen sifreler loglarda da maskelenir.
+        # Share the same list object: passwords added later are masked in the logs too.
         self._secrets = secrets if isinstance(secrets, list) else list(secrets or [])
         self._seed_target_hours = max(0.0, float(seed_target_hours or 0.0))
         self._watchdog_restart_cmd = str(watchdog_restart_cmd or "").strip()
         self._app_version = str(app_version or "2.6.0").lstrip("vV")
         self._github_repo = github_repo if _REPO_RE.match(github_repo or "") else "TheDarkRoot/qBot"
-        self._latest_tag: Optional[str] = None
+        self._latest_tag: str | None = None
         self._on_language_change = on_language_change
         self._config_path = config_path
         self._notifier = notifier
         self._cfg = cfg if isinstance(cfg, dict) else {}
         self._automation = automation
+        self._init_settings()
         self._logger = logging.getLogger("qbot.router")
-        # Sayi/birim bicimleri ve durum etiketleri cevirmeni kullanir (is parcacigi bazinda dil).
+        # Number/unit formats and state labels use the translator (language per thread).
         set_translator(translator)
         if state is not None:
             translator.load_user_languages(state.get("user_languages"))
 
-        # ---- Guvenlik (v2.8.0): PIN, denetim kaydi, sadece ozel sohbet ----
+        # ---- Security (v2.8.0): PIN, audit log, private chats only ----
         _sec_cfg_raw = self._cfg.get("security")
-        sec_cfg: Dict[str, Any] = _sec_cfg_raw if isinstance(_sec_cfg_raw, dict) else {}
+        sec_cfg: dict[str, Any] = _sec_cfg_raw if isinstance(_sec_cfg_raw, dict) else {}
         self._pin = PinGuard(
             pin_hash=str(sec_cfg.get("pin_hash") or ""),
             grace_min=float(sec_cfg.get("pin_grace_min", 5) or 5),
@@ -133,51 +175,33 @@ class BotRouter(
         )
         self._audit = AuditLog(_BASE_DIR / "logs" / "audit.log")
         _tg_cfg_raw = self._cfg.get("telegram")
-        tg_cfg: Dict[str, Any] = _tg_cfg_raw if isinstance(_tg_cfg_raw, dict) else {}
+        tg_cfg: dict[str, Any] = _tg_cfg_raw if isinstance(_tg_cfg_raw, dict) else {}
         self._allow_groups = bool(tg_cfg.get("allow_groups", False))
         self._computer = ComputerManager(self._cfg.get("computer"), _BASE_DIR)
         self._terminal = TerminalManager(self._cfg.get("terminal"))
 
         self._lock = threading.RLock()
         self._shutdown_event = threading.Event()
-        self._pending_adds: Dict[str, Dict[str, Any]] = {}
-        self._pending_inputs: Dict[int, Dict[str, Any]] = {}
-        self._orphan_scans: Dict[str, Dict[str, Any]] = {}
-        self._find_cache: Dict[str, Dict[str, Any]] = {}
-        self._batch_cats: Dict[int, List[str]] = {}
-        self._sort_prefs: Dict[int, str] = {}
-        self._last_msg_id: Dict[int, int] = {}
+        self._pending_adds: dict[str, dict[str, Any]] = {}
+        self._pending_inputs: dict[int, dict[str, Any]] = {}
+        self._orphan_scans: dict[str, dict[str, Any]] = {}
+        self._find_cache: dict[str, dict[str, Any]] = {}
+        self._batch_cats: dict[int, list[str]] = {}
+        self._sort_prefs: dict[int, str] = {}
+        self._last_msg_id: dict[int, int] = {}
         raw_panels = self._state.get("active_panel_ids", {}) if self._state is not None else {}
-        self._active_panels: Dict[str, int] = (
+        self._active_panels: dict[str, int] = (
             {str(k): int(v) for k, v in raw_panels.items() if str(k) and isinstance(v, int)}
             if isinstance(raw_panels, dict)
             else {}
         )
-        self._hash_cache: Dict[str, str] = {}
-        self._live_tracks: Dict[int, Dict[str, Any]] = {}
+        self._hash_cache: dict[str, str] = {}
+        self._live_tracks: dict[int, dict[str, Any]] = {}
         self._executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="qbot-worker")
-        self._init_ops_state()
-        self._init_tools_state()
-        if not vars(self._tg).get("_qbot_tracked"):  # ayni istemci iki kez sarilmasin
-            _orig_send = self._tg.send_message
-            def _tracked_send(*args: Any, **kwargs: Any) -> Any:
-                res = _orig_send(*args, **kwargs)
-                if isinstance(res, dict) and res.get("message_id"):
-                    cid = (res.get("chat") or {}).get("id")
-                    if cid is not None:
-                        self._track_msg(int(cid), res["message_id"])
-                return res
-            self._tg.send_message = _tracked_send  # type: ignore[method-assign]
-            _orig_doc = self._tg.send_document
-            def _tracked_doc(*args: Any, **kwargs: Any) -> Any:
-                res = _orig_doc(*args, **kwargs)
-                if isinstance(res, dict) and res.get("message_id"):
-                    cid = (res.get("chat") or {}).get("id")
-                    if cid is not None:
-                        self._track_msg(int(cid), res["message_id"])
-                return res
-            self._tg.send_document = _tracked_doc  # type: ignore[method-assign]
-            vars(self._tg)["_qbot_tracked"] = True
+        self._init_feature_state()
+        add_hook = getattr(self._tg, "add_sent_hook", None)
+        if callable(add_hook):  # remember the newest bot message per chat (panel clean-up)
+            add_hook(self._track_msg)
 
     def shutdown(self) -> None:
         self._shutdown_event.set()
@@ -189,7 +213,7 @@ class BotRouter(
         self._executor.shutdown(wait=False)
 
     def _lang_bound(self, fn: Callable[..., Any]) -> Callable[..., Any]:
-        """fn'i, cagiranin (su anki kullanicinin) diliyle baska bir is parcaciginda calistirilabilir yap."""
+        """Make fn runnable on another thread in the caller's (the current user's) language."""
         lang = self._tr.language
 
         def _run(*args: Any, **kwargs: Any) -> Any:
@@ -249,7 +273,7 @@ class BotRouter(
                 self._last_msg_id[chat_id] = mid
 
     def _send_msg(
-        self, chat_id: int, text: str, reply_markup: Optional[Dict[str, Any]] = None
+        self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None
     ) -> int:
         res = self._tg.send_message(chat_id, text, reply_markup=reply_markup)
         if isinstance(res, dict) and res.get("message_id"):
@@ -274,7 +298,7 @@ class BotRouter(
             pass
         self._clear_old_buttons(chat_id, msg_id)
 
-    def _set_active_panel(self, chat_id: int, new_msg_id: int) -> Optional[int]:
+    def _set_active_panel(self, chat_id: int, new_msg_id: int) -> int | None:
         if not new_msg_id:
             return None
         key = str(chat_id)
@@ -287,7 +311,7 @@ class BotRouter(
         return old_id if (old_id and old_id != new_msg_id) else None
 
     def _send_panel(
-        self, chat_id: int, text: str, reply_markup: Optional[Dict[str, Any]] = None
+        self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None
     ) -> int:
         new_id = self._send_msg(chat_id, text, reply_markup=reply_markup)
         if new_id:
@@ -297,7 +321,7 @@ class BotRouter(
         return new_id
 
     def _update_msg(
-        self, chat_id: int, msg_id: int, text: str, reply_markup: Optional[Dict[str, Any]] = None
+        self, chat_id: int, msg_id: int, text: str, reply_markup: dict[str, Any] | None = None
     ) -> int:
         with self._lock:
             last_id = self._last_msg_id.get(chat_id, 0)
@@ -325,7 +349,7 @@ class BotRouter(
                 self._hash_cache[short] = h
         return short
 
-    def _find_by_short_hash(self, short_hash: str) -> Optional[Dict[str, Any]]:
+    def _find_by_short_hash(self, short_hash: str) -> dict[str, Any] | None:
         with self._lock:
             cached_full = self._hash_cache.get(short_hash)
         if cached_full:
@@ -342,7 +366,7 @@ class BotRouter(
         return None
 
     def _language_for(self, from_user: Any) -> str:
-        """Kisinin sectigi dil; secmemis bir kullanici (yonetici degil) Telegram dilini alir."""
+        """The person's chosen language; a user (not an admin) who has not chosen gets their Telegram language."""
         if not isinstance(from_user, dict) or not isinstance(from_user.get("id"), int):
             return self._tr.default_language
         uid = int(from_user["id"])
@@ -351,12 +375,12 @@ class BotRouter(
             fallback = str(from_user.get("language_code") or "").split("-")[0].lower()
         return self._tr.user_language(uid, fallback)
 
-    def handle_update(self, update: Dict[str, Any]) -> None:
+    def handle_update(self, update: dict[str, Any]) -> None:
         src = update.get("message") or update.get("callback_query") or {}
         with self._tr.using(self._language_for(src.get("from") if isinstance(src, dict) else None)):
             self._handle_update(update)
 
-    def _handle_update(self, update: Dict[str, Any]) -> None:
+    def _handle_update(self, update: dict[str, Any]) -> None:
         if "message" in update:
             msg = update["message"] or {}
             if not self._chat_allowed(msg.get("chat")):
@@ -372,10 +396,10 @@ class BotRouter(
             self._handle_callback(cb)
 
     # =========================================================================
-    # MESAJ ISLEME
+    # MESSAGE HANDLING
     # =========================================================================
 
-    def _handle_message(self, msg: Dict[str, Any]) -> None:
+    def _handle_message(self, msg: dict[str, Any]) -> None:
         from_user = msg.get("from") or {}
         user_id = from_user.get("id")
         chat_id = (msg.get("chat") or {}).get("id")
@@ -427,19 +451,19 @@ class BotRouter(
 
 
     # =========================================================================
-    # CALLBACK YONLENDIRME
+    # CALLBACK ROUTING
     # =========================================================================
 
-    def _handle_callback(self, cb: Dict[str, Any]) -> None:
+    def _handle_callback(self, cb: dict[str, Any]) -> None:
         cb_id = str(cb["id"])
         raw_uid = (cb.get("from") or {}).get("id")
-        if not isinstance(raw_uid, int):  # kimliksiz geri cagri: get_role(None) hata firlatirdi
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("unauthorized_toast"), show_alert=True)
+        if not isinstance(raw_uid, int):  # callback without a sender id: get_role(None) used to raise
+            self._ack(cb_id, self._tr.t("unauthorized_toast"), alert=True)
             return
         user_id: int = raw_uid
         role = self._auth.get_role(user_id)
         if role is Role.UNAUTHORIZED:
-            self._tg.answer_callback_query(cb_id, text=self._tr.t("unauthorized_toast"), show_alert=True)
+            self._ack(cb_id, self._tr.t("unauthorized_toast"), alert=True)
             return
         self._remember_profile(cb.get("from"))
 
@@ -448,18 +472,18 @@ class BotRouter(
         chat_id = (cb_msg.get("chat") or {}).get("id")
         msg_id = cb_msg.get("message_id")
         if not chat_id or not msg_id:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
 
         parts = data.split(":")
         kind = parts[0] if parts else ""
         is_admin = role is Role.ADMIN
 
-        # Bildirim dugmeleri: paneli bildirimi degistirmeden YENI mesajda ac.
+        # Notification buttons: open the panel in a NEW message without touching the notification.
         if kind == "nw" and len(parts) >= 2:
             new_mid = self._send_msg(chat_id, "⏳")
             if not new_mid:
-                self._tg.answer_callback_query(cb_id)
+                self._ack(cb_id)
                 return
             inner = dict(cb)
             inner["data"] = ":".join(parts[1:])
@@ -479,230 +503,14 @@ class BotRouter(
             self._audit.record(user_id, ":".join(parts[:3]))
 
         try:
-            if self._ops_handle_callback(kind, cb_id, chat_id, msg_id, int(user_id), parts, is_admin):
+            route = ROUTES.get(kind)
+            if route is None or len(parts) < route.min_parts:
+                self._ack(cb_id)
                 return
-            if self._tools_handle_callback(kind, cb_id, chat_id, msg_id, int(user_id), parts, is_admin):
+            if route.admin and not is_admin:
+                self._deny(cb_id)
                 return
-            if kind == "nf" and len(parts) >= 3:
-                self._handle_notify_action_callback(cb_id, chat_id, parts[1], parts[2], is_admin)
-                return
-
-            if kind == "cf" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_settings_callback(cb_id, chat_id, msg_id, int(user_id), parts)
-            elif kind == "ln" and len(parts) >= 2:
-                # Herkes kendi dilini secebilir; yonetici secimi botun varsayilan dili de olur.
-                self._handle_lang_callback(cb_id, chat_id, msg_id, parts, int(user_id), is_admin)
-            elif kind == "fn" and len(parts) >= 3:
-                text, markup = self._render_find_results(parts[1], int(parts[2]) if parts[2].isdigit() else 0)
-                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-                self._tg.answer_callback_query(cb_id)
-            elif kind == "so" and len(parts) >= 4:
-                self._handle_sort_callback(cb_id, chat_id, msg_id, parts, is_admin=is_admin)
-            elif kind == "up" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                if parts[1] == "ck":
-                    self._run_bg(self._send_update_check, chat_id, msg_id, cb_id)
-                elif parts[1] == "go":
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("update_starting"))
-                    self._run_bg(self._trigger_self_update, chat_id, msg_id)
-                elif parts[1] == "rb":
-                    text, markup = self._render_rollback_confirm()
-                    self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-                    self._tg.answer_callback_query(cb_id)
-                elif parts[1] == "rbok":
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("update_starting"))
-                    self._run_bg(self._trigger_self_update, chat_id, msg_id, True)
-                else:
-                    self._tg.answer_callback_query(cb_id)
-            elif kind == "wd" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                if parts[1] == "rs":
-                    if not self._watchdog_restart_cmd:
-                        self._tg.answer_callback_query(cb_id, text=self._tr.t("watchdog_no_cmd"), show_alert=True)
-                        return
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("watchdog_restarting"))
-                    self._run_bg(self._restart_qbt_bg, chat_id)
-                else:
-                    self._tg.answer_callback_query(cb_id)
-            elif kind == "mn" and len(parts) >= 2:
-                if parts[1] == "home":
-                    text, markup = self._render_menu(is_admin=is_admin)
-                    self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-                    self._tg.answer_callback_query(cb_id)
-                elif parts[1] == "rf":
-                    # Yenile: guncellemeleri hemen kontrol et, sonucu ayni mesaja yaz
-                    if is_admin:
-                        self._dash_checking = True
-                        self._tg.answer_callback_query(cb_id, text=self._tr.t("dash_checking_toast"))
-                    else:
-                        self._tg.answer_callback_query(cb_id)
-                    text, markup = self._render_menu(is_admin=is_admin)
-                    self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-                    if is_admin:
-                        self._run_bg(self._dashboard_force_refresh, chat_id, msg_id, is_admin)
-                elif parts[1] == "new":
-                    text, markup = self._render_menu(is_admin=is_admin)
-                    self._clear_old_buttons(chat_id, msg_id)
-                    self._send_panel(chat_id, text, reply_markup=markup)
-                    self._tg.answer_callback_query(cb_id)
-                elif parts[1] == "ex":
-                    if not is_admin:
-                        self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                        return
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("export_preparing"))
-                    self._run_bg(self._send_export_backup, chat_id)
-                else:
-                    self._tg.answer_callback_query(cb_id)
-            elif kind == "lg" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                text, markup = self._render_logs(src="qbt" if parts[1] == "qbt" else "qbot")
-                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-                self._tg.answer_callback_query(cb_id, text=self._tr.t("callback_refreshed"))
-            elif kind == "cl" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_cleanup_callback(cb_id, chat_id, msg_id, parts)
-            elif kind == "ba" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_batch_callback(cb_id, chat_id, msg_id, parts)
-            elif kind == "pa" and len(parts) >= 3:
-                self._handle_preadd_callback(cb_id, chat_id, msg_id, int(user_id), role, parts)
-            elif kind == "sy" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._run_bg(self._handle_sysinfo_callback, cb_id, chat_id, msg_id, parts)
-            elif kind == "st":
-                # Eski "Durum" dugmeleri: durum artik ana menude
-                text, markup = self._render_menu(is_admin=is_admin)
-                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-                self._tg.answer_callback_query(cb_id, text=self._tr.t("callback_refreshed"))
-            elif kind == "pc" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_computer_callback(cb_id, chat_id, msg_id, int(user_id), parts)
-            elif kind == "sh" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_terminal_callback(cb, cb_id, chat_id, msg_id, int(user_id), parts)
-            elif kind == "hb" and len(parts) >= 2:
-                self._handle_hub_callback(cb_id, chat_id, msg_id, parts, is_admin)
-            elif kind == "gl" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                notice = ""
-                if parts[1] == "pa":
-                    self._qbt.pause_torrents("all")
-                    time.sleep(0.4)
-                    notice = self._tr.t("action_paused_all")
-                elif parts[1] == "ra":
-                    self._qbt.resume_torrents("all")
-                    time.sleep(0.4)
-                    notice = self._tr.t("action_resumed_all")
-                elif parts[1] == "tu":
-                    self._qbt.toggle_speed_limits_mode()
-                    notice = self._tr.t("turtle_toggled_on" if self._qbt.get_speed_limits_mode() else "turtle_toggled_off")
-                text, markup = self._render_torrents_hub(True, notice=notice, chat_id=chat_id)
-                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-                self._tg.answer_callback_query(cb_id, text=notice)
-            elif kind == "sp" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_speed_callback(cb_id, chat_id, msg_id, parts)
-            elif kind == "sc" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_schedule_callback(cb_id, chat_id, msg_id, parts[1])
-            elif kind == "ls" and len(parts) >= 3:
-                flt = parts[1] if parts[1] in _FILTERS else "all"
-                page = max(0, int(parts[2])) if parts[2].isdigit() else 0
-                text, markup = self._render_list(flt, page, is_admin=is_admin, sort_code=self._get_sort(chat_id))
-                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-                self._tg.answer_callback_query(cb_id)
-            elif kind == "dt" and len(parts) >= 4:
-                self._show_detail(cb_id, chat_id, msg_id, parts[1], parts[2] if parts[2] in _FILTERS else "all", max(0, int(parts[3])) if parts[3].isdigit() else 0, is_admin)
-            elif kind == "lv" and len(parts) >= 5:
-                flt = parts[3] if parts[3] in _FILTERS else "all"
-                page = max(0, int(parts[4])) if parts[4].isdigit() else 0
-                if parts[1] == "on":
-                    self._start_live_track(cb_id, chat_id, msg_id, parts[2], flt, page, is_admin)
-                else:
-                    self._stop_live_track(chat_id)
-                    self._show_detail(cb_id, chat_id, msg_id, parts[2], flt, page, is_admin, toast=self._tr.t("live_stopped"))
-            elif kind == "fl" and len(parts) >= 5:
-                self._show_files(cb_id, chat_id, msg_id, parts[1], parts[2], int(parts[3]) if parts[3].isdigit() else 0, int(parts[4]) if parts[4].isdigit() else 0, is_admin)
-            elif kind == "ft" and len(parts) >= 6:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._toggle_file_priority(cb_id, chat_id, msg_id, parts[1], parts[2], int(parts[3]) if parts[3].isdigit() else 0, int(parts[4]) if parts[4].isdigit() else 0, int(parts[5]) if parts[5].isdigit() else -1)
-            elif kind == "fa" and len(parts) >= 6:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._set_all_files_priority(cb_id, chat_id, msg_id, parts[2], parts[3], int(parts[4]) if parts[4].isdigit() else 0, int(parts[5]) if parts[5].isdigit() else 0, enable=(parts[1] == "1"))
-            elif kind == "tr" and len(parts) >= 4:
-                self._show_trackers(cb_id, chat_id, msg_id, parts[1], parts[2], int(parts[3]) if parts[3].isdigit() else 0, is_admin)
-            elif kind == "tl" and len(parts) >= 4:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._show_torrent_limits(cb_id, chat_id, msg_id, parts[1], parts[2], int(parts[3]) if parts[3].isdigit() else 0)
-            elif kind == "ts" and len(parts) >= 6:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._apply_torrent_limit(cb_id, chat_id, msg_id, parts[1], int(parts[2]) * 1024 if parts[2].isdigit() else 0, parts[3], parts[4], int(parts[5]) if parts[5].isdigit() else 0)
-            elif kind == "ac" and len(parts) >= 5:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._run_torrent_action(cb_id, chat_id, msg_id, parts[1], parts[2], parts[3], int(parts[4]) if parts[4].isdigit() else 0)
-            elif kind in ("mx", "tx") and len(parts) >= 2:
-                self._handle_torrent_export_callback(cb_id, chat_id, kind, parts[1])
-            elif kind == "rc" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_recover_callback(cb_id, chat_id, msg_id, parts)
-            elif kind == "wn" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_wan_callback(cb_id, chat_id, msg_id, parts)
-            elif kind == "tf" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_traffic_callback(cb_id, chat_id, msg_id, parts)
-            elif kind == "dk" and len(parts) >= 2:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._handle_disk_guard_callback(cb_id, chat_id, msg_id, int(user_id), parts)
-            elif kind == "dc" and len(parts) >= 5:
-                if not is_admin:
-                    self._tg.answer_callback_query(cb_id, text=self._tr.t("admin_only"), show_alert=True)
-                    return
-                self._run_delete_confirmed(cb_id, chat_id, msg_id, parts[1], parts[2], parts[3], int(parts[4]) if parts[4].isdigit() else 0)
-            else:
-                self._tg.answer_callback_query(cb_id)
+            ctx = CallbackCtx(cb=cb, cb_id=cb_id, chat_id=int(chat_id), msg_id=int(msg_id), user_id=int(user_id), parts=parts, role=role)
+            getattr(self, handler_name(kind))(ctx)
         except QBittorrentError as exc:
-            self._tg.answer_callback_query(cb_id, text=str(exc)[:180], show_alert=True)
+            self._ack(cb_id, str(exc)[:180], alert=True)

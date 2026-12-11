@@ -3,17 +3,18 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any
 
 from api.qbittorrent import QBittorrentClient
 
 
-def build_export_backup(qbt: QBittorrentClient) -> Tuple[str, bytes, int]:
+def build_export_backup(qbt: QBittorrentClient) -> tuple[str, bytes, int]:
     """Build an in-memory JSON backup of all active torrents (magnet links, categories, paths)."""
     torrents = qbt.get_torrents()
-    entries: List[Dict[str, Any]] = []
+    entries: list[dict[str, Any]] = []
     for t in torrents:
         entries.append(
             {
@@ -43,11 +44,11 @@ def build_export_backup(qbt: QBittorrentClient) -> Tuple[str, bytes, int]:
 def read_bot_log_tail(
     candidate_paths: Iterable[Path],
     max_lines: int = 30,
-    secrets: Optional[Iterable[str]] = None,
-) -> Tuple[str, str]:
+    secrets: Iterable[str] | None = None,
+) -> tuple[str, str]:
     """Read the last N lines of the bot log without loading large files into RAM."""
-    chosen: Optional[Path] = None
-    seen: Set[str] = set()
+    chosen: Path | None = None
+    seen: set[str] = set()
     for p in candidate_paths:
         key = str(p)
         if not key or key in seen:
@@ -103,7 +104,7 @@ def _calc_entry_size(path: Path, max_files: int = 2000) -> int:
     return total
 
 
-def _top_level_under_root(root_real: str, candidate: str) -> Optional[str]:
+def _top_level_under_root(root_real: str, candidate: str) -> str | None:
     if not candidate:
         return None
     try:
@@ -119,15 +120,15 @@ def _top_level_under_root(root_real: str, candidate: str) -> Optional[str]:
 
 
 def scan_orphans(
-    save_path: str, torrents: List[Dict[str, Any]]
-) -> Dict[str, Any]:
+    save_path: str, torrents: list[dict[str, Any]]
+) -> dict[str, Any]:
     """Scan save_path for top-level files/folders not owned by any active qBittorrent item."""
     cleaned = str(save_path or "").strip()
     if not cleaned or not Path(cleaned).exists():
         return {"root": cleaned, "exists": False, "items": [], "total_size": 0}
 
     root_real = os.path.realpath(cleaned)
-    active_names: Set[str] = set()
+    active_names: set[str] = set()
 
     for t in torrents:
         raw_name = str(t.get("name", "")).strip()
@@ -146,7 +147,7 @@ def scan_orphans(
             if top_s:
                 active_names.add(top_s)
 
-    orphans: List[Dict[str, Any]] = []
+    orphans: list[dict[str, Any]] = []
     try:
         with os.scandir(root_real) as it:
             for entry in it:
@@ -183,11 +184,11 @@ def scan_orphans(
     }
 
 
-def safe_delete_orphan(root_path: str, target_path: str) -> Tuple[bool, str]:
+def safe_delete_orphan(root_path: str, target_path: str) -> tuple[bool, str]:
     """Delete a verified orphan entry strictly inside root_path.
 
-    Symlink'ler hedefleri cozumlenmeden yalnizca link olarak silinir; boylece
-    kok dizin icindeki baska bir klasore isaret eden link, o klasoru silemez.
+    Symlinks are deleted as links only, without resolving their targets, so a link inside the
+    root that points to another folder can never delete that folder.
     """
     if not root_path or not target_path:
         return False, "Invalid path."
@@ -196,7 +197,7 @@ def safe_delete_orphan(root_path: str, target_path: str) -> Tuple[bool, str]:
     prefix = real_root.rstrip(os.sep) + os.sep
 
     target = Path(os.path.abspath(target_path))
-    # Yalnizca ust dizini cozumle, son bileseni (link olabilir) cozumleme.
+    # Resolve only the parent directory, never the last component (it may be a link).
     real_parent = os.path.realpath(str(target.parent))
     candidate = os.path.join(real_parent, target.name)
 

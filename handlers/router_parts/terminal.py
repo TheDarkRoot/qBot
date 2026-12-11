@@ -1,15 +1,15 @@
-"""PIN korumali Telegram terminali (v2.18.0): `sh:*` callback'leri ve komut mesajlari."""
+"""PIN-protected Telegram terminal (v2.18.0): `sh:*` callbacks and command messages."""
 
 from __future__ import annotations
 
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from core.config import ConfigError, update_config_values
+from core.config import ConfigError
+from core.formatters import fmt_num
 from core.terminal import Result, Session, classify
 from handlers.router_parts.base import RouterContext
 from telegram.client import TelegramError, escape_html
-from core.formatters import fmt_num
 
 _IDLE_STEPS = (5, 10, 15)
 _TIMEOUT_STEPS = (30, 60, 120, 300)
@@ -17,14 +17,19 @@ _EXIT_WORDS = ("/exit", "/quit", "/kapat", "exit", "logout")
 _INLINE_LIMIT = 3300
 
 
+def _next_step(steps: tuple[int, ...] | list[int], current: int, fallback: int) -> int:
+    """The value after `current` in a cycle of steps (or `fallback` when current is off the cycle)."""
+    return steps[(steps.index(current) + 1) % len(steps)] if current in steps else fallback
+
+
 class TerminalMixin(RouterContext):
-    """Terminal paneli, PIN ile oturum acma, komut calistirma ve bosta kapanma."""
+    """Terminal panel, PIN-gated sessions, running commands and closing when idle."""
 
     def _term(self):
         return getattr(self, "_terminal", None)
 
-    # ---- durum paneli satiri ----
-    def _dash_terminal_line(self) -> Optional[str]:
+    # ---- status panel line ----
+    def _dash_terminal_line(self) -> str | None:
         term = self._term()
         if term is None:
             return None
@@ -37,18 +42,18 @@ class TerminalMixin(RouterContext):
         return self._tr.t("sh_dash_open", minutes=mins)
 
     # ---- paneller ----
-    def _sh_kb_session(self) -> Dict[str, Any]:
+    def _sh_kb_session(self) -> dict[str, Any]:
         t = self._tr.t
         return {"inline_keyboard": [[
             {"text": f"🔚 {t('btn_sh_close')}", "callback_data": "sh:x"},
             {"text": f"⌨️ {t('btn_terminal')}", "callback_data": "sh:m"},
         ]]}
 
-    def _render_terminal_panel(self, chat_id: int, user_id: int, banner: str = "") -> Tuple[str, Dict[str, Any]]:
+    def _render_terminal_panel(self, chat_id: int, user_id: int, banner: str = "") -> tuple[str, dict[str, Any]]:
         t = self._tr.t
         term = self._term()
-        home = [{"text": f"🏠 {t('btn_menu')}", "callback_data": "mn:home"}]
-        rows: List[List[Dict[str, str]]] = []
+        home = [self._btn_home()]
+        rows: list[list[dict[str, str]]] = []
         sess = term.get(chat_id, user_id)
         if sess is not None and term.expired(sess):
             term.close(chat_id, user_id)
@@ -76,103 +81,116 @@ class TerminalMixin(RouterContext):
             rows.append([{"text": f"⛔ {t('btn_sh_disable')}", "callback_data": "sh:dis"}])
         if banner:
             text = f"{banner}\n\n{text}"
-        rows.append([{"text": f"🔄 {t('btn_refresh')}", "callback_data": "sh:m"}] + home)
+        rows.append([self._btn_refresh("sh:m")] + home)
         return text, {"inline_keyboard": rows}
 
     def _save_terminal(self, key: str, value: Any) -> str:
-        term = self._term()
-        setattr(term, {"enabled": "enabled", "idle_minutes": "idle_sec", "command_timeout": "timeout"}[key],
-                value * 60 if key == "idle_minutes" else value)
-        self._cfg.setdefault("terminal", {})[key] = value
-        if self._config_path is None:
-            return self._tr.t("settings_saved")
         try:
-            update_config_values(self._config_path, {("terminal", key): value})
+            self._settings.save({("terminal", key): value})
         except ConfigError as exc:
             return self._tr.t("settings_save_fail", error=escape_html(str(exc)[:180]))
         return self._tr.t("settings_saved")
 
     # ---- callback ----
-    def _handle_terminal_callback(self, cb: Dict[str, Any], cb_id: str, chat_id: int, msg_id: int, user_id: int, parts: List[str]) -> None:
-        t = self._tr.t
+    # Panel buttons that change a setting or the session and then redraw the panel with a banner.
+    _SH_PANEL_ACTIONS: dict[str, str] = {
+        "m": "_sh_act_show",
+        "en": "_sh_act_enable",
+        "dis": "_sh_act_disable",
+        "id": "_sh_act_idle_step",
+        "tm": "_sh_act_timeout_step",
+        "x": "_sh_act_close",
+    }
+
+    def _handle_terminal_callback(self, cb: dict[str, Any], cb_id: str, chat_id: int, msg_id: int, user_id: int, parts: list[str]) -> None:
         term = self._term()
-        sub = parts[1]
-        banner = ""
         if term is None:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
+        sub = parts[1]
         chat_type = str(((cb.get("message") or {}).get("chat") or {}).get("type") or "private")
         if sub in ("o", "y") and chat_type != "private":
-            self._tg.answer_callback_query(cb_id, text=t("sh_private_only"), show_alert=True)
+            self._ack(cb_id, self._tr.t("sh_private_only"), alert=True)
             return
-        if sub == "m":
-            pass
-        elif sub == "en":
-            if not self._pin.enabled:
-                self._tg.answer_callback_query(cb_id, text=t("sh_need_pin_short"), show_alert=True)
-                return
-            banner = self._save_terminal("enabled", True)
-            self._audit.record(user_id, "sh:enable", "ok")
-        elif sub == "dis":
-            closed = term.close_all()
-            banner = self._save_terminal("enabled", False)
-            self._audit.record(user_id, "sh:disable", "ok", f"closed={closed}")
-        elif sub == "id":
-            cur = term.idle_sec // 60
-            nxt = _IDLE_STEPS[(_IDLE_STEPS.index(cur) + 1) % len(_IDLE_STEPS)] if cur in _IDLE_STEPS else _IDLE_STEPS[0]
-            banner = self._save_terminal("idle_minutes", nxt)
-        elif sub == "tm":
-            cur = term.timeout
-            nxt = _TIMEOUT_STEPS[(_TIMEOUT_STEPS.index(cur) + 1) % len(_TIMEOUT_STEPS)] if cur in _TIMEOUT_STEPS else 60
-            banner = self._save_terminal("command_timeout", nxt)
-        elif sub == "o":
-            if not term.enabled or not self._pin.enabled:
-                self._tg.answer_callback_query(cb_id, text=t("sh_need_pin_short"), show_alert=True)
-                return
-            locked = self._pin.locked_remaining_min(user_id)
-            if locked:
-                self._tg.answer_callback_query(cb_id, text=t("pin_locked", minutes=locked), show_alert=True)
-                return
-            self._arm_input(chat_id, user_id, "sh_pin", msg_id, {})
-            markup = {"inline_keyboard": [[{"text": f"❌ {t('btn_cancel')}", "callback_data": "sh:m"}]]}
-            self._update_msg(chat_id, msg_id, t("sh_pin_prompt"), reply_markup=markup)
-            self._tg.answer_callback_query(cb_id)
-            return
-        elif sub == "x":
-            if term.close(chat_id, user_id) is not None:
-                self._audit.record(user_id, "sh:close", "manual")
-                banner = t("sh_closed")
+        if sub == "o":
+            self._sh_ask_pin(cb_id, chat_id, msg_id, user_id, term)
         elif sub == "k":
-            sess = term.get(chat_id, user_id)
-            stopped = bool(sess and term.kill(sess))
-            self._tg.answer_callback_query(cb_id, text=t("sh_stopped") if stopped else t("sh_nothing_running"))
-            if stopped:
-                self._audit.record(user_id, "sh:kill", "ok")
-            return
+            self._sh_kill(cb_id, chat_id, user_id, term)
         elif sub in ("y", "n") and len(parts) >= 3:
-            sess = term.get(chat_id, user_id)
-            if sess is None or term.expired(sess):
-                self._tg.answer_callback_query(cb_id, text=t("sh_session_gone"), show_alert=True)
+            self._sh_confirm(cb_id, chat_id, msg_id, user_id, term, sub == "y", parts[2])
+        elif sub in self._SH_PANEL_ACTIONS:
+            banner = getattr(self, self._SH_PANEL_ACTIONS[sub])(cb_id, term, chat_id, user_id)
+            if banner is None:  # refused: the query was already answered with an alert
                 return
-            cmd = term.pop_pending(sess, parts[2])
-            if cmd is None:
-                self._tg.answer_callback_query(cb_id, text=t("sh_session_gone"), show_alert=True)
-                return
-            if sub == "n":
-                self._audit.record(user_id, "sh:danger", "cancelled", cmd[:200])
-                self._update_msg(chat_id, msg_id, t("sh_cancelled", cmd=escape_html(cmd[:300])), reply_markup=self._sh_kb_session())
-                self._tg.answer_callback_query(cb_id)
-                return
-            self._audit.record(user_id, "sh:danger", "confirmed", cmd[:200])
-            self._tg.answer_callback_query(cb_id)
-            self._sh_start(sess, cmd, msg_id)
-            return
+            text, markup = self._render_terminal_panel(chat_id, user_id, banner)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._ack(cb_id)
         else:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
+
+    def _sh_act_show(self, cb_id: str, term: Any, chat_id: int, user_id: int) -> str | None:
+        return ""
+
+    def _sh_act_enable(self, cb_id: str, term: Any, chat_id: int, user_id: int) -> str | None:
+        if not self._pin.enabled:  # the terminal is only offered behind a PIN
+            self._ack(cb_id, self._tr.t("sh_need_pin_short"), alert=True)
+            return None
+        banner = self._save_terminal("enabled", True)
+        self._audit.record(user_id, "sh:enable", "ok")
+        return banner
+
+    def _sh_act_disable(self, cb_id: str, term: Any, chat_id: int, user_id: int) -> str | None:
+        closed = term.close_all()
+        banner = self._save_terminal("enabled", False)
+        self._audit.record(user_id, "sh:disable", "ok", f"closed={closed}")
+        return banner
+
+    def _sh_act_idle_step(self, cb_id: str, term: Any, chat_id: int, user_id: int) -> str | None:
+        return self._save_terminal("idle_minutes", _next_step(_IDLE_STEPS, term.idle_sec // 60, _IDLE_STEPS[0]))
+
+    def _sh_act_timeout_step(self, cb_id: str, term: Any, chat_id: int, user_id: int) -> str | None:
+        return self._save_terminal("command_timeout", _next_step(_TIMEOUT_STEPS, term.timeout, 60))
+
+    def _sh_act_close(self, cb_id: str, term: Any, chat_id: int, user_id: int) -> str | None:
+        if term.close(chat_id, user_id) is None:
+            return ""
+        self._audit.record(user_id, "sh:close", "manual")
+        return self._tr.t("sh_closed")
+
+    def _sh_ask_pin(self, cb_id: str, chat_id: int, msg_id: int, user_id: int, term: Any) -> None:
+        if not term.enabled or not self._pin.enabled:
+            self._ack(cb_id, self._tr.t("sh_need_pin_short"), alert=True)
             return
-        text, markup = self._render_terminal_panel(chat_id, user_id, banner)
-        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id)
+        locked = self._pin.locked_remaining_min(user_id)
+        if locked:
+            self._ack(cb_id, self._tr.t("pin_locked", minutes=locked), alert=True)
+            return
+        self._arm_input(chat_id, user_id, "sh_pin", msg_id, {})
+        self._update_msg(chat_id, msg_id, self._tr.t("sh_pin_prompt"), reply_markup={"inline_keyboard": [[self._btn_cancel("sh:m")]]})
+        self._ack(cb_id)
+
+    def _sh_kill(self, cb_id: str, chat_id: int, user_id: int, term: Any) -> None:
+        sess = term.get(chat_id, user_id)
+        stopped = bool(sess and term.kill(sess))
+        self._ack(cb_id, self._tr.t("sh_stopped") if stopped else self._tr.t("sh_nothing_running"))
+        if stopped:
+            self._audit.record(user_id, "sh:kill", "ok")
+
+    def _sh_confirm(self, cb_id: str, chat_id: int, msg_id: int, user_id: int, term: Any, run: bool, token: str) -> None:
+        """Answer to the "dangerous command" question: run it (y) or drop it (n)."""
+        sess = term.get(chat_id, user_id)
+        cmd = None if sess is None or term.expired(sess) else term.pop_pending(sess, token)
+        if cmd is None:
+            self._ack(cb_id, self._tr.t("sh_session_gone"), alert=True)
+            return
+        if not run:
+            self._audit.record(user_id, "sh:danger", "cancelled", cmd[:200])
+            self._update_msg(chat_id, msg_id, self._tr.t("sh_cancelled", cmd=escape_html(cmd[:300])), reply_markup=self._sh_kb_session())
+            self._ack(cb_id)
+            return
+        self._audit.record(user_id, "sh:danger", "confirmed", cmd[:200])
+        self._ack(cb_id)
+        self._sh_start(sess, cmd, msg_id)
 
     # ---- PIN ----
     def _consume_terminal_pin(self, chat_id: int, user_id: int, panel_msg_id: int, val: str) -> bool:
@@ -192,19 +210,19 @@ class TerminalMixin(RouterContext):
             text, markup = self._render_terminal_panel(chat_id, user_id, t("sh_opened"))
             self._update_msg(chat_id, panel_msg_id, text, reply_markup=markup)
             return True
-        cancel_mk = {"inline_keyboard": [[{"text": f"❌ {t('btn_cancel')}", "callback_data": "sh:m"}]]}
+        cancel_mk = {"inline_keyboard": [[self._btn_cancel("sh:m")]]}
         if status == "wrong":
             self._audit.record(user_id, "sh:open", "wrong_pin", f"left={num}")
             self._arm_input(chat_id, user_id, "sh_pin", panel_msg_id, {})
             self._update_msg(chat_id, panel_msg_id, f"{t('pin_wrong', left=num)}\n\n{t('sh_pin_prompt')}", reply_markup=cancel_mk)
             return True
         self._audit.record(user_id, "sh:open", "locked", f"min={num}")
-        mk = {"inline_keyboard": [[{"text": f"🏠 {t('btn_menu')}", "callback_data": "mn:home"}]]}
+        mk = {"inline_keyboard": [[self._btn_home()]]}
         self._update_msg(chat_id, panel_msg_id, t("pin_locked", minutes=num), reply_markup=mk)
         return True
 
     def _sh_spawn(self, fn: Any, *args: Any) -> None:
-        """Komutlar ve bosta izleyici uzun surebilir: is havuzunu tikamamak icin ayri is parcacigi."""
+        """Commands and the idle watcher can take long: a separate thread so the worker pool is not blocked."""
         def _safe() -> None:
             try:
                 fn(*args)
@@ -212,7 +230,7 @@ class TerminalMixin(RouterContext):
                 self._logger.exception("Terminal task %s failed: %s", fn.__name__, exc)
         threading.Thread(target=self._lang_bound(_safe), name=f"qbot-{fn.__name__}", daemon=True).start()
 
-    # ---- bosta kapanma ----
+    # ---- idle shutdown ----
     def _sh_watch_start(self, sess: Session) -> None:
         self._sh_spawn(self._sh_watch, sess)
 
@@ -232,9 +250,9 @@ class TerminalMixin(RouterContext):
                     pass
                 return
 
-    # ---- komut mesajlari ----
-    def _terminal_take_message(self, msg: Dict[str, Any], chat_id: int, user_id: int, msg_id: Any, text: str) -> bool:
-        """Acik oturum varsa metni komut olarak al. True: mesaj terminale aitti."""
+    # ---- command messages ----
+    def _terminal_take_message(self, msg: dict[str, Any], chat_id: int, user_id: int, msg_id: Any, text: str) -> bool:
+        """Treat the text as a command when a session is open. True: the message belonged to the terminal."""
         term = self._term()
         if term is None:
             return False
@@ -249,7 +267,7 @@ class TerminalMixin(RouterContext):
             term.close(chat_id, user_id)
             return False
         if is_bot_cmd and first.split("@")[0].lower() not in _EXIT_WORDS:
-            return False  # /menu, /status ... normal calisir; oturum acik kalir
+            return False  # /menu, /status ... work as usual; the session stays open
         self._sh_delete(chat_id, msg_id)
         if term.expired(sess):
             term.close(chat_id, user_id)
@@ -295,7 +313,7 @@ class TerminalMixin(RouterContext):
         except (TelegramError, ValueError):
             pass
 
-    def _sh_start(self, sess: Session, cmd: str, msg_id: Optional[int]) -> None:
+    def _sh_start(self, sess: Session, cmd: str, msg_id: int | None) -> None:
         t = self._tr.t
         header = self._sh_header(sess.cwd, cmd)
         running_kb = {"inline_keyboard": [[{"text": f"⛔ {t('btn_sh_stop')}", "callback_data": "sh:k"}]]}
@@ -322,7 +340,7 @@ class TerminalMixin(RouterContext):
     def _sh_deliver(self, chat_id: int, msg_id: int, header: str, cmd: str, res: Result) -> None:
         t = self._tr.t
         out = res.output.rstrip("\n")
-        notes: List[str] = []
+        notes: list[str] = []
         if res.timed_out:
             notes.append(t("sh_timed_out", secs=self._term().timeout))
         if res.killed:
@@ -347,7 +365,7 @@ class TerminalMixin(RouterContext):
         except TelegramError:
             self._send_msg(chat_id, text, reply_markup=self._sh_kb_session())
         if send_file:
-            content = f"$ {cmd}\n\n{out}\n\n[rc={res.rc}]\n".encode("utf-8")
+            content = f"$ {cmd}\n\n{out}\n\n[rc={res.rc}]\n".encode()
             res_doc = self._tg.send_document(chat_id=chat_id, filename="qbot_terminal.txt", content=content,
                                              caption=escape_html(f"$ {cmd[:150]}"))
             if isinstance(res_doc, dict) and res_doc.get("message_id"):

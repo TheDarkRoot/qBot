@@ -1,13 +1,13 @@
-"""Magnet baglantisi olusturma yardimcilari (v2.14.0)."""
+"""Helpers for building magnet links (v2.14.0)."""
 
 from __future__ import annotations
 
 import re
 import urllib.parse
-from typing import Iterable
+from collections.abc import Iterable
 
 _HASH_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-COPY_TEXT_LIMIT = 256  # Telegram copy_text dugmesi siniri
+COPY_TEXT_LIMIT = 256  # limit of Telegram's copy_text button
 
 
 def build_magnet(info_hash: str, name: str = "", trackers: Iterable[str] = ()) -> str:
@@ -27,7 +27,7 @@ def build_magnet(info_hash: str, name: str = "", trackers: Iterable[str] = ()) -
 
 
 def short_magnet(info_hash: str, name: str = "", limit: int = COPY_TEXT_LIMIT) -> str:
-    """Telegram 'kopyala' dugmesine sigan kisa magnet (hash + kisaltilmis ad)."""
+    """Short magnet (hash + shortened name) that fits Telegram's 'copy' button."""
     base = build_magnet(info_hash)
     if not name:
         return base

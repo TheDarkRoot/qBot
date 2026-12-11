@@ -1,23 +1,23 @@
 #!/bin/sh
 # =============================================================================
-# qBot guvenli guncelleyici (git kurulumlari icin)
+# qBot safe updater (for git installs)
 #
-#   sh qbot_update.sh update   <tag> <kurulum_dizini>
-#   sh qbot_update.sh rollback -     <kurulum_dizini>
+#   sh qbot_update.sh update   <tag> <install_dir>
+#   sh qbot_update.sh rollback -     <install_dir>
 #
-# update  : origin'den tag'leri ceker, YALNIZCA verilen tag'e (orn. v2.7.0)
-#           gecer. Once gecici dizinde import + locale testi yapar; test
-#           gecmezse hicbir dosyaya dokunmaz. Yeniden baslatmadan sonra bot
-#           hazir isaretini (.qbot_ready) yazmazsa ve surec olmusse otomatik
-#           olarak onceki commit'e geri doner.
-# rollback: .update_prev icindeki commit'e (bir onceki surume) doner.
+# update  : fetches the tags from origin and switches ONLY to the given tag
+#           (e.g. v2.7.0). It first runs an import + locale test in a temporary
+#           directory; if that fails, no file is touched. If after the restart
+#           the bot does not write its ready marker (.qbot_ready) and the
+#           process died, it automatically rolls back to the previous commit.
+# rollback: returns to the commit in .update_prev (the previous version).
 #
-# Sonuc, botun okumasi icin <dizin>/.update_result.json dosyasina yazilir.
-# Ayrintili kayit: <dizin>/logs/update.log
+# The result is written to <dir>/.update_result.json for the bot to read.
+# Detailed log: <dir>/logs/update.log
 # =============================================================================
 set -u
 
-# Calisan betik git checkout sirasinda degisebilir; /tmp'deki kopyadan calis.
+# The running script may change during git checkout; run from a copy in /tmp.
 if [ "${QBOT_UPD_COPY:-0}" != "1" ]; then
     cp "$0" /tmp/qbot_update.run.sh 2>/dev/null || exit 1
     QBOT_UPD_COPY=1 exec sh /tmp/qbot_update.run.sh "$@"
@@ -32,7 +32,7 @@ export SSL_CERT_FILE=/opt/etc/ssl/certs/ca-certificates.crt
 export GIT_TERMINAL_PROMPT=0
 umask 077
 
-# Testlerde QBOT_INIT_SCRIPT ile degistirilebilir; router'da varsayilan kullanilir.
+# Tests override it with QBOT_INIT_SCRIPT; the router uses the default.
 INIT="${QBOT_INIT_SCRIPT:-/opt/etc/init.d/S99qbot}"
 PY=/opt/bin/python3
 [ -x "$PY" ] || PY="$(command -v python3 2>/dev/null || echo python3)"
@@ -48,7 +48,7 @@ echo ""
 echo "===== $(date '+%Y-%m-%d %H:%M:%S') mode=$MODE target=$TARGET ====="
 
 write_result() {
-    # $1=status  $2=mesaj  (JSON icin tirnak, ters bolu ve satir sonlari temizlenir)
+    # $1=status  $2=message  (quotes, backslashes and line breaks are cleaned for JSON)
     _msg="$(printf '%s' "${2:-}" | tr -d '"\\\r' | tr '\n' ' ' | cut -c1-200)"
     printf '{"status": "%s", "error": "%s", "time": %s}\n' "$1" "$_msg" "$(date +%s)" > "$RESULT.tmp" \
         && mv -f "$RESULT.tmp" "$RESULT"
@@ -80,7 +80,7 @@ restart_bot() {
     "$INIT" restart
 }
 
-# 0 = hazir, 1 = surec oldu, 2 = calisiyor ama hazir degil (qBittorrent/Telegram erisilemiyor olabilir)
+# 0 = ready, 1 = process died, 2 = running but not ready (qBittorrent/Telegram may be unreachable)
 wait_ready() {
     i=0
     while [ "$i" -lt 60 ]; do
@@ -102,7 +102,7 @@ checkout_commit() {
     return 0
 }
 
-# ---- Kilit: ayni anda tek guncelleme ----
+# ---- Lock: one update at a time ----
 if ! mkdir "$LOCK" 2>/dev/null; then
     echo "Another update is already running."
     write_result "failed" "Another update is already running"
@@ -130,10 +130,10 @@ update)
 
     NEW="$(git -C "$DIR" rev-parse -q --verify "refs/tags/$TARGET^{commit}")" || fail "Tag not found on remote: $TARGET"
 
-    # ---- Imza dogrulamasi (v2.23.0) ----
-    # Guven kaynagi KURULU (guvenilen) surumdeki deploy/allowed_signers dosyasidir: yeni surume
-    # gecmeden once, mevcut kodla dogrulanir. Anahtar yoksa dogrulama yapilandirilmamis sayilir.
-    # Anahtar kaybedilirse: cihazda "touch $DIR/.allow_unsigned_update" imza hatasini uyariya cevirir.
+    # ---- Signature verification (v2.23.0) ----
+    # The root of trust is deploy/allowed_signers of the INSTALLED (trusted) version: the new version
+    # is verified with the current code before switching. Without a key, verification counts as not configured.
+    # If the key is lost: "touch $DIR/.allow_unsigned_update" on the device turns the signature error into a warning.
     if [ -f "$DIR/core/release_verify.py" ]; then
         SIGMSG="$(cd "$DIR" && "$PY" -B -m core.release_verify "$DIR" "$TARGET" "$DIR/deploy/allowed_signers" 2>&1)"
         SIGRC=$?
@@ -150,7 +150,7 @@ update)
             ;;
         esac
     fi
-    # Surum dusurme korumasi (botta da var; burada ikinci savunma hatti)
+    # Downgrade protection (the bot has it too; this is the second line of defence)
     CURVER="$(sed -n 's/^APP_VERSION = "\([0-9.]*\)".*/\1/p' "$DIR/main.py" | head -n 1)"
     if [ -n "$CURVER" ] && ! "$PY" -c "import sys; p = lambda v: tuple(int(x) for x in v.lstrip('vV').split('.')); sys.exit(0 if p(sys.argv[1]) >= p(sys.argv[2]) else 1)" "$TARGET" "$CURVER"; then
         fail "Downgrade blocked: $TARGET is older than installed v$CURVER"
@@ -158,7 +158,7 @@ update)
     echo "Current: $CUR (v${CURVER:-?})"
     echo "Target : $NEW ($TARGET)"
 
-    # ---- On test: yeni surumu gecici dizinde dene, kurulu dosyalara dokunma ----
+    # ---- Pre-flight: try the new version in a temporary directory, do not touch the installed files ----
     TMP="$(mktemp -d /tmp/qbot_new.XXXXXX)" || fail "mktemp failed"
     git -C "$DIR" archive "$NEW" | tar -x -C "$TMP" || fail "git archive/tar failed"
     (cd "$TMP" && "$PY" -B -c "import main" ) || fail "Import test failed for $TARGET (see logs/update.log)"
@@ -167,7 +167,7 @@ update)
     [ -f "$TMP/deploy/S99qbot" ] || fail "deploy/S99qbot missing in $TARGET"
     echo "Pre-flight test passed."
 
-    # ---- Uygula ----
+    # ---- Apply ----
     OLD_PREV=""
     [ -f "$PREV_FILE" ] && OLD_PREV="$(tr -d ' \r\n' < "$PREV_FILE")"
     echo "$CUR" > "$PREV_FILE"
@@ -188,7 +188,7 @@ update)
 
     echo "The new version failed to start; rolling back to commit $CUR..."
     checkout_commit "$CUR" || { echo "CRITICAL: rollback checkout failed"; exit 1; }
-    # "Onceki surum" kaydini guncelleme oncesindeki haline getir.
+    # Restore the "previous version" record to what it was before the update.
     if [ -n "$OLD_PREV" ]; then echo "$OLD_PREV" > "$PREV_FILE"; else rm -f "$PREV_FILE"; fi
     write_result "rolled_back" "New version $TARGET failed to start"
     restart_bot

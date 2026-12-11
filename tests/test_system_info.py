@@ -1,7 +1,7 @@
-"""monitor/system_info: /proc ve /sys ayristirma, disk bulma ve S.M.A.R.T. JSON okuma.
+"""monitor/system_info: /proc and /sys parsing, disk discovery and S.M.A.R.T. JSON reading.
 
-Modulun okudugu /proc, /sys ve /dev yollari gecici bir "sahte kok" klasore yonlendirilir; boylece
-Keenetic benzeri bir cihaz (USB disk, zRAM, termal sensor, qBittorrent sureci) tamamen taklit edilir.
+The /proc, /sys and /dev paths the module reads are redirected to a temporary "fake root" folder, so a
+Keenetic-like device (USB disk, zRAM, thermal sensor, qBittorrent process) is fully simulated.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ def _w(root: Path, rel: str, text: str) -> Path:
 
 
 class FakeRoot:
-    """/proc, /sys ve /dev yollarini sahte koke yonlendiren Path yerine gecen fabrika."""
+    """Factory replacing Path that redirects /proc, /sys and /dev to the fake root."""
 
     PREFIXES = ("/proc", "/sys", "/dev")
 
@@ -45,7 +45,7 @@ class FakeRoot:
 
 def _build_root() -> tuple:
     root = tmpdir()
-    data = tmpdir()  # gercek dizinler: bagli disklerin yerine gecer
+    data = tmpdir()  # real directories: they stand in for mounted disks
     usb = data / "usbdisk"
     usb.mkdir()
     opt = data / "opt"
@@ -63,18 +63,18 @@ def _build_root() -> tuple:
         "proc /proc proc rw 0 0",
         "short",
     ]) + "\n")
-    # qBittorrent sureci
+    # qBittorrent process
     _w(root, "/proc/321/comm", "qbittorrent-nox\n")
     _w(root, "/proc/321/status", "Name:\tqbittorrent-nox\nVmRSS:\t   81920 kB\n")
     _w(root, "/proc/322/comm", "sh\n")
     _w(root, "/proc/322/cmdline", "sh\x00-c\x00sleep")
     _w(root, "/proc/self_not_digit/comm", "x")
-    # termal sensorler
+    # thermal sensors
     _w(root, "/sys/class/thermal/thermal_zone0/temp", "47500\n")
     _w(root, "/sys/class/thermal/thermal_zone0/type", "cpu-thermal\n")
     _w(root, "/sys/class/thermal/thermal_zone1/temp", "garbage\n")
     _w(root, "/sys/class/thermal/cooling_device0/temp", "1\n")
-    # USB disk: /sys/block/sda -> device -> ... -> USB aygiti (idVendor)
+    # USB disk: /sys/block/sda -> device -> ... -> USB device (idVendor)
     usbdev = root / "sys/devices/usb1/1-1"
     _w(root, "/sys/devices/usb1/1-1/idVendor", "152d\n")
     _w(root, "/sys/devices/usb1/1-1/idProduct", "0578\n")
@@ -90,7 +90,7 @@ def _build_root() -> tuple:
     _w(root, "/sys/block/sda/removable", "0\n")
     _w(root, "/sys/block/sda/queue/rotational", "1\n")
     os.symlink(scsi, blk / "device")
-    # USB bellek (SMART yok)
+    # USB stick (no SMART)
     _w(root, "/sys/block/sdb/size", str(16 * GB // 512) + "\n")
     _w(root, "/sys/block/sdb/removable", "1\n")
     (root / "sys/block/loop0").mkdir(parents=True)
@@ -152,7 +152,7 @@ class SystemInfoTests(unittest.TestCase):
         self.assertEqual(SI._read_uptime_and_load(), {"uptime_sec": 93784, "load": "0.52 / 0.48 / 0.40"})
         self.assertEqual(SI._read_thermal_zones(), [{"name": "cpu-thermal", "temp_c": 47.5}])
         self.assertEqual(SI._read_process_rss("qbittorrent"), 81920 * 1024)
-        self.assertEqual(SI._read_process_rss("sleep"), 0)  # eslesir ama VmRSS yok
+        self.assertEqual(SI._read_process_rss("sleep"), 0)  # matches, but has no VmRSS
         self.assertEqual(SI._read_process_rss("transmission"), 0)
 
     def test_sysfs_block_info(self) -> None:

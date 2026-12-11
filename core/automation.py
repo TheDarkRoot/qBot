@@ -10,17 +10,18 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core import notify_buttons as nb
+from core.formatters import fmt_hours, fmt_num, fmt_pct_sign, format_duration, format_size, is_paused_state
+from core.i18n import Translator
 from core.localize import per_recipient_language, recipients
 from core.release_check import fetch_latest_version, is_newer
 from core.security import safe_command_argv
-from core.formatters import fmt_hours, fmt_num, fmt_pct_sign, format_duration, format_size, is_paused_state
-from core.i18n import Translator
-from core import notify_buttons as nb
 from core.state import StateStore
 from core.traffic import TrafficMeter
 from core.wan_monitor import WanMonitor, fmt_duration, fmt_range
@@ -53,7 +54,7 @@ def _fmt_elapsed(seconds: int) -> str:
     return format_duration(seconds, 2, empty="")
 
 
-def fetch_public_trackers(url: str, max_count: int = 25) -> Tuple[List[str], bool]:
+def fetch_public_trackers(url: str, max_count: int = 25) -> tuple[list[str], bool]:
     """Fetch best public trackers from URL, falling back to built-in list on network failure."""
     cleaned_url = str(url or "").strip()
     if cleaned_url.startswith(("http://", "https://")):
@@ -65,7 +66,7 @@ def fetch_public_trackers(url: str, max_count: int = 25) -> Tuple[List[str], boo
         try:
             with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
                 raw = resp.read().decode("utf-8", errors="ignore")
-            found: List[str] = []
+            found: list[str] = []
             seen = set()
             for line in raw.splitlines():
                 t = line.strip()
@@ -81,9 +82,9 @@ def fetch_public_trackers(url: str, max_count: int = 25) -> Tuple[List[str], boo
     return list(_FALLBACK_TRACKERS[:max_count]), True
 
 
-def read_live_memory_stats() -> Dict[str, Any]:
+def read_live_memory_stats() -> dict[str, Any]:
     """Zero-subprocess /proc reader for RAM, Swap, and qBittorrent RSS (MB & %)."""
-    stats: Dict[str, Any] = {
+    stats: dict[str, Any] = {
         "ram_total_mb": 0.0,
         "ram_used_mb": 0.0,
         "ram_pct": 0.0,
@@ -94,7 +95,7 @@ def read_live_memory_stats() -> Dict[str, Any]:
     }
     meminfo = Path("/proc/meminfo")
     if meminfo.is_file():
-        vals: Dict[str, int] = {}
+        vals: dict[str, int] = {}
         try:
             for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
                 if ":" not in line:
@@ -160,17 +161,17 @@ class AutomationService:
         translator: Translator,
         notify_chat_ids: Iterable[int],
         stop_event: threading.Event,
-        state: Optional[StateStore] = None,
-        oom_cfg: Optional[Dict[str, Any]] = None,
-        digest_cfg: Optional[Dict[str, Any]] = None,
-        quiet_cfg: Optional[Dict[str, Any]] = None,
-        auto_tasks_cfg: Optional[Dict[str, Any]] = None,
-        disk_guard_cfg: Optional[Dict[str, Any]] = None,
-        traffic_cfg: Optional[Dict[str, Any]] = None,
-        wan_monitor_cfg: Optional[Dict[str, Any]] = None,
+        state: StateStore | None = None,
+        oom_cfg: dict[str, Any] | None = None,
+        digest_cfg: dict[str, Any] | None = None,
+        quiet_cfg: dict[str, Any] | None = None,
+        auto_tasks_cfg: dict[str, Any] | None = None,
+        disk_guard_cfg: dict[str, Any] | None = None,
+        traffic_cfg: dict[str, Any] | None = None,
+        wan_monitor_cfg: dict[str, Any] | None = None,
         watchdog_restart_cmd: str = "",
-        disk_paths: Optional[List[str]] = None,
-        smart_devices: Optional[List[str]] = None,
+        disk_paths: list[str] | None = None,
+        smart_devices: list[str] | None = None,
         default_save_path: str = "",
         app_version: str = "",
         github_repo: str = "",
@@ -187,7 +188,7 @@ class AutomationService:
         self._logger = logging.getLogger("qbot.automation")
 
         oc = oom_cfg or {}
-        self._oom: Dict[str, Any] = {
+        self._oom: dict[str, Any] = {
             "enabled": bool(oc.get("enabled", False)),
             "check_interval": max(15, int(oc.get("check_interval", 60))),
             "qbt_rss_limit_mb": max(0, int(oc.get("qbt_rss_limit_mb", 90))),
@@ -201,7 +202,7 @@ class AutomationService:
 
         dc = digest_cfg or {}
         freq = str(dc.get("frequency") or "weekly").strip().lower()
-        self._digest: Dict[str, Any] = {
+        self._digest: dict[str, Any] = {
             "enabled": bool(dc.get("enabled", False)),
             "frequency": freq if freq in ("daily", "weekly") else "weekly",
             "weekday": max(0, min(6, int(dc.get("weekday", 6)))),
@@ -209,7 +210,7 @@ class AutomationService:
         }
 
         qc = quiet_cfg or {}
-        self._quiet: Dict[str, Any] = {
+        self._quiet: dict[str, Any] = {
             "enabled": bool(qc.get("enabled", False)),
             "start": self._normalize_hhmm(str(qc.get("start") or "00:00"), "00:00"),
             "end": self._normalize_hhmm(str(qc.get("end") or "08:00"), "08:00"),
@@ -217,7 +218,7 @@ class AutomationService:
 
         atc = auto_tasks_cfg or {}
         ofreq = str(atc.get("opkg_frequency") or "weekly").strip().lower()
-        self._auto_tasks: Dict[str, Any] = {
+        self._auto_tasks: dict[str, Any] = {
             "opkg_enabled": bool(atc.get("opkg_enabled", False)),
             "opkg_frequency": ofreq if ofreq in ("daily", "weekly") else "weekly",
             "opkg_weekday": max(0, min(6, int(atc.get("opkg_weekday", 6)))),
@@ -232,14 +233,14 @@ class AutomationService:
         }
 
         dgc = disk_guard_cfg or {}
-        self._disk_guard: Dict[str, Any] = {
+        self._disk_guard: dict[str, Any] = {
             "enabled": bool(dgc.get("enabled", False)),
             "min_free_gb": self._clamp_gb(dgc.get("min_free_gb", 5), 0.5, 5.0),
             "resume_margin_gb": self._clamp_gb(dgc.get("resume_margin_gb", 2), 0.0, 2.0),
             "check_interval": max(30, int(dgc.get("check_interval", 120) or 120)),
             "path": str(dgc.get("path") or "").strip(),
         }
-        self._last_disk_check = float("-inf")  # ilk kontrol hemen yapilsin
+        self._last_disk_check = float("-inf")  # first check right away
 
         self.traffic = TrafficMeter(state, qbt, enabled=bool((traffic_cfg or {}).get("enabled", False)))
         self.wan = WanMonitor(state, wan_monitor_cfg)
@@ -282,13 +283,13 @@ class AutomationService:
         if self._thread.is_alive():
             self._thread.join(timeout=timeout)
 
-    # ---- Sessiz Saatler (Quiet Hours) ----
+    # ---- Quiet hours ----
 
-    def get_quiet_config(self) -> Dict[str, Any]:
+    def get_quiet_config(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._quiet)
 
-    def update_quiet_config(self, **kwargs: Any) -> Dict[str, Any]:
+    def update_quiet_config(self, **kwargs: Any) -> dict[str, Any]:
         with self._lock:
             if "enabled" in kwargs:
                 self._quiet["enabled"] = bool(kwargs["enabled"])
@@ -298,7 +299,7 @@ class AutomationService:
                 self._quiet["end"] = self._normalize_hhmm(str(kwargs["end"]), self._quiet["end"])
             return dict(self._quiet)
 
-    def is_quiet_now(self, now_dt: Optional[datetime] = None) -> bool:
+    def is_quiet_now(self, now_dt: datetime | None = None) -> bool:
         cfg = self.get_quiet_config()
         if not cfg["enabled"]:
             return False
@@ -314,13 +315,13 @@ class AutomationService:
             return start_m <= cur_m < end_m
         return cur_m >= start_m or cur_m < end_m
 
-    # ---- OOM, Digest ve Auto-Tasks Yapilandirmalari ----
+    # ---- OOM, digest and auto-task settings ----
 
-    def get_oom_config(self) -> Dict[str, Any]:
+    def get_oom_config(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._oom)
 
-    def update_oom_config(self, **kwargs: Any) -> Dict[str, Any]:
+    def update_oom_config(self, **kwargs: Any) -> dict[str, Any]:
         with self._lock:
             for k, v in kwargs.items():
                 if k not in self._oom:
@@ -337,11 +338,11 @@ class AutomationService:
                     self._oom[k] = max(15, int(v))
             return dict(self._oom)
 
-    def get_digest_config(self) -> Dict[str, Any]:
+    def get_digest_config(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._digest)
 
-    def update_digest_config(self, **kwargs: Any) -> Dict[str, Any]:
+    def update_digest_config(self, **kwargs: Any) -> dict[str, Any]:
         with self._lock:
             if "enabled" in kwargs:
                 self._digest["enabled"] = bool(kwargs["enabled"])
@@ -353,11 +354,11 @@ class AutomationService:
                 self._digest["time"] = self._normalize_hhmm(str(kwargs["time"]), self._digest["time"])
             return dict(self._digest)
 
-    def get_auto_tasks_config(self) -> Dict[str, Any]:
+    def get_auto_tasks_config(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._auto_tasks)
 
-    def update_auto_tasks_config(self, **kwargs: Any) -> Dict[str, Any]:
+    def update_auto_tasks_config(self, **kwargs: Any) -> dict[str, Any]:
         with self._lock:
             if "opkg_enabled" in kwargs:
                 self._auto_tasks["opkg_enabled"] = bool(kwargs["opkg_enabled"])
@@ -391,18 +392,18 @@ class AutomationService:
         with self._lock:
             self._default_save_path = str(path or "").strip()
 
-    # ---- Disk Korumasi (dolmadan once otomatik duraklatma) ----
+    # ---- Disk guard (pause automatically before the disk fills up) ----
 
     _DL_STATES = (
         "downloading", "stalledDL", "metaDL", "forcedDL", "queuedDL",
         "checkingDL", "forcedMetaDL", "allocating",
     )
 
-    def get_disk_guard_config(self) -> Dict[str, Any]:
+    def get_disk_guard_config(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._disk_guard)
 
-    def update_disk_guard_config(self, **kwargs: Any) -> Dict[str, Any]:
+    def update_disk_guard_config(self, **kwargs: Any) -> dict[str, Any]:
         with self._lock:
             if "enabled" in kwargs:
                 self._disk_guard["enabled"] = bool(kwargs["enabled"])
@@ -412,14 +413,14 @@ class AutomationService:
                 self._disk_guard["resume_margin_gb"] = self._clamp_gb(kwargs["resume_margin_gb"], 0.0, self._disk_guard["resume_margin_gb"])
             if "path" in kwargs:
                 self._disk_guard["path"] = str(kwargs["path"] or "").strip()
-            self._last_disk_check = float("-inf")  # ilk kontrol hemen yapilsin
+            self._last_disk_check = float("-inf")  # first check right away
             return dict(self._disk_guard)
 
-    def disk_guard_paused_hashes(self) -> List[str]:
+    def disk_guard_paused_hashes(self) -> list[str]:
         raw = self._state.get("disk_guard_paused", []) if self._state is not None else []
         return [str(h) for h in raw if isinstance(h, str)] if isinstance(raw, list) else []
 
-    def _set_disk_guard_paused(self, hashes: List[str]) -> None:
+    def _set_disk_guard_paused(self, hashes: list[str]) -> None:
         if self._state is not None:
             self._state.set("disk_guard_paused", sorted(set(hashes)))
 
@@ -434,7 +435,7 @@ class AutomationService:
                 path = ""
         return path
 
-    def disk_guard_free_bytes(self) -> Tuple[str, Optional[int]]:
+    def disk_guard_free_bytes(self) -> tuple[str, int | None]:
         path = self.resolve_disk_guard_path()
         if not path or not os.path.isdir(path):
             return path, None
@@ -445,14 +446,14 @@ class AutomationService:
 
     @staticmethod
     def _same_device(path_a: str, path_b: str) -> bool:
-        """Torrent kayit yolu izlenen diskle ayni fiziksel aygitta mi? (bilinmiyorsa True)"""
+        """Is the torrent's save path on the same physical device as the watched disk? (True when unknown)"""
         try:
             return os.stat(path_a).st_dev == os.stat(path_b).st_dev
         except OSError:
             return True
 
     def resume_disk_guard_now(self) -> int:
-        """Botun duraklattigi torrentleri devam ettir; devam edenlerin sayisini dondur."""
+        """Resume the torrents the bot paused; return how many were resumed."""
         hashes = self.disk_guard_paused_hashes()
         if not hashes:
             return 0
@@ -539,7 +540,7 @@ class AutomationService:
             critical=False,
         )
 
-    # ---- WAN Kesinti Izleme ----
+    # ---- WAN outage monitoring ----
 
     def _check_wan_monitor_once(self) -> None:
         if not self.wan.due():
@@ -552,7 +553,7 @@ class AutomationService:
         self._send_wan_restored(event, count, total)
 
     @per_recipient_language
-    def _send_wan_restored(self, event: Dict[str, Any], count: int, total: float) -> None:
+    def _send_wan_restored(self, event: dict[str, Any], count: int, total: float) -> None:
         text = self._tr.t(
             "wn_restored_msg",
             range=fmt_range(event["start"], event["end"]),
@@ -571,7 +572,7 @@ class AutomationService:
     def _broadcast(
         self,
         text: str,
-        reply_markup: Optional[Dict[str, Any]] = None,
+        reply_markup: dict[str, Any] | None = None,
         critical: bool = False,
     ) -> None:
         silent = False if critical else self.is_quiet_now()
@@ -586,7 +587,7 @@ class AutomationService:
             except TelegramError as exc:
                 self._logger.warning("Automation send failed to %s: %s", cid, exc)
 
-    # ---- OOM Koruyucu (Her Zaman Kritik / Sesli) ----
+    # ---- OOM guardian (always critical / audible) ----
 
     def _check_oom_once(self) -> None:
         cfg = self.get_oom_config()
@@ -615,8 +616,8 @@ class AutomationService:
             self._auto_restart_qbt(wd_cmd)
 
     @staticmethod
-    def _oom_reasons(stats: Dict[str, Any], cfg: Dict[str, Any]) -> List[str]:
-        reasons: List[str] = []
+    def _oom_reasons(stats: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
+        reasons: list[str] = []
         if cfg["qbt_rss_limit_mb"] > 0 and stats["qbt_rss_mb"] >= cfg["qbt_rss_limit_mb"]:
             reasons.append(f"qBittorrent RSS: {fmt_num(stats['qbt_rss_mb'], 1)} MB ≥ {cfg['qbt_rss_limit_mb']} MB")
         if cfg["ram_warn_percent"] > 0 and stats["ram_pct"] >= cfg["ram_warn_percent"]:
@@ -630,7 +631,7 @@ class AutomationService:
         return reasons
 
     @per_recipient_language
-    def _send_oom_alert(self, stats: Dict[str, Any], cfg: Dict[str, Any], restart_button: bool) -> None:
+    def _send_oom_alert(self, stats: dict[str, Any], cfg: dict[str, Any], restart_button: bool) -> None:
         text = self._tr.t(
             "oom_alert_msg",
             reasons="\n".join(f"• {escape_html(r)}" for r in self._oom_reasons(stats, cfg)),
@@ -638,7 +639,7 @@ class AutomationService:
             ram=f"{stats['ram_used_mb']:.0f} / {stats['ram_total_mb']:.0f} MB ({fmt_pct_sign(stats['ram_pct'], 1)})",
             swap=f"{stats['swap_used_mb']:.0f} / {stats['swap_total_mb']:.0f} MB ({fmt_pct_sign(stats['swap_pct'], 1)})",
         )
-        markup: Optional[Dict[str, Any]] = None
+        markup: dict[str, Any] | None = None
         if restart_button:
             markup = {
                 "inline_keyboard": [
@@ -649,14 +650,14 @@ class AutomationService:
         self._broadcast(text, reply_markup=markup, critical=True)
 
     @per_recipient_language
-    def _send_key_alert(self, key: str, items: List[Any], critical: bool, **params: Any) -> None:
-        """Tek bir ceviri anahtarindan olusan bildirim; parametreler dilden bagimsiz olmali."""
+    def _send_key_alert(self, key: str, items: list[Any], critical: bool, **params: Any) -> None:
+        """A notification built from one translation key; the parameters must not depend on the language."""
         self._broadcast(self._tr.t(key, **params), reply_markup=nb.with_nav(self._tr, items), critical=critical)
 
     def _auto_restart_qbt(self, cmd: str) -> None:
         self._logger.warning("OOM Guardian triggering qBittorrent restart: %s", cmd)
         try:
-            # Yalnizca izinli komut bicimleri calistirilir (core/security.py)
+            # Only allowed command forms are run (core/security.py)
             proc = subprocess.run(
                 safe_command_argv(cmd), capture_output=True, text=True, timeout=30, check=False
             )
@@ -671,14 +672,14 @@ class AutomationService:
         except (OSError, ValueError, subprocess.TimeoutExpired, QBittorrentError) as exc:
             self._send_key_alert("oom_autorestart_fail", [nb.LOGS_QBT, nb.SERVICES], True, error=escape_html(str(exc)[:180]))
 
-    # ---- Gunluk / Haftalik Ozet Raporu (Digest) ----
+    # ---- Daily / weekly summary report (digest) ----
 
     def build_digest_text(self) -> str:
         cfg = self.get_digest_config()
         period_lbl = self._tr.t("digest_freq_daily" if cfg["frequency"] == "daily" else "digest_freq_weekly")
 
-        torrents: List[Dict[str, Any]] = []
-        transfer: Dict[str, Any] = {}
+        torrents: list[dict[str, Any]] = []
+        transfer: dict[str, Any] = {}
         try:
             torrents = self._qbt.get_torrents()
             transfer = self._qbt.get_transfer_info()
@@ -752,7 +753,7 @@ class AutomationService:
             text += "\n" + self._tr.t("digest_traffic_line", dl=format_size(week[0]), ul=format_size(week[1]))
         return text
 
-    def _digest_markup(self) -> Dict[str, Any]:
+    def _digest_markup(self) -> dict[str, Any]:
         items = [nb.STATUS, nb.LIST_ALL] + ([nb.TRAFFIC] if self.traffic.enabled else []) + [nb.SYSINFO]
         return nb.with_nav(self._tr, items)
 
@@ -760,7 +761,7 @@ class AutomationService:
     def _broadcast_digest(self) -> None:
         self._broadcast(self.build_digest_text(), reply_markup=self._digest_markup(), critical=False)
 
-    def send_digest_now(self, chat_id: Optional[int] = None, reset_counter: bool = False) -> bool:
+    def send_digest_now(self, chat_id: int | None = None, reset_counter: bool = False) -> bool:
         if chat_id is not None:
             self._tg.send_message(chat_id, self.build_digest_text(), reply_markup=self._digest_markup())
         else:
@@ -791,7 +792,7 @@ class AutomationService:
             self._state.set("digest_last_sent", today_key)
         self.send_digest_now(chat_id=None, reset_counter=True)
 
-    # ---- Zamanli Otomatik opkg Denetimi ----
+    # ---- Scheduled automatic opkg check ----
 
     def _check_auto_opkg_once(self) -> None:
         cfg = self.get_auto_tasks_config()
@@ -815,7 +816,7 @@ class AutomationService:
 
         res = check_opkg_updates()
         if self._state is not None:
-            # Ana menudeki durum paneli bu sonucu da kullanir
+            # the status panel on the main menu uses this result as well
             self._state.set("opkg_cache", {"supported": bool(res.get("supported")), "ok": bool(res.get("ok")),
                                            "count": len(res.get("packages") or []), "checked_at": time.time()})
         if not res.get("supported") or not res.get("ok"):
@@ -826,7 +827,7 @@ class AutomationService:
         self._send_opkg_notice(pkgs)
 
     @per_recipient_language
-    def _send_opkg_notice(self, pkgs: List[Dict[str, str]]) -> None:
+    def _send_opkg_notice(self, pkgs: list[dict[str, str]]) -> None:
         lines = [self._tr.t("auto_opkg_notify_header", count=len(pkgs)), ""]
         for p in pkgs[:20]:
             lines.append(
@@ -842,10 +843,10 @@ class AutomationService:
         mk = nb.with_nav(self._tr, [nb.OPKG, nb.SERVICES], mk)
         self._broadcast("\n".join(lines), reply_markup=mk, critical=False)
 
-    # ---- Gunluk qBot Surum Denetimi ----
+    # ---- Daily qBot version check ----
 
     def _check_qbot_update_once(self) -> None:
-        """Gunde bir kez GitHub'daki en yeni surume bak; yeni surum icin yalnizca BIR kez bildir."""
+        """Check GitHub's newest release once a day; announce a new version only ONCE."""
         cfg = self.get_auto_tasks_config()
         if not cfg["qbot_update_enabled"] or not self._app_version or not self._github_repo:
             return
@@ -861,7 +862,7 @@ class AutomationService:
         latest, err = fetch_latest_version(self._github_repo, self._app_version)
         prev = self._state.get("update_cache")
         prev_latest = str(prev.get("latest") or "") if isinstance(prev, dict) else ""
-        # Ana menudeki durum paneli bu sonucu da kullanir
+        # the status panel on the main menu uses this result as well
         self._state.set("update_cache", {"latest": latest or prev_latest, "error": err, "checked_at": time.time()})
         if not is_newer(latest, self._app_version) or str(self._state.get("auto_upd_notified") or "") == latest:
             return
@@ -869,7 +870,7 @@ class AutomationService:
         self._send_key_alert("auto_upd_notify", [nb.UPDATE], False,
                              latest=escape_html(str(latest)), current=escape_html(f"v{self._app_version}"))
 
-    # ---- Aylik Otomatik S.M.A.R.T. Kisa Testi ----
+    # ---- Monthly automatic S.M.A.R.T. short test ----
 
     def _run_scheduled_smart_bg(self) -> None:
         try:
@@ -922,7 +923,7 @@ class AutomationService:
                 self._smart_task_running = False
 
     @per_recipient_language
-    def _send_smart_report(self, dev: str, final_snap: Dict[str, Any], start_info: Dict[str, Any],
+    def _send_smart_report(self, dev: str, final_snap: dict[str, Any], start_info: dict[str, Any],
                            started_ts: float, finished_ts: float) -> None:
         hl = final_snap["health"]
         hl_disp = "🟢 PASSED" if hl == "PASSED" else ("🔴 FAILED" if hl == "FAILED" else "⚪ —")
@@ -982,7 +983,7 @@ class AutomationService:
             daemon=True,
         ).start()
 
-    # ---- WAN IP Degisim Takibi ----
+    # ---- WAN IP change tracking ----
 
     def _check_wan_ip_once(self) -> None:
         cfg = self.get_auto_tasks_config()
@@ -1025,6 +1026,6 @@ class AutomationService:
             self._stop_event.wait(20)
         try:
             self.traffic.flush(force=True)
-        except Exception as exc:  # kapanista veri kaybini en aza indir
+        except Exception as exc:  # keep data loss to a minimum on shutdown
             self._logger.warning("Traffic flush on stop failed: %s", exc)
         self._logger.info("Automation service stopped.")

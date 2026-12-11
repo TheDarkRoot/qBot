@@ -1,12 +1,12 @@
-"""WAN trafik olcer (v2.12.0).
+"""WAN traffic meter (v2.12.0).
 
-- /proc/net/dev uzerinden varsayilan rota arayuzunun RX/TX sayaclarini okur
-  (alt surec yok, internete baglanilmaz).
-- 32 bit cekirdeklerde 4 GiB sayac tasmasini, PPPoE yeniden baglanmasi gibi
-  sayac sifirlanmalarindan ayirt eder.
-- qBittorrent oturum sayaclarindan (dl_info_data / up_info_data) torrent payini olcer.
-- Gunluk (62 gun) ve aylik (24 ay) toplamlari state.json'da tutar; USB bellegi
-  yipratmamak icin en fazla 5 dakikada bir yazar.
+- Reads the RX/TX counters of the default-route interface from /proc/net/dev
+  (no subprocess, no Internet access).
+- Tells a 4 GiB counter wrap on 32-bit kernels apart from counter resets
+  such as a PPPoE reconnect.
+- Measures the torrent share from qBittorrent's session counters (dl_info_data / up_info_data).
+- Keeps daily (62 days) and monthly (24 months) totals in state.json; writes at most every
+  5 minutes so the USB stick does not wear out.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import struct
 import threading
 import time
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from api.qbittorrent import QBittorrentError
 from monitor.network_info import _read_proc_net_dev, detect_default_route_interface
@@ -32,11 +32,11 @@ _IS_32BIT = struct.calcsize("P") == 4
 
 
 def counter_delta(prev: int, cur: int, allow_wrap: bool) -> int:
-    """Iki sayac okumasi arasindaki artis.
+    """Increase between two counter readings.
 
-    cur < prev ise: 32 bit tasma olasiysa ve onceki deger 4 GiB sinirina yakinsa
-    tasma kabul edilir; aksi halde sayac sifirlanmistir (yeniden baglanma/yeniden
-    baslatma) ve artis 'cur' kadardir.
+    If cur < prev: when a 32-bit wrap is possible and the previous value was close to the 4 GiB
+    limit, it is treated as a wrap; otherwise the counter was reset (reconnect/reboot) and the
+    increase is 'cur'.
     """
     if cur >= prev:
         return cur - prev
@@ -53,7 +53,7 @@ class TrafficMeter:
         self._logger = logging.getLogger("qbot.traffic")
         self._enabled = bool(enabled)
         raw = state.get(_STATE_KEY) if state is not None else None
-        self._data: Dict[str, Any] = copy.deepcopy(raw) if isinstance(raw, dict) else {}
+        self._data: dict[str, Any] = copy.deepcopy(raw) if isinstance(raw, dict) else {}
         self._data.setdefault("days", {})
         self._data.setdefault("months", {})
         self._data.setdefault("last", {})
@@ -70,7 +70,7 @@ class TrafficMeter:
     def set_enabled(self, value: bool) -> None:
         with self._lock:
             self._enabled = bool(value)
-            # Yeniden acildiginda kapali kalinan sureyi saymamak icin taban sifirlanir.
+            # Reset the baseline so the time spent switched off is not counted after re-enabling.
             self._data["last"] = {}
             self._dirty = True
         self.flush(force=True)
@@ -83,7 +83,7 @@ class TrafficMeter:
 
     # ---- olcum ----
 
-    def _add(self, day_key: str, month_key: str, values: Tuple[int, int, int, int]) -> None:
+    def _add(self, day_key: str, month_key: str, values: tuple[int, int, int, int]) -> None:
         for bucket, key in (("days", day_key), ("months", month_key)):
             cur = self._data[bucket].get(key) or [0, 0, 0, 0]
             self._data[bucket][key] = [int(a) + int(b) for a, b in zip(cur, values, strict=True)]
@@ -96,7 +96,7 @@ class TrafficMeter:
         for k in months[:-_KEEP_MONTHS]:
             self._data["months"].pop(k, None)
 
-    def sample(self, now: Optional[datetime] = None) -> None:
+    def sample(self, now: datetime | None = None) -> None:
         if not self.enabled:
             return
         iface = detect_default_route_interface()
@@ -144,7 +144,7 @@ class TrafficMeter:
 
     # ---- ozet ----
 
-    def _sum_days(self, start: date, end: date) -> List[int]:
+    def _sum_days(self, start: date, end: date) -> list[int]:
         total = [0, 0, 0, 0]
         cur = start
         while cur <= end:
@@ -154,7 +154,7 @@ class TrafficMeter:
             cur += timedelta(days=1)
         return total
 
-    def summary(self, today: Optional[date] = None) -> Dict[str, Any]:
+    def summary(self, today: date | None = None) -> dict[str, Any]:
         d = today or date.today()
         first_this = d.replace(day=1)
         prev_month_last = first_this - timedelta(days=1)

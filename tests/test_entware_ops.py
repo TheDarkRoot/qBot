@@ -1,7 +1,7 @@
-"""monitor/entware_ops: init.d servisleri, opkg ve S.M.A.R.T. islemleri.
+"""monitor/entware_ops: init.d services, opkg and S.M.A.R.T. actions.
 
-Gercek komutlar yerine gecici klasorde sahte calistirilabilir betikler (opkg, smartctl, hdparm,
-init.d) olusturulur; boylece ciktilarin ayristirilmasi gercek alt surec cagrilariyla sinanir.
+Fake executable scripts (opkg, smartctl, hdparm, init.d) are created in a temporary folder instead
+of the real commands, so output parsing is tested with real subprocess calls.
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ esac
         self.assertEqual(res["packages"], [{"name": "python3", "old": "3.11.1-1", "new": "3.11.2-1"},
                                            {"name": "curl", "old": "8.0-1", "new": "8.1-1"}])
         up = E.run_opkg_upgrade()
-        self.assertTrue(up["ok"])  # cikis kodu hatali ama paket yukseldi
+        self.assertTrue(up["ok"])  # non-zero exit code, but the package was upgraded
         self.assertEqual(up["upgraded"], [{"name": "python3", "old": "3.11.1-1", "new": "3.11.2-1"}])
         self.assertEqual([p["name"] for p in up["remaining"]], ["curl"])
         self.assertIn("Collected errors", up["error"])

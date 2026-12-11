@@ -1,21 +1,21 @@
-"""Imzali surum dogrulamasi (v2.23.0) - yalnizca Python standart kutuphanesi.
+"""Signed release verification (v2.23.0) - Python standard library only.
 
-Git'in SSH imzali etiketlerini (``git tag -s`` + ``gpg.format=ssh``, Ed25519) dogrular:
+Verifies Git's SSH-signed tags (``git tag -s`` + ``gpg.format=ssh``, Ed25519):
 
-1. ``git cat-file tag <etiket>`` ile etiket nesnesi okunur; sondaki
-   ``-----BEGIN SSH SIGNATURE-----`` blogu imza, oncesi imzalanan veridir.
-2. SSHSIG blogu (OpenSSH PROTOCOL.sshsig) cozulur: ad alani ``git`` olmali, imzalayan anahtar
-   ``deploy/allowed_signers`` dosyasindaki anahtarlardan biri olmali.
-3. Ed25519 imzasi RFC 8032'deki referans algoritmayla dogrulanir.
-4. Etiket nesnesindeki ``tag`` adi istenen etiketle, ``object`` ise etiketin isaret ettigi
-   commit ile ayni olmali (eski imzali bir etiketin baska adla sunulmasi engellenir).
+1. The tag object is read with ``git cat-file tag <tag>``; the trailing
+   ``-----BEGIN SSH SIGNATURE-----`` block is the signature, everything before it the signed data.
+2. The SSHSIG block (OpenSSH PROTOCOL.sshsig) is decoded: the namespace must be ``git`` and the
+   signing key must be one of the keys in ``deploy/allowed_signers``.
+3. The Ed25519 signature is checked with the reference algorithm from RFC 8032.
+4. The ``tag`` name inside the tag object must equal the requested tag, and ``object`` the commit the
+   tag points to (an old signed tag cannot be presented under another name).
 
-Guven kaynagi, KURULU (guvenilen) surumdeki ``deploy/allowed_signers`` dosyasidir; guncelleyici
-yeni surume gecmeden once bu dosyayla dogrular. Anahtar degisimi ancak eski anahtarla imzalanmis
-bir surumle yapilabilir.
+The root of trust is ``deploy/allowed_signers`` of the INSTALLED (trusted) version; the updater checks
+against it before switching to the new version. A key can only be rotated by a release signed with
+the old key.
 
-Komut satiri:  python3 -m core.release_verify <depo_dizini> <etiket> <allowed_signers>
-Cikis kodu: 0 gecerli imza, 1 gecersiz/yanlis anahtar, 2 imzasiz, 3 dogrulama yapilandirilmamis.
+Command line:  python3 -m core.release_verify <repo_dir> <tag> <allowed_signers>
+Exit code: 0 valid signature, 1 invalid/wrong key, 2 unsigned, 3 verification not configured.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ import struct
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 SIG_BEGIN = b"-----BEGIN SSH SIGNATURE-----"
 SIG_END = b"-----END SSH SIGNATURE-----"
@@ -36,11 +35,11 @@ EXIT_OK, EXIT_BAD, EXIT_UNSIGNED, EXIT_NOT_CONFIGURED = 0, 1, 2, 3
 
 
 class VerifyError(Exception):
-    """Imza dogrulanamadi; mesaj kullaniciya gosterilir."""
+    """The signature could not be verified; the message is shown to the user."""
 
 
 # ---------------------------------------------------------------------------
-# Ed25519 dogrulama (RFC 8032, bolum 6'daki referans kod)
+# Ed25519 verification (RFC 8032, the reference code in section 6)
 # ---------------------------------------------------------------------------
 
 _P = 2**255 - 19
@@ -48,7 +47,7 @@ _L = 2**252 + 27742317777372353535851937790883648493
 _D = -121665 * pow(121666, _P - 2, _P) % _P
 _SQRT_M1 = pow(2, (_P - 1) // 4, _P)
 
-Point = Tuple[int, int, int, int]
+Point = tuple[int, int, int, int]
 
 
 def _point_add(a: Point, b: Point) -> Point:
@@ -61,7 +60,7 @@ def _point_add(a: Point, b: Point) -> Point:
 
 
 def _point_mul(s: int, pt: Point) -> Point:
-    q: Point = (0, 1, 1, 0)  # notr eleman
+    q: Point = (0, 1, 1, 0)  # neutral element
     while s > 0:
         if s & 1:
             q = _point_add(q, pt)
@@ -76,7 +75,7 @@ def _point_equal(a: Point, b: Point) -> bool:
     return (a[1] * b[2] - b[1] * a[2]) % _P == 0
 
 
-def _recover_x(y: int, sign: int) -> Optional[int]:
+def _recover_x(y: int, sign: int) -> int | None:
     if y >= _P:
         return None
     x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P)
@@ -92,7 +91,7 @@ def _recover_x(y: int, sign: int) -> Optional[int]:
     return x
 
 
-def _point_decompress(s: bytes) -> Optional[Point]:
+def _point_decompress(s: bytes) -> Point | None:
     if len(s) != 32:
         return None
     y = int.from_bytes(s, "little")
@@ -105,7 +104,7 @@ def _point_decompress(s: bytes) -> Optional[Point]:
 
 
 _GY = 4 * pow(5, _P - 2, _P) % _P
-_GX = _recover_x(_GY, 0) or 0  # sabit taban noktasi (her zaman var); modul yuklenirken bir kez
+_GX = _recover_x(_GY, 0) or 0  # fixed base point (always present); computed once when the module loads
 _G: Point = (_GX, _GY, 1, _GX * _GY % _P)
 
 
@@ -124,10 +123,11 @@ def ed25519_verify(public: bytes, msg: bytes, signature: bytes) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# SSH bicimleri
+# SSH formats
 # ---------------------------------------------------------------------------
 
-def _read_string(buf: bytes, pos: int) -> Tuple[bytes, int]:
+
+def _read_string(buf: bytes, pos: int) -> tuple[bytes, int]:
     if pos + 4 > len(buf):
         raise VerifyError("truncated SSH data")
     (n,) = struct.unpack(">I", buf[pos:pos + 4])
@@ -152,13 +152,13 @@ def _ed25519_from_blob(blob: bytes) -> bytes:
 
 
 def fingerprint(blob: bytes) -> str:
-    """ssh-keygen -l ile ayni bicim: SHA256:<base64, dolgusuz>."""
+    """Same format as ssh-keygen -l: SHA256:<base64 without padding>."""
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
 
 
-def load_allowed_signers(path: Path) -> List[bytes]:
-    """allowed_signers dosyasindaki ssh-ed25519 anahtar bloklari (ad alani git'e izin verenler)."""
-    keys: List[bytes] = []
+def load_allowed_signers(path: Path) -> list[bytes]:
+    """ssh-ed25519 key blobs in allowed_signers (entries that allow the git namespace)."""
+    keys: list[bytes] = []
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -183,16 +183,16 @@ def load_allowed_signers(path: Path) -> List[bytes]:
     return keys
 
 
-def split_signed_tag(raw: bytes) -> Tuple[bytes, Optional[bytes]]:
-    """Etiket nesnesini (imzalanan veri, zirhli imza) olarak ayirir."""
+def split_signed_tag(raw: bytes) -> tuple[bytes, bytes | None]:
+    """Split a tag object into (signed data, armored signature)."""
     idx = raw.rfind(SIG_BEGIN)
     if idx < 0:
         return raw, None
     return raw[:idx], raw[idx:]
 
 
-def parse_sshsig(armored: bytes) -> Tuple[bytes, bytes, bytes, bytes]:
-    """(imzalayan anahtar blogu, ad alani, ozet algoritmasi, ed25519 imzasi)."""
+def parse_sshsig(armored: bytes) -> tuple[bytes, bytes, bytes, bytes]:
+    """(signing key blob, namespace, hash algorithm, ed25519 signature)."""
     body = armored.strip()
     if not body.startswith(SIG_BEGIN) or SIG_END not in body:
         raise VerifyError("signature block is not an SSH signature")
@@ -218,12 +218,12 @@ def parse_sshsig(armored: bytes) -> Tuple[bytes, bytes, bytes, bytes]:
     return pubkey, namespace, hash_alg, sig
 
 
-def verify_tag_object(raw: bytes, allowed: List[bytes], expected_tag: str = "", expected_object: str = "") -> str:
-    """Gecerliyse imzalayan anahtarin parmak izini dondurur; degilse VerifyError."""
+def verify_tag_object(raw: bytes, allowed: list[bytes], expected_tag: str = "", expected_object: str = "") -> str:
+    """Return the signing key's fingerprint when valid; VerifyError otherwise."""
     payload, armored = split_signed_tag(raw)
     if armored is None:
         raise VerifyError("tag is not signed")
-    headers: Dict[bytes, str] = {}
+    headers: dict[bytes, str] = {}
     for line in payload.split(b"\n\n", 1)[0].split(b"\n"):
         key, _, val = line.partition(b" ")
         headers.setdefault(key, val.decode("utf-8", "replace"))
@@ -255,7 +255,7 @@ def _git(repo: str, *args: str) -> bytes:
     return proc.stdout
 
 
-def verify_repo_tag(repo: str, tag: str, signers_file: Path) -> Tuple[int, str]:
+def verify_repo_tag(repo: str, tag: str, signers_file: Path) -> tuple[int, str]:
     allowed = load_allowed_signers(signers_file)
     if not allowed:
         return EXIT_NOT_CONFIGURED, "release signing is not configured (no key in deploy/allowed_signers)"
@@ -271,7 +271,7 @@ def verify_repo_tag(repo: str, tag: str, signers_file: Path) -> Tuple[int, str]:
     return EXIT_OK, f"{tag} signed by {fp}"
 
 
-def main(argv: List[str]) -> int:
+def main(argv: list[str]) -> int:
     if len(argv) != 4:
         print("usage: python3 -m core.release_verify <repo> <tag> <allowed_signers>")
         return 64

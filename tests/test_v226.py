@@ -1,5 +1,5 @@
-"""v2.26.0: komut kaydi, kisiye ozel dil, yerellestirilmis bicimler, Telegram dayanikliligi,
-.torrent ayristirici saglamligi, kurulum dili ve metin denetimleri."""
+"""v2.26.0: command registry, personal language, localized formats, Telegram resilience,
+.torrent parser robustness, installer language and text checks."""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ class UserLanguageTests(unittest.TestCase):
         s._tr.set_user_language(2, "en")
         s.notify()
         self.assertEqual(sorted(s.sent), [(1, "Geri"), (2, "Back"), (3, "Geri")])
-        self.assertEqual(s.runs, 2)  # iki dil grubu: tr (1, 3) ve en (2)
+        self.assertEqual(s.runs, 2)  # two language groups: tr (1, 3) and en (2)
 
     def test_language_choice_is_personal_for_users(self):
         from tests.test_router_crawl import RouterCrawlTests
@@ -156,7 +156,7 @@ class UserLanguageTests(unittest.TestCase):
                   "message": {"message_id": 5, "chat": {"id": 8, "type": "private"}}}
             r.handle_update({"callback_query": cb})
             self.assertEqual(r._tr.user_language(8), "de")
-            self.assertEqual(r._tr.default_language, "tr")  # kullanici secimi varsayilani degistirmez
+            self.assertEqual(r._tr.default_language, "tr")  # a user's choice does not change the default
             self.assertEqual(t.state.get("user_languages"), {"8": "de"})
             r.handle_update(t._message("/help", uid=8))
             self.assertIn("Befehle", t.tg.out[-1]["text"])
@@ -165,7 +165,7 @@ class UserLanguageTests(unittest.TestCase):
             cb = {"id": "c", "from": {"id": 7}, "data": "ln:set:en",
                   "message": {"message_id": 5, "chat": {"id": 100, "type": "private"}}}
             r.handle_update({"callback_query": cb})
-            self.assertEqual(r._tr.default_language, "en")  # yonetici secimi varsayilan olur
+            self.assertEqual(r._tr.default_language, "en")  # an admin's choice becomes the default
             self.assertEqual(t.state.get("language"), "en")
         finally:
             t.tearDown()
@@ -266,11 +266,11 @@ class TelegramClientTests(unittest.TestCase):
                 c.send_message(1, "hi")
         with mock.patch.object(c, "_execute_request", side_effect=TelegramNetworkError("down")) as ex:
             with self.assertRaises(TelegramNetworkError):
-                c.send_message(1, "hi")  # gonderim tekrarlanmaz (cift mesaj riski)
+                c.send_message(1, "hi")  # not sent again (risk of a duplicate message)
             self.assertEqual(ex.call_count, 1)
         with mock.patch.object(c, "_execute_request", side_effect=[TelegramNetworkError("down"), {"ok": 1}]) as ex, \
                 mock.patch("telegram.client.time.sleep"):
-            c.edit_message_text(1, 2, "x")  # duzenleme tekrarlanir (ayni sonuc)
+            c.edit_message_text(1, 2, "x")  # the edit is retried (same result)
             self.assertEqual(ex.call_count, 2)
 
     def test_long_messages_are_cut_before_sending(self):
@@ -363,7 +363,7 @@ class SetupLanguageTests(unittest.TestCase):
 
 class LocaleTextTests(unittest.TestCase):
     def test_markup_strings_are_valid_telegram_html(self):
-        """Etiket iceren her metin (mesaj sablonu) Telegram'in HTML kurallarina uyar."""
+        """Every text with tags (message template) follows Telegram's HTML rules."""
         for lang in LANGS:
             data = json.loads((LOCALES / f"{lang}.json").read_text(encoding="utf-8"))
             for key, val in data.items():

@@ -1,4 +1,4 @@
-"""Imzali surum dogrulamasi: Ed25519, SSHSIG, git etiketleri ve guncelleyici entegrasyonu."""
+"""Signed release verification: Ed25519, SSHSIG, git tags and the updater integration."""
 
 import os
 import re
@@ -27,7 +27,7 @@ class Ed25519Tests(unittest.TestCase):
         bad = bytearray(RFC_SIG)
         bad[5] ^= 1
         self.assertFalse(rv.ed25519_verify(RFC_PUBLIC, b"", bytes(bad)))
-        # test imzalayicisi da RFC ile birebir ayni (deterministik) imzayi uretmeli
+        # the test signer must produce exactly the RFC's (deterministic) signature too
         self.assertEqual(st.public_key(RFC_SECRET), RFC_PUBLIC)
         self.assertEqual(st.sign(RFC_SECRET, b""), RFC_SIG)
 
@@ -35,12 +35,12 @@ class Ed25519Tests(unittest.TestCase):
         self.assertFalse(rv.ed25519_verify(b"\x00" * 31, b"", RFC_SIG))
         self.assertFalse(rv.ed25519_verify(RFC_PUBLIC, b"", RFC_SIG[:63]))
         high_s = RFC_SIG[:32] + (int.from_bytes(RFC_SIG[32:], "little") + rv._L).to_bytes(32, "little")
-        self.assertFalse(rv.ed25519_verify(RFC_PUBLIC, b"", high_s))  # degistirilebilirlik korumasi
+        self.assertFalse(rv.ed25519_verify(RFC_PUBLIC, b"", high_s))  # malleability protection
 
     def test_cross_check_with_cryptography(self):
         try:
             from cryptography.hazmat.primitives.asymmetric import ed25519
-        except BaseException as exc:  # bozuk kurulumlarda pyo3 PanicException (BaseException) firlatabilir
+        except BaseException as exc:  # broken installs may raise pyo3 PanicException (a BaseException)
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             self.skipTest(f"cryptography kullanilamiyor: {type(exc).__name__}")
@@ -60,7 +60,7 @@ class AllowedSignersTests(unittest.TestCase):
         f.write_text("\n".join([
             "# yorum",
             st.signer_line(pa),
-            st.signer_line(pb).replace('namespaces="git"', 'namespaces="file"'),  # git'e izin yok
+            st.signer_line(pb).replace('namespaces="git"', 'namespaces="file"'),  # git not allowed
             "dev@x ssh-rsa AAAAB3NzaC1yc2E bad",
             "garbage line",
         ]))
@@ -109,7 +109,7 @@ class TagVerificationTests(unittest.TestCase):
         self.assertIn("unknown key", msg)
         st.make_signed_tag(self.repo, "v2.0.1", KEY_A, self.env, tamper=True)
         self.assertEqual(self.verify("v2.0.1")[0], rv.EXIT_BAD)
-        # eski, gecerli imzali bir etiket nesnesini yeni bir adla sunmak
+        # presenting an old, validly signed tag object under a new name
         sha = st.make_signed_tag(self.repo, "v2.0.2", KEY_A, self.env)
         self.git("update-ref", "refs/tags/v9.9.9", sha)
         code, msg = self.verify("v9.9.9")
@@ -156,5 +156,5 @@ class RealGitSshSigningInterop(unittest.TestCase):
         signers.write_text("t@t namespaces=\"git\" " + (base / "release_key.pub").read_text())
         code, msg = rv.verify_repo_tag(str(repo), "v5.0.0", signers)
         self.assertEqual(code, rv.EXIT_OK, msg)
-        # git'in kendi dogrulamasi da ayni sonucu vermeli
+        # git's own verification must give the same result
         g("-c", f"gpg.ssh.allowedSignersFile={signers}", "tag", "-v", "v5.0.0")

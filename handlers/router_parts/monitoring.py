@@ -1,12 +1,12 @@
-"""Izleme panelleri: otomatik kurtarma, WAN kesinti, trafik ve disk korumasi."""
+"""Monitoring panels: auto recovery, WAN outages, traffic and disk guard."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from api.qbittorrent import QBittorrentError
-from core.config import ConfigError, update_config_values
+from core.config import ConfigError
 from core.formatters import format_size
 from core.wan_monitor import fmt_duration, fmt_range
 from handlers.router_parts.base import RouterContext
@@ -14,13 +14,13 @@ from telegram.client import escape_html
 
 
 class MonitoringMixin(RouterContext):
-    """Izleme panelleri: otomatik kurtarma, WAN kesinti, trafik ve disk korumasi."""
+    """Monitoring panels: auto recovery, WAN outages, traffic and disk guard."""
 
 
-    # ---- Otomatik Kurtarma (v2.14.0) ----
+    # ---- Auto recovery (v2.14.0) ----
 
-    def _render_recover_panel(self, banner: str = "") -> Tuple[str, Dict[str, Any]]:
-        home = {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}
+    def _render_recover_panel(self, banner: str = "") -> tuple[str, dict[str, Any]]:
+        home = self._btn_home()
         n = self._notifier
         if n is None:
             return self._tr.t("api_error", error="notifier unavailable"), {"inline_keyboard": [[home]]}
@@ -44,36 +44,33 @@ class MonitoringMixin(RouterContext):
                 {"text": f"⚠️ {self._tr.t('filter_er')} ({len(errored)})", "callback_data": "ls:er:0"},
             ])
         rows.append([
-            {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:aut"},
-            {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "rc:m"},
+            self._btn_back("cf:c:aut"),
+            self._btn_refresh("rc:m"),
             home,
         ])
         return text, {"inline_keyboard": rows}
 
-    def _handle_recover_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]) -> None:
+    def _handle_recover_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str]) -> None:
         n = self._notifier
         if n is None:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         banner = ""
-        toast: Optional[str] = None
+        toast: str | None = None
         if parts[1] == "tg":
             new_val = not n.recover_enabled
-            n.set_recover_enabled(new_val)
-            if self._config_path is not None:
-                update_config_values(self._config_path, {("auto_recover", "enabled"): new_val})
-            self._cfg.setdefault("auto_recover", {})["enabled"] = new_val
+            self._settings.save({("auto_recover", "enabled"): new_val})
             toast = self._tr.t("on_label" if new_val else "off_label")
         elif parts[1] == "run":
             banner = self._tr.t("rc_run_done", count=n.recover_now())
         text, markup = self._render_recover_panel(banner)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
-    # ---- WAN Kesinti Izleme (v2.13.0) ----
+    # ---- WAN outage monitoring (v2.13.0) ----
 
-    def _render_wan_panel(self, banner: str = "") -> Tuple[str, Dict[str, Any]]:
-        home = {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}
+    def _render_wan_panel(self, banner: str = "") -> tuple[str, dict[str, Any]]:
+        home = self._btn_home()
         if self._automation is None:
             return self._tr.t("api_error", error="automation unavailable"), {"inline_keyboard": [[home]]}
         wan = self._automation.wan
@@ -106,48 +103,45 @@ class MonitoringMixin(RouterContext):
         if hist:
             rows.append([{"text": f"🗑 {self._tr.t('btn_wn_clear')}", "callback_data": "wn:cl"}])
         rows.append([
-            {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "hb:sy"},
-            {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "wn:m"},
+            self._btn_back("hb:sy"),
+            self._btn_refresh("wn:m"),
             home,
         ])
         return text, {"inline_keyboard": rows}
 
-    def _handle_wan_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]) -> None:
+    def _handle_wan_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str]) -> None:
         if self._automation is None:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         wan = self._automation.wan
         sub = parts[1]
         banner = ""
-        toast: Optional[str] = None
+        toast: str | None = None
         if sub == "tg":
             new_val = not wan.enabled
-            wan.set_enabled(new_val)
-            if self._config_path is not None:
-                update_config_values(self._config_path, {("wan_monitor", "enabled"): new_val})
-            self._cfg.setdefault("wan_monitor", {})["enabled"] = new_val
+            self._settings.save({("wan_monitor", "enabled"): new_val})
             toast = self._tr.t("on_label" if new_val else "off_label")
         elif sub == "cl":
             markup = {
                 "inline_keyboard": [
                     [{"text": f"🗑 {self._tr.t('btn_wn_clear_yes')}", "callback_data": "wn:clok"}],
-                    [{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": "wn:m"}],
+                    [self._btn_cancel("wn:m")],
                 ]
             }
             self._update_msg(chat_id, msg_id, self._tr.t("wn_clear_confirm"), reply_markup=markup)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         elif sub == "clok":
             wan.clear_history()
             banner = self._tr.t("wn_clear_done")
         text, markup = self._render_wan_panel(banner)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
-    # ---- Trafik Ozeti (v2.12.0) ----
+    # ---- Traffic summary (v2.12.0) ----
 
-    def _render_traffic_panel(self, banner: str = "") -> Tuple[str, Dict[str, Any]]:
-        home = {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}
+    def _render_traffic_panel(self, banner: str = "") -> tuple[str, dict[str, Any]]:
+        home = self._btn_home()
         if self._automation is None:
             return self._tr.t("api_error", error="automation unavailable"), {"inline_keyboard": [[home]]}
         meter = self._automation.traffic
@@ -184,27 +178,24 @@ class MonitoringMixin(RouterContext):
             [{"text": f"{'🟢' if meter.enabled else '⚪'} {self._tr.t('btn_tf_toggle')}", "callback_data": "tf:tg"}],
             [{"text": f"🗑 {self._tr.t('btn_tf_reset')}", "callback_data": "tf:rs"}],
             [
-                {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "hb:sy"},
-                {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "tf:m"},
+                self._btn_back("hb:sy"),
+                self._btn_refresh("tf:m"),
                 home,
             ],
         ]
         return text, {"inline_keyboard": rows}
 
-    def _handle_traffic_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: List[str]) -> None:
+    def _handle_traffic_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str]) -> None:
         if self._automation is None:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         meter = self._automation.traffic
         sub = parts[1]
         banner = ""
-        toast: Optional[str] = None
+        toast: str | None = None
         if sub == "tg":
             new_val = not meter.enabled
-            meter.set_enabled(new_val)
-            if self._config_path is not None:
-                update_config_values(self._config_path, {("traffic", "enabled"): new_val})
-            self._cfg.setdefault("traffic", {})["enabled"] = new_val
+            self._settings.save({("traffic", "enabled"): new_val})
             if new_val:
                 meter.sample()
             toast = self._tr.t("on_label" if new_val else "off_label")
@@ -212,25 +203,25 @@ class MonitoringMixin(RouterContext):
             markup = {
                 "inline_keyboard": [
                     [{"text": f"🗑 {self._tr.t('btn_tf_reset_yes')}", "callback_data": "tf:rsok"}],
-                    [{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": "tf:m"}],
+                    [self._btn_cancel("tf:m")],
                 ]
             }
             self._update_msg(chat_id, msg_id, self._tr.t("tf_reset_confirm"), reply_markup=markup)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         elif sub == "rsok":
             meter.reset()
             banner = self._tr.t("tf_reset_done")
         text, markup = self._render_traffic_panel(banner)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
-    # ---- Disk Korumasi (v2.10.0) ----
+    # ---- Disk guard (v2.10.0) ----
 
-    def _render_disk_guard_panel(self, banner: str = "") -> Tuple[str, Dict[str, Any]]:
+    def _render_disk_guard_panel(self, banner: str = "") -> tuple[str, dict[str, Any]]:
         auto = self._automation
         if auto is None:
-            return self._tr.t("api_error", error="automation unavailable"), {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"}]]}
+            return self._tr.t("api_error", error="automation unavailable"), {"inline_keyboard": [[self._btn_home()]]}
         cfg = auto.get_disk_guard_config()
         path, free = auto.disk_guard_free_bytes()
         gib = 1024 ** 3
@@ -245,7 +236,7 @@ class MonitoringMixin(RouterContext):
         )
         if banner:
             text = f"{banner}\n\n{text}"
-        rows: List[List[Dict[str, str]]] = [
+        rows: list[list[dict[str, str]]] = [
             [{"text": f"{'🟢' if cfg['enabled'] else '⚪'} {self._tr.t('btn_dg_toggle')}", "callback_data": "dk:tg"}],
             [
                 {"text": f"📉 {self._tr.t('btn_dg_min')}", "callback_data": "dk:in:min"},
@@ -255,29 +246,23 @@ class MonitoringMixin(RouterContext):
         if auto.disk_guard_paused_hashes():
             rows.append([{"text": f"▶️ {self._tr.t('btn_dg_resume')}", "callback_data": "dk:rs"}])
         rows.append([
-            {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": "cf:c:aut"},
-            {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": "dk:m"},
-            {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:home"},
+            self._btn_back("cf:c:aut"),
+            self._btn_refresh("dk:m"),
+            self._btn_home(),
         ])
         return text, {"inline_keyboard": rows}
 
     def _save_disk_guard(self, **kwargs: Any) -> None:
         if self._automation is None:
             return
-        cfg = self._automation.update_disk_guard_config(**kwargs)
-        updates = {("disk_guard", k): cfg[k] for k in kwargs if k in cfg}
-        if self._config_path is not None and updates:
-            update_config_values(self._config_path, updates)
-        sec = self._cfg.setdefault("disk_guard", {})
-        for (_s, k), v in updates.items():
-            sec[k] = v
+        self._settings.save({("disk_guard", k): v for k, v in kwargs.items()})
 
-    def _handle_disk_guard_callback(self, cb_id: str, chat_id: int, msg_id: int, user_id: int, parts: List[str]) -> None:
+    def _handle_disk_guard_callback(self, cb_id: str, chat_id: int, msg_id: int, user_id: int, parts: list[str]) -> None:
         sub = parts[1]
-        toast: Optional[str] = None
+        toast: str | None = None
         banner = ""
         if self._automation is None:
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         if sub == "tg":
             new_val = not self._automation.get_disk_guard_config()["enabled"]
@@ -293,13 +278,13 @@ class MonitoringMixin(RouterContext):
         elif sub == "in" and len(parts) >= 3 and parts[2] in ("min", "mg"):
             field = "dk_min" if parts[2] == "min" else "dk_mg"
             self._arm_input(chat_id, user_id, field, msg_id, {})
-            markup = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": "dk:m"}]]}
+            markup = {"inline_keyboard": [[self._btn_cancel("dk:m")]]}
             self._update_msg(chat_id, msg_id, self._tr.t("dg_prompt_min" if field == "dk_min" else "dg_prompt_margin"), reply_markup=markup)
-            self._tg.answer_callback_query(cb_id)
+            self._ack(cb_id)
             return
         text, markup = self._render_disk_guard_panel(banner)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._tg.answer_callback_query(cb_id, text=toast)
+        self._ack(cb_id, toast)
 
     def _consume_disk_guard_input(self, chat_id: int, user_id: int, field: str, panel_msg_id: int, val: str) -> bool:
         banner = ""
@@ -311,7 +296,7 @@ class MonitoringMixin(RouterContext):
                     raise ValueError
             except ValueError:
                 self._arm_input(chat_id, user_id, field, panel_msg_id, {})
-                markup = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": "dk:m"}]]}
+                markup = {"inline_keyboard": [[self._btn_cancel("dk:m")]]}
                 prompt = self._tr.t("dg_prompt_min" if field == "dk_min" else "dg_prompt_margin")
                 self._update_msg(chat_id, panel_msg_id, f"{self._tr.t('dg_invalid')}\n\n{prompt}", reply_markup=markup)
                 return True
