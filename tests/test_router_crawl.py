@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import socket
 import subprocess
 import threading
@@ -313,6 +314,137 @@ class RouterCrawlTests(unittest.TestCase):
         changing = [c for c in self.qbt.calls if not c.startswith("get_")]
         self.assertEqual(changing, [])
         self.assertEqual(self.bg_errors, [])
+
+
+class FullServicesCrawlTests(RouterCrawlTests):
+    """The same crawl with every background service wired in, as main.py does, and every optional
+    feature switched on, so the panels of the automations, the monitors and the heartbeat are
+    crawled with real data as well. The services' threads never start."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import handlers.router as R
+        from core.automation import AutomationService
+        from core.config import DEFAULT_CONFIG, load_config
+        from core.heartbeat import Heartbeat
+        from core.notifier import CompletionNotifier
+        from core.scheduler import SpeedScheduler
+        from monitor.health_watcher import HealthWatcher
+
+        hb_log = logging.getLogger("qbot.heartbeat")    # the offline test ping logs a warning on purpose
+        self.addCleanup(hb_log.setLevel, hb_log.level)
+        hb_log.setLevel(logging.ERROR)
+        # A computer with an IP is configured: its "wait until it is on / off" loop must not run for real
+        wait = mock.patch("core.computer.ComputerManager.wait_for", lambda *a, **k: None)
+        wait.start()
+        self.patches.append(wait)
+        save = str(self.d / "downloads")
+        cfg_path = self.d / "config.json"
+        on = {
+            "telegram": {"bot_token": "1:a", "admin_ids": [ADMIN], "user_ids": [8], "operator_ids": [9]},
+            "qbittorrent": {"url": "http://127.0.0.1:8080", "password": "pw", "default_save_path": save},
+            "disk_guard": {"enabled": True, "path": save},
+            "disk_forecast": {"enabled": True},
+            "traffic": {"enabled": True},
+            "wan_monitor": {"enabled": True},
+            "heartbeat": {"enabled": True, "url": "https://hc-ping.com/abc"},
+            "auto_backup": {"enabled": False},
+            "category_rules": {"enabled": True, "rules": [{"category": "linux", "move_to": save + "/done", "delete_after_seed": True}]},
+            "auto_recover": {"enabled": True},
+            "oom_guardian": {"enabled": True},
+            "digest": {"enabled": True},
+            "quiet_hours": {"enabled": True},
+            "computers": {"extra": [{"name": "Office", "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.20"}],
+                          "schedules": [{"pc": 0, "action": "wake", "days": "weekdays", "time": "07:30"}]},
+        }
+        cfg_path.write_text(json.dumps(on))
+        cfg, _warnings = load_config(cfg_path)
+        self.assertIn("heartbeat", DEFAULT_CONFIG)
+        stop = threading.Event()
+        tr = self.r._tr
+        auto = AutomationService(qbt=self.qbt, tg=self.tg, translator=tr, notify_chat_ids=[ADMIN], stop_event=stop,
+                                 state=self.state, oom_cfg=cfg["oom_guardian"], digest_cfg=cfg["digest"],
+                                 quiet_cfg=cfg["quiet_hours"], auto_tasks_cfg=cfg["auto_tasks"],
+                                 disk_guard_cfg=cfg["disk_guard"], traffic_cfg=cfg["traffic"],
+                                 wan_monitor_cfg=cfg["wan_monitor"], disk_paths=[save], smart_devices=[],
+                                 default_save_path=save, app_version="2.25.0", github_repo="TheDarkRoot/qBot",
+                                 auto_backup_cfg=cfg["auto_backup"], disk_forecast_cfg=cfg["disk_forecast"],
+                                 config_path=cfg_path)
+        notifier = CompletionNotifier(qbt=self.qbt, tg=self.tg, translator=tr, notify_chat_ids=[ADMIN], stop_event=stop,
+                                      state=self.state, watchdog_cfg=dict(cfg["watchdog"]), smart_rules_cfg=cfg["smart_rules"],
+                                      quiet_check=auto.is_quiet_now, auto_recover_cfg=cfg["auto_recover"],
+                                      category_rules_cfg=cfg["category_rules"])
+        scheduler = SpeedScheduler(qbt=self.qbt, tg=self.tg, translator=tr, notify_chat_ids=[ADMIN], stop_event=stop,
+                                   cfg=cfg["scheduler"])
+        watcher = HealthWatcher(tg=self.tg, translator=tr, notify_chat_ids=[ADMIN], stop_event=stop, cfg=cfg["monitor"])
+        heartbeat = Heartbeat(cfg["heartbeat"], stop, lambda: True, user_agent="qBot/test")
+        self.r._executor.shutdown(wait=False)
+        self.r = R.BotRouter(tg=self.tg, qbt=self.qbt, auth=AuthManager([ADMIN], [8], operator_ids=[9]), translator=tr,
+                             state=self.state, config_path=cfg_path, cfg=cfg, app_version="2.25.0", default_save_path=save,
+                             disk_paths=[save], smart_devices=[], log_file=self.d / "qbot.log", scheduler=scheduler,
+                             watcher=watcher, notifier=notifier, automation=auto, heartbeat=heartbeat,
+                             watchdog_restart_cmd="/opt/etc/init.d/S89qbittorrent restart")
+        from core.security import AuditLog
+        self.r._audit = AuditLog(self.d / "audit.log")
+
+        def run_now(fn, *args):
+            try:
+                fn(*args)
+            except Exception as exc:
+                self.bg_errors.append(f"{getattr(fn, '__name__', fn)}: {type(exc).__name__}: {exc}")
+        self.r._run_bg = run_now
+        self.r._pc_thread = run_now
+        self.r._wait_torrent_state = lambda sh, pred, timeout_sec=2.0: self.r._find_by_short_hash(sh)
+        self.auto = auto
+
+    def test_service_panels_were_crawled(self) -> None:
+        self.r.handle_update(self._message("/settings"))
+        queue = self._buttons(0)
+        seen: set[str] = set()
+        while queue and len(seen) < 2500:
+            data, mid = queue.pop(0)
+            if data in seen:
+                continue
+            seen.add(data)
+            before = len(self.tg.out)
+            self.r._handle_callback({"id": "c", "from": {"id": ADMIN}, "data": data,
+                                     "message": {"message_id": mid, "chat": {"id": 100, "type": "private"}}})
+            queue.extend(self._buttons(before))
+        kinds = {d.split(":")[0] for d in seen}
+        for k in ("rc", "wn", "tf", "dk", "hk", "cg", "ab", "om", "dg", "qh", "ss", "ms", "at"):
+            self.assertIn(k, kinds)
+        self.assertEqual(self.bg_errors, [])
+        texts = "\n".join(m["text"] for m in self.tg.out)
+        self.assertIn("hc-ping.com", texts)            # the heartbeat panel shows the monitor's host only
+        self.assertNotIn("/abc", texts)
+
+    def test_operator_controls_torrents_but_nothing_else(self) -> None:
+        cfg_before = (self.d / "config.json").read_bytes()
+        for text in ("/start", "/menu", "/list", "/settings", "/update", "/pc", "/wake", "/pauseall", "/search ubuntu",
+                     "/speed dl 2", "/backup", "/sysinfo"):
+            self.r.handle_update(self._message(text, uid=9))
+        queue = self._buttons(0)
+        seen: set[str] = set()
+        failures: list[str] = []
+        while queue and len(seen) < 1500:
+            data, mid = queue.pop(0)
+            if data in seen:
+                continue
+            seen.add(data)
+            before = len(self.tg.out)
+            cb = {"id": "c", "from": {"id": 9}, "data": data, "message": {"message_id": mid, "chat": {"id": 100, "type": "private"}}}
+            try:
+                self.r._handle_callback(cb)
+            except Exception as exc:
+                failures.append(f"{data}: {type(exc).__name__}: {exc}")
+                continue
+            queue.extend(self._buttons(before))
+        self.assertEqual(failures + self.bg_errors, [])
+        self.assertEqual((self.d / "config.json").read_bytes(), cfg_before)
+        changing = {c for c in self.qbt.calls if not c.startswith("get_")}
+        self.assertTrue(changing & {"pause_torrents", "resume_torrents", "set_global_download_limit"}, changing)
+        kinds = {d.split(":")[0] for d in seen}
+        self.assertFalse(kinds & {"cf", "sh", "up", "us", "bk", "sv", "op"}, kinds)
 
 
 if __name__ == "__main__":

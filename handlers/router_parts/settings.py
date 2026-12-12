@@ -147,6 +147,10 @@ class SettingsMixin(RouterContext):
                     {"text": f"🌡 {t('settings_btn_monitor')}", "callback_data": "ms:m"},
                     {"text": f"🤖 {t('settings_btn_autotasks')}", "callback_data": "at:m"},
                 ],
+                [
+                    {"text": f"🏷 {t('settings_btn_catrules')}", "callback_data": "cg:m"},
+                    {"text": f"💓 {t('settings_btn_heartbeat')}", "callback_data": "hk:m"},
+                ],
                 nav,
             ]
             return t("settings_cat_aut_msg"), {"inline_keyboard": rows}
@@ -353,7 +357,7 @@ class SettingsMixin(RouterContext):
         return True
 
     # Fields whose answer is a secret: the user's message is deleted from the chat right away.
-    _SENSITIVE_FIELDS = frozenset({"pin", "pinset", "sh_pin", "pass", "user", "url", "wd", "pf:add", "bk:pw", "bk:dec"})
+    _SENSITIVE_FIELDS = frozenset({"pin", "pinset", "sh_pin", "pass", "user", "url", "wd", "pf:add", "bk:pw", "bk:dec", "ab:pw", "hk:url"})
     # Settings-panel text inputs: field -> handler(chat_id, user_id, value) returning the banner (or None).
     _SETTINGS_INPUTS: dict[str, str] = {
         "pass": "_input_qbt_password",
@@ -399,8 +403,8 @@ class SettingsMixin(RouterContext):
             return self._consume_pin_input(chat_id, user_id, field, panel_msg_id, val, meta)
         if field == "sh_pin":
             return self._consume_terminal_pin(chat_id, user_id, panel_msg_id, val)
-        if field in ("pc_name", "pc_mac", "pc_ip", "pc_user"):
-            return self._consume_computer_input(chat_id, user_id, field, panel_msg_id, val)
+        if field in ("pc_name", "pc_mac", "pc_ip", "pc_user", "pc_sched"):
+            return self._consume_computer_input(chat_id, user_id, field, panel_msg_id, val, meta)
         if field in ("dk_min", "dk_mg"):
             return self._consume_disk_guard_input(chat_id, user_id, field, panel_msg_id, val)
         kind = field.split(":", 1)[0] if ":" in field else ""

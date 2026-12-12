@@ -55,8 +55,13 @@ class RouterContext:
     # ---- Shared UI helpers (the same look in every part) ----
 
     def _ack(self, cb_id: str, text: str | None = None, alert: bool = False) -> None:
-        """Answer the button press (stops Telegram's spinner), optionally with a short notice."""
-        self._tg.answer_callback_query(cb_id, text=text, show_alert=alert)
+        """Answer the button press (stops Telegram's spinner), optionally with a short notice.
+
+        An empty cb_id means "already answered": handlers that must wait for qBittorrent answer first
+        (so the spinner stops at once) and pass "" to the helpers that would answer again.
+        """
+        if cb_id:
+            self._tg.answer_callback_query(cb_id, text=text, show_alert=alert)
 
     def _deny(self, cb_id: str) -> None:
         self._ack(cb_id, self._tr.t("admin_only"), alert=True)

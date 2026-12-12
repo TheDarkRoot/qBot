@@ -1,0 +1,12 @@
+# Keeps the SHA-pinned GitHub Actions up to date (qBot itself has no package dependencies).
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"

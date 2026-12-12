@@ -151,7 +151,7 @@ def get_public_ip(timeout: int = 6) -> tuple[str | None, str]:
     for url, label in _PUBLIC_IP_ENDPOINTS:
         req = urllib.request.Request(
             url=url,
-            headers={"User-Agent": "qBot/2.6"},
+            headers={"User-Agent": "qBot"},
             method="GET",
         )
         try:

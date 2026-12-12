@@ -21,6 +21,7 @@ Contributions, bug reports, and new locale translations are welcome.
 - `handlers/features/` — one module per feature panel (RSS, services, OOM guardian, digest, quiet hours, backup, profiles, …). Shared helpers live in `_shared.py` (`FeatureBase`).
 - `handlers/router_parts/` — the core screens (menus/dashboard, settings, torrents, add wizard, updates, security, monitoring, exports, system, computer, terminal), `command_handlers.py`, `core_callbacks.py` and `live_settings.py` (settings → running services).
 - `core/settings_store.py` — the **only** code that writes `config.json` at run time.
+- `core/dispatcher.py` — updates of one chat are handled in order on a worker, different chats in parallel; the poll loop never runs a handler.
 - `core/`, `monitor/`, `api/`, `telegram/` — services, system helpers, and stdlib HTTP clients.
 - `locales/*.json` — 13 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh).
 
@@ -51,6 +52,10 @@ coverage run -m unittest discover -s tests -t . && coverage report
 
 Rules: new features come with tests; never lower `fail_under`, raise it as coverage grows. Router mixins inherit `RouterContext` (`handlers/router_parts/base.py`), which declares the shared attributes for mypy — add new shared attributes there. If a security rule fires on intentional code, fix it or add `# noqa: <rule> - <reason>` with a reason. Code comments, docstrings and log messages are written in English; user-facing text always comes from `locales/`.
 
+## Roles
+
+`core.auth.Role` has ADMIN, OPERATOR, USER. `Route(operator=True)` and `Command(operator=True)` open an admin route or command to operators; `ctx.can_control` (admins and operators) decides whether torrent control buttons are shown. Settings, system, terminal, computers, backups, updates and users stay admin-only.
+
 ## Release Signing (maintainers)
 
 Release tags are signed with an SSH Ed25519 key; `deploy/qbot_update.sh` refuses a release whose tag is not signed by a key in `deploy/allowed_signers` **of the installed version** (`core/release_verify.py`, stdlib only).
@@ -67,12 +72,12 @@ gh auth refresh -h github.com -s admin:ssh_signing_key
 gh ssh-key add "$HOME\.ssh\qbot_release.pub" --type signing --title "qBot release signing"
 ```
 
-For every release: `git tag -s vX.Y.Z -m "qBot vX.Y.Z"`, check with `git tag -v vX.Y.Z`, then push. Keep a backup of the private key. **Key rotation:** add the new key to `deploy/allowed_signers`, release a version signed with the old key, then remove the old key in a later release. **Lost key:** devices can be updated only after `touch <install dir>/.allow_unsigned_update` on the device (or by re-running the installer); then ship a release with the new key.
+For every release: add the changes to `CHANGELOG.md`, then `git tag -s vX.Y.Z -m "qBot vX.Y.Z"`, check with `git tag -v vX.Y.Z`, then push. Keep a backup of the private key. **Key rotation:** add the new key to `deploy/allowed_signers`, release a version signed with the old key, then remove the old key in a later release. An offline **recovery key** (see [SECURITY.md](SECURITY.md)) avoids the lost-key case. **Lost key:** devices can be updated only after `touch <install dir>/.allow_unsigned_update` on the device (or by re-running the installer); then ship a release with the new key.
 
 ## Adding a Feature Panel
 
 1. Create `handlers/features/<name>.py` with a mixin that inherits `FeatureBase`: a `render_<name>_panel()` method, a button handler `_cb_<kind>(self, ctx)` and, when the panel asks for text, `_input_<kind>(self, chat_id, field, panel_msg_id, val, meta, cancelled)`. Pending text inputs are named `"<kind>:<field>"`.
-2. Register the mixin in `FEATURE_MIXINS` and its route in `FEATURE_ROUTES` (`handlers/features/__init__.py`): `kind -> (minimum callback parts, takes text input)`. Feature routes are admin-only.
+2. Register the mixin in `FEATURE_MIXINS` and its route in `FEATURE_ROUTES` (`handlers/features/__init__.py`): `kind -> (minimum callback parts, takes text input)`. Feature routes are admin-only unless the kind is listed in `OPERATOR_FEATURES` (torrent control only).
 3. Build the UI with the shared helpers: `self._ack()`, `self._deny()`, `self._btn_back()`, `self._btn_home()`, `self._btn_cancel()`, `self._btn_refresh()`; keep `callback_data` within 64 bytes.
 4. Add the entry screen to the seeds of `tests/test_panels.py`; the crawler then presses every reachable button and answers every text prompt.
 
@@ -82,7 +87,7 @@ Read a section with `self._cfg_section(name)` (defaults merged with the live val
 
 ## Adding a Command
 
-1. Add a `Command(...)` entry to `handlers/commands.py` (name, help group, `admin=` and aliases).
+1. Add a `Command(...)` entry to `handlers/commands.py` (name, help group, `admin=`, `operator=` for torrent-control commands operators may use, and aliases).
 2. Add the `_cmd_<name>` method to `handlers/router_parts/command_handlers.py`.
 3. Add `cmd_<name>` (its one-line description) to all 13 `locales/*.json` files.
 4. Add the command to the list in `README.md` — `tests/test_v226.py` checks that README and registry match.

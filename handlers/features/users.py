@@ -1,4 +1,4 @@
-"""Read-only users (access list)."""
+"""Access list: admins (config.json), operators and read-only users."""
 
 from __future__ import annotations
 
@@ -11,29 +11,36 @@ if TYPE_CHECKING:
 
 
 class UsersMixin(FeatureBase):
-    """Read-only users (access list)."""
+    """Access list: admins (config.json), operators and read-only users."""
 
     def render_users_settings(self) -> tuple[str, dict[str, Any]]:
+        t = self._tr.t
         admins = self._auth.list_admins()
+        operators = self._auth.list_operators()
         users = self._auth.list_users()
-        text = self._tr.t(
-            "us_panel_msg",
-            admins=", ".join(f"<code>{a}</code>" for a in admins) or "—",
-            users=", ".join(f"<code>{u}</code>" for u in users) if users else self._tr.t("us_none"),
-        )
-        rows: list[list[dict[str, str]]] = [
-            [{"text": f"➕ {self._tr.t('btn_us_add')}", "callback_data": "us:add"}]
-        ]
-        row: list[dict[str, str]] = []
-        for uid in users[:12]:
-            row.append({"text": f"🗑 {uid}", "callback_data": f"us:rm:{uid}"})
-            if len(row) == 2:
-                rows.append(row)
-                row = []
-        if row:
-            rows.append(row)
+
+        def fmt(ids: list[int]) -> str:
+            return ", ".join(f"<code>{i}</code>" for i in ids) or t("us_none")
+
+        text = t("us_panel_msg", admins=fmt(admins), operators=fmt(operators), users=fmt(users))
+        rows: list[list[dict[str, str]]] = [[{"text": f"➕ {t('btn_us_add')}", "callback_data": "us:add"}]]
+        for uid in operators[:8]:
+            rows.append([{"text": f"⬇️ {t('btn_us_demote', uid=uid)}", "callback_data": f"us:op:{uid}"},
+                         {"text": f"🗑 {uid}", "callback_data": f"us:rm:{uid}"}])
+        for uid in users[:8]:
+            rows.append([{"text": f"⬆️ {t('btn_us_promote', uid=uid)}", "callback_data": f"us:op:{uid}"},
+                         {"text": f"🗑 {uid}", "callback_data": f"us:rm:{uid}"}])
         rows.append([self._btn_back("cf:c:sec"), self._btn_home()])
         return text, {"inline_keyboard": rows}
+
+    def _save_access_lists(self) -> None:
+        self._save_cfg({("telegram", "user_ids"): self._auth.list_users(), ("telegram", "operator_ids"): self._auth.list_operators()})
+        refresh = getattr(self, "_on_language_change", None)  # re-registers the per-role "/" menus
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception as exc:  # the access change itself is already saved
+                self._logger.warning("Command menu refresh failed: %s", exc)
 
     def _cb_us(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, user_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.user_id, ctx.parts
@@ -50,10 +57,19 @@ class UsersMixin(FeatureBase):
         elif sub == "rm" and len(parts) >= 3 and parts[2].isdigit():
             uid = int(parts[2])
             if self._auth.remove_user(uid):
-                self._save_cfg({("telegram", "user_ids"): self._auth.list_users()})
+                self._save_access_lists()
             text, markup = self.render_users_settings()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._ack(cb_id, self._tr.t("us_removed", uid=uid))
+        elif sub == "op" and len(parts) >= 3 and parts[2].isdigit():
+            uid = int(parts[2])
+            promote = uid in self._auth.list_users()
+            if self._auth.set_operator(uid, promote):
+                self._save_access_lists()
+                self._audit.record(user_id, "us:operator", "promoted" if promote else "demoted", str(uid))
+            text, markup = self.render_users_settings()
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._ack(cb_id, self._tr.t("us_promoted" if promote else "us_demoted", uid=uid))
 
     def _input_us(self, chat_id: int, field: str, panel_msg_id: int, val: str, meta: dict[str, Any], cancelled: bool) -> None:
         if field == "us:add":
@@ -61,7 +77,7 @@ class UsersMixin(FeatureBase):
             if not cancelled:
                 uid = int(val)
                 if self._auth.add_user(uid):
-                    self._save_cfg({("telegram", "user_ids"): self._auth.list_users()})
+                    self._save_access_lists()
                     banner = self._tr.t("us_added", uid=uid) + "\n\n"
                 else:
                     banner = self._tr.t("us_exists", uid=uid) + "\n\n"

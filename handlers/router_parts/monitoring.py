@@ -7,7 +7,8 @@ from typing import Any
 
 from api.qbittorrent import QBittorrentError
 from core.config import ConfigError
-from core.formatters import format_size
+from core.disk_forecast import ALERT_STEPS
+from core.formatters import format_duration, format_size
 from core.wan_monitor import fmt_duration, fmt_range
 from handlers.router_parts.base import RouterContext
 from telegram.client import escape_html
@@ -234,13 +235,20 @@ class MonitoringMixin(RouterContext):
             resume_at=format_size(int((cfg["min_free_gb"] + cfg["resume_margin_gb"]) * gib)),
             paused=len(auto.disk_guard_paused_hashes()),
         )
+        fc_cfg = auto.get_disk_forecast_config()
+        text += "\n\n" + self._forecast_text(auto, fc_cfg)
         if banner:
             text = f"{banner}\n\n{text}"
+        t = self._tr.t
         rows: list[list[dict[str, str]]] = [
             [{"text": f"{'🟢' if cfg['enabled'] else '⚪'} {self._tr.t('btn_dg_toggle')}", "callback_data": "dk:tg"}],
             [
                 {"text": f"📉 {self._tr.t('btn_dg_min')}", "callback_data": "dk:in:min"},
                 {"text": f"📈 {self._tr.t('btn_dg_margin')}", "callback_data": "dk:in:mg"},
+            ],
+            [
+                {"text": f"🔮 {t('btn_df_toggle')}: {t('on_label' if fc_cfg['enabled'] else 'off_label')}", "callback_data": "dk:fc"},
+                {"text": f"⏳ {t('btn_df_hours', hours=int(fc_cfg['alert_hours']))}", "callback_data": "dk:fh"},
             ],
         ]
         if auto.disk_guard_paused_hashes():
@@ -251,6 +259,18 @@ class MonitoringMixin(RouterContext):
             self._btn_home(),
         ])
         return text, {"inline_keyboard": rows}
+
+    def _forecast_text(self, auto: Any, fc_cfg: dict[str, Any]) -> str:
+        """The forecast block of the Disk Guard panel."""
+        t = self._tr.t
+        if not fc_cfg["enabled"]:
+            return t("df_off")
+        fc = auto.disk_forecast()
+        if fc is None:
+            return t("df_learning")
+        if fc["hours"] is None:
+            return t("df_stable", rate=format_size(abs(int(fc["rate_per_day"]))))
+        return t("df_eta", eta=format_duration(int(fc["hours"] * 3600), 2), rate=format_size(abs(int(fc["rate_per_day"]))))
 
     def _save_disk_guard(self, **kwargs: Any) -> None:
         if self._automation is None:
@@ -275,6 +295,15 @@ class MonitoringMixin(RouterContext):
         elif sub == "rs":
             count = self._automation.resume_disk_guard_now()
             banner = self._tr.t("dg_resume_done", count=count)
+        elif sub == "fc":
+            new_val = not self._automation.get_disk_forecast_config()["enabled"]
+            self._settings.save({("disk_forecast", "enabled"): new_val})
+            toast = self._tr.t("on_label" if new_val else "off_label")
+        elif sub == "fh":
+            cur = int(self._automation.get_disk_forecast_config()["alert_hours"])
+            nxt = ALERT_STEPS[(ALERT_STEPS.index(cur) + 1) % len(ALERT_STEPS)] if cur in ALERT_STEPS else 48
+            self._settings.save({("disk_forecast", "alert_hours"): nxt})
+            toast = self._tr.t("settings_saved")
         elif sub == "in" and len(parts) >= 3 and parts[2] in ("min", "mg"):
             field = "dk_min" if parts[2] == "min" else "dk_mg"
             self._arm_input(chat_id, user_id, field, msg_id, {})

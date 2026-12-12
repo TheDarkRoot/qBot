@@ -22,11 +22,14 @@ from core.security import AuditLog, PinGuard, is_critical_callback
 from core.state import StateStore
 from core.terminal import TerminalManager
 from handlers.features import (
+    AutoBackupMixin,
     AutoTasksMixin,
     BackupMixin,
     CategoriesMixin,
+    CategoryRulesMixin,
     DigestMixin,
     HealthMonitorMixin,
+    HeartbeatMixin,
     OomMixin,
     OpkgMixin,
     PeersMixin,
@@ -105,6 +108,9 @@ class BotRouter(
     AutoTasksMixin,
     ProfilesMixin,
     PinsMixin,
+    HeartbeatMixin,
+    AutoBackupMixin,
+    CategoryRulesMixin,
 ):
     """Routes Telegram messages and inline callback queries to qBittorrent & Entware actions."""
 
@@ -132,6 +138,7 @@ class BotRouter(
         notifier: CompletionNotifier | None = None,
         cfg: dict[str, Any] | None = None,
         automation: AutomationService | None = None,
+        heartbeat: Any | None = None,
     ) -> None:
         self._tg = tg
         self._qbt = qbt
@@ -157,6 +164,7 @@ class BotRouter(
         self._notifier = notifier
         self._cfg = cfg if isinstance(cfg, dict) else {}
         self._automation = automation
+        self._heartbeat = heartbeat
         self._init_settings()
         self._logger = logging.getLogger("qbot.router")
         # Number/unit formats and state labels use the translator (language per thread).
@@ -420,11 +428,10 @@ class BotRouter(
         self._stop_live_track(chat_id)
 
         text = (msg.get("text") or "").strip()
-        if text and role is Role.ADMIN:
-            if self._consume_pending_input(chat_id, int(user_id), msg_id, text):
-                return
-            if self._terminal_take_message(msg, chat_id, int(user_id), msg_id, text):
-                return
+        if text and role.can_control and self._consume_pending_input(chat_id, int(user_id), msg_id, text):
+            return
+        if text and role is Role.ADMIN and self._terminal_take_message(msg, chat_id, int(user_id), msg_id, text):
+            return
 
         self._track_msg(chat_id, msg_id)
 
@@ -477,7 +484,6 @@ class BotRouter(
 
         parts = data.split(":")
         kind = parts[0] if parts else ""
-        is_admin = role is Role.ADMIN
 
         # Notification buttons: open the panel in a NEW message without touching the notification.
         if kind == "nw" and len(parts) >= 2:
@@ -496,7 +502,7 @@ class BotRouter(
         with self._lock:
             self._pending_inputs.pop(chat_id, None)
 
-        if is_admin and is_critical_callback(parts):
+        if role.can_control and is_critical_callback(parts):
             if not self._pin.is_unlocked(int(user_id)):
                 self._ask_pin(cb, cb_id, int(chat_id), int(msg_id), int(user_id))
                 return
@@ -507,7 +513,7 @@ class BotRouter(
             if route is None or len(parts) < route.min_parts:
                 self._ack(cb_id)
                 return
-            if route.admin and not is_admin:
+            if not route.allows(role):
                 self._deny(cb_id)
                 return
             ctx = CallbackCtx(cb=cb, cb_id=cb_id, chat_id=int(chat_id), msg_id=int(msg_id), user_id=int(user_id), parts=parts, role=role)

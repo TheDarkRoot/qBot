@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from core.backup_crypto import InsufficientMemoryError, describe_kdf
 from core.formatters import format_size
 from handlers.features._shared import FeatureBase
 from monitor.backup_ops import (
@@ -33,6 +35,7 @@ class BackupMixin(FeatureBase):
             [{"text": f"📋 {self._tr.t('btn_bk_torrents')}", "callback_data": "bk:ex"}],
             [{"text": f"🛡️ {self._tr.t('btn_bk_full_masked')}", "callback_data": "bk:fb"}],
             [{"text": f"🔒 {self._tr.t('btn_bk_full_enc')}", "callback_data": "bk:fe"}],
+            [{"text": f"🗓 {self._tr.t('btn_bk_weekly')}", "callback_data": "ab:m"}],
             [self._btn_back("cf:c:mnt"), self._btn_home()],
         ]
         return text, {"inline_keyboard": rows}
@@ -58,12 +61,21 @@ class BackupMixin(FeatureBase):
             chat_id=chat_id,
             filename=fn,
             content=content,
-            caption=self._tr.t("bk_enc_caption", size=format_size(len(content))),
+            caption=self._encrypted_caption(content),
         )
         if isinstance(res, dict) and res.get("message_id"):
             self._track_msg(chat_id, res["message_id"])
         t, mk = self.render_backup_panel()
         self._update_msg(chat_id, panel_msg_id, t, reply_markup=mk)
+
+    def _encrypted_caption(self, content: bytes) -> str:
+        caption = self._tr.t("bk_enc_caption", size=format_size(len(content)))
+        try:
+            kdf = dict(json.loads(content.decode("utf-8")).get("kdf") or {})
+            caption += "\n" + self._tr.t("bk_kdf_line", kdf=describe_kdf(kdf))
+        except (ValueError, KeyError, TypeError):
+            pass
+        return caption
 
     def _send_full_preview(self, chat_id: int, bid: str, filename: str, parsed: dict[str, Any], msg_id: int | None = None) -> None:
         text = self._tr.t(
@@ -227,7 +239,7 @@ class BackupMixin(FeatureBase):
                     reply_markup=mk,
                 )
                 return
-            self._update_msg(chat_id, panel_msg_id, self._tr.t("export_preparing"))
+            self._update_msg(chat_id, panel_msg_id, self._tr.t("bk_encrypting"))
             self._run_bg(self._send_encrypted_backup_bg, chat_id, panel_msg_id, val)
             return
 
@@ -240,8 +252,14 @@ class BackupMixin(FeatureBase):
                     self._pending_backups.pop(bid, None)
                 self._update_msg(chat_id, panel_msg_id, self._tr.t("bk_cancelled" if cancelled else "bk_expired"))
                 return
+            self._update_msg(chat_id, panel_msg_id, self._tr.t("bk_decrypting"))
             try:
                 inner = decrypt_backup_document(entry["parsed"], val)
+            except InsufficientMemoryError as exc:  # not a wrong password: no attempt is used up
+                self._set_pending(chat_id, int(entry["user_id"]), "bk:dec", panel_msg_id, dict(meta))
+                mk = {"inline_keyboard": [[self._btn_cancel(f"bk:cx:{bid}")]]}
+                self._update_msg(chat_id, panel_msg_id, self._tr.t("bk_dec_nomem", error=escape_html(str(exc)[:200])), reply_markup=mk)
+                return
             except ValueError:
                 tries = int(meta.get("tries") or 0) + 1
                 left = 5 - tries

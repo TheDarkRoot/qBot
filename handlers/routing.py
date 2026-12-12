@@ -15,13 +15,17 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.auth import Role
-from handlers.features import FEATURE_ROUTES
+from handlers.features import FEATURE_ROUTES, OPERATOR_FEATURES
 
 
 @dataclass(frozen=True)
 class Route:
     admin: bool = True
     min_parts: int = 2
+    operator: bool = False  # an admin route that operators may use too (torrent control)
+
+    def allows(self, role: Role) -> bool:
+        return not self.admin or role is Role.ADMIN or (self.operator and role is Role.OPERATOR)
 
 
 @dataclass
@@ -39,6 +43,11 @@ class CallbackCtx:
     @property
     def is_admin(self) -> bool:
         return self.role is Role.ADMIN
+
+    @property
+    def can_control(self) -> bool:
+        """Admins and operators: torrent control buttons are shown and accepted."""
+        return self.role.can_control
 
     @property
     def kind(self) -> str:
@@ -68,40 +77,40 @@ CORE_ROUTES: dict[str, Route] = {
     "mn": Route(admin=False, min_parts=2),
     "lg": Route(admin=True, min_parts=2),
     "cl": Route(admin=True, min_parts=2),
-    "ba": Route(admin=True, min_parts=2),
+    "ba": Route(admin=True, min_parts=2, operator=True),
     "pa": Route(admin=False, min_parts=3),
     "sy": Route(admin=True, min_parts=2),
     "st": Route(admin=False, min_parts=1),
     "pc": Route(admin=True, min_parts=2),
     "sh": Route(admin=True, min_parts=2),
     "hb": Route(admin=False, min_parts=2),
-    "gl": Route(admin=True, min_parts=2),
-    "sp": Route(admin=True, min_parts=2),
+    "gl": Route(admin=True, min_parts=2, operator=True),
+    "sp": Route(admin=True, min_parts=2, operator=True),
     "sc": Route(admin=True, min_parts=2),
     "ls": Route(admin=False, min_parts=3),
     "dt": Route(admin=False, min_parts=4),
     "lv": Route(admin=False, min_parts=5),
     "fl": Route(admin=False, min_parts=5),
-    "ft": Route(admin=True, min_parts=6),
-    "fa": Route(admin=True, min_parts=6),
+    "ft": Route(admin=True, min_parts=6, operator=True),
+    "fa": Route(admin=True, min_parts=6, operator=True),
     "tr": Route(admin=False, min_parts=4),
-    "tl": Route(admin=True, min_parts=4),
-    "ts": Route(admin=True, min_parts=6),
-    "ac": Route(admin=True, min_parts=5),
+    "tl": Route(admin=True, min_parts=4, operator=True),
+    "ts": Route(admin=True, min_parts=6, operator=True),
+    "ac": Route(admin=True, min_parts=5, operator=True),
     "mx": Route(admin=False, min_parts=2),
     "tx": Route(admin=False, min_parts=2),
     "rc": Route(admin=True, min_parts=2),
     "wn": Route(admin=True, min_parts=2),
     "tf": Route(admin=True, min_parts=2),
     "dk": Route(admin=True, min_parts=2),
-    "dc": Route(admin=True, min_parts=5),
+    "dc": Route(admin=True, min_parts=5, operator=True),
 }
 
 ROUTES: dict[str, Route] = dict(CORE_ROUTES)
 for _kind, (_min_parts, _takes_input) in FEATURE_ROUTES.items():
     if _kind in ROUTES:
         raise ValueError(f"duplicate callback kind: {_kind}")
-    ROUTES[_kind] = Route(admin=True, min_parts=_min_parts)
+    ROUTES[_kind] = Route(admin=True, min_parts=_min_parts, operator=_kind in OPERATOR_FEATURES)
 
 # Pending text inputs named "<kind>:<field>" -> self._input_<kind>(...)
 INPUT_KINDS = frozenset(k for k, (_m, takes_input) in FEATURE_ROUTES.items() if takes_input)

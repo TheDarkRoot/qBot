@@ -93,9 +93,12 @@ class QBittorrentClient:
         self._timeout = timeout
         self._logger = logging.getLogger("qbot.api")
 
+        # The lock guards the connection settings and serialises logins. HTTP requests run
+        # outside it, so a slow call does not hold up the other threads.
         self._lock = threading.RLock()
         self._cookie_jar = http.cookiejar.CookieJar()
         self._webapi_version: tuple[int, ...] | None = None
+        self._session_gen = 0
         self._opener = self._build_opener(self._base_url, self._cookie_jar, self._verify_ssl)
 
     @staticmethod
@@ -155,6 +158,7 @@ class QBittorrentClient:
             self._cookie_jar = probe._cookie_jar
             self._opener = probe._opener
             self._webapi_version = probe._webapi_version
+            self._session_gen += 1
 
         self._logger.info("Updated qBittorrent connection credentials live (%s).", self._base_url)
         return app_ver
@@ -179,63 +183,69 @@ class QBittorrentClient:
         allow_relogin: bool = True,
     ) -> bytes:
         with self._lock:
-            url = f"{self._base_url}{endpoint}"
-            if params:
-                clean_params = {k: v for k, v in params.items() if v is not None}
-                if clean_params:
-                    url = f"{url}?{urllib.parse.urlencode(clean_params)}"
+            base_url = self._base_url
+            opener = self._opener
+            timeout = self._timeout
+            session_gen = self._session_gen
 
-            headers = {
-                "Origin": self._base_url,
-                "Referer": f"{self._base_url}/",
-                "User-Agent": "qbot/2.6",
-            }
-            body: bytes | None = None
+        url = f"{base_url}{endpoint}"
+        if params:
+            clean_params = {k: v for k, v in params.items() if v is not None}
+            if clean_params:
+                url = f"{url}?{urllib.parse.urlencode(clean_params)}"
 
-            if method.upper() == "POST":
-                if files:
-                    str_fields = {
-                        k: str(v) for k, v in (data or {}).items() if v is not None
-                    }
-                    body, content_type = _encode_multipart_formdata(str_fields, files)
-                    headers["Content-Type"] = content_type
-                else:
-                    clean_data = {
-                        k: v for k, v in (data or {}).items() if v is not None
-                    }
-                    body = urllib.parse.urlencode(clean_data).encode("utf-8")
-                    headers["Content-Type"] = "application/x-www-form-urlencoded"
+        headers = {
+            "Origin": base_url,
+            "Referer": f"{base_url}/",
+            "User-Agent": "qBot",
+        }
+        body: bytes | None = None
 
-            req = urllib.request.Request(
-                url=url, data=body, headers=headers, method=method.upper()
-            )
+        if method.upper() == "POST":
+            if files:
+                str_fields = {k: str(v) for k, v in (data or {}).items() if v is not None}
+                body, content_type = _encode_multipart_formdata(str_fields, files)
+                headers["Content-Type"] = content_type
+            else:
+                clean_data = {k: v for k, v in (data or {}).items() if v is not None}
+                body = urllib.parse.urlencode(clean_data).encode("utf-8")
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
 
-            try:
-                with self._opener.open(req, timeout=self._timeout) as resp:
-                    return resp.read()
-            except urllib.error.HTTPError as exc:
-                if exc.code == 403 and allow_relogin and endpoint != "/api/v2/auth/login":
-                    self._logger.info("qBittorrent session expired (403); re-authenticating...")
-                    self.login()
-                    return self._request(
-                        method=method,
-                        endpoint=endpoint,
-                        params=params,
-                        data=data,
-                        files=files,
-                        allow_relogin=False,
-                    )
-                if exc.code == 403:
-                    raise QBittorrentAuthError(
-                        "qBittorrent authentication failed or IP is banned (HTTP 403)."
-                    ) from exc
-                raise QBittorrentError(
-                    f"qBittorrent API error {exc.code} on {endpoint}: {exc.reason}"
+        req = urllib.request.Request(url=url, data=body, headers=headers, method=method.upper())
+
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 403 and allow_relogin and endpoint != "/api/v2/auth/login":
+                self._relogin_if_stale(session_gen)
+                return self._request(
+                    method=method,
+                    endpoint=endpoint,
+                    params=params,
+                    data=data,
+                    files=files,
+                    allow_relogin=False,
+                )
+            if exc.code == 403:
+                raise QBittorrentAuthError(
+                    "qBittorrent authentication failed or IP is banned (HTTP 403)."
                 ) from exc
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                raise QBittorrentConnectionError(
-                    f"Cannot reach qBittorrent at {self._base_url}: {exc}"
-                ) from exc
+            raise QBittorrentError(
+                f"qBittorrent API error {exc.code} on {endpoint}: {exc.reason}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise QBittorrentConnectionError(
+                f"Cannot reach qBittorrent at {base_url}: {exc}"
+            ) from exc
+
+    def _relogin_if_stale(self, session_gen: int) -> None:
+        """Log in again after a 403, unless another thread already did since the request started."""
+        with self._lock:
+            if self._session_gen != session_gen:
+                return
+            self._logger.info("qBittorrent session expired (403); re-authenticating...")
+            self.login()
 
     def _get_json(self, endpoint: str, params: dict[str, Any] | None = None) -> Any:
         raw = self._request("GET", endpoint, params=params)
@@ -266,10 +276,11 @@ class QBittorrentClient:
                 raise QBittorrentAuthError(
                     f"Login rejected by qBittorrent (response: {result or 'empty'})."
                 )
+            self._session_gen += 1
             self._logger.debug("Successfully authenticated with qBittorrent.")
             try:
-                ver_str = self.get_webapi_version()
-                self._webapi_version = _parse_version(ver_str)
+                raw_ver = self._request("GET", "/api/v2/app/webapiVersion", allow_relogin=False)
+                self._webapi_version = _parse_version(raw_ver.decode("utf-8", errors="replace"))
             except QBittorrentError:
                 self._webapi_version = (2, 0, 0)
 
@@ -359,6 +370,15 @@ class QBittorrentClient:
         if hashes is not None:
             params["hashes"] = _join_hashes(hashes)
         return self._get_json("/api/v2/torrents/info", params=params) or []
+
+    def sync_maindata(self, rid: int = 0) -> dict[str, Any]:
+        """Incremental state since response `rid` (0 = everything): /api/v2/sync/maindata.
+
+        The answer holds only what changed: "torrents" {hash: changed fields}, "torrents_removed",
+        "full_update" and the next "rid". core/torrent_sync.py merges it into a full torrent list.
+        """
+        data = self._get_json("/api/v2/sync/maindata", params={"rid": max(0, int(rid))})
+        return data if isinstance(data, dict) else {}
 
     def get_torrent(self, torrent_hash: str) -> dict[str, Any] | None:
         cleaned = str(torrent_hash or "").strip()

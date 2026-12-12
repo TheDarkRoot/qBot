@@ -182,7 +182,7 @@ class ComputerUITests(unittest.TestCase):
              mock.patch.object(C.SSHRunner, "has_key", return_value=False), \
              mock.patch.object(C.SSHRunner, "generate_key", return_value="ssh-ed25519 AAAATEST qbot"):
             r._handle_callback(callback("pc:key"))
-        self.assertEqual(r._tg.docs[-1]["filename"], "qbot_windows_kurulum.ps1")
+        self.assertEqual(r._tg.docs[-1]["filename"], "qbot_windows_setup.ps1")
         self.assertIn(b"AAAATEST", r._tg.docs[-1]["content"])
         self.assertIn("AAAATEST", r.sent_msgs[-1][0])
         self.assertFalse(any(c[0] == "answer" and c[1] and "Yedek" in c[1] for c in r._tg.calls))

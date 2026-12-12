@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core.backup_crypto import FORMAT_V2, decrypt_document, encrypt_document
 from core.config import DEFAULT_CONFIG, ConfigError, _deep_merge, _validate_config
 from core.security import _derive
 
@@ -30,6 +31,8 @@ _SECRET_FIELDS = (
     ("telegram", "bot_token"),
     ("qbittorrent", "password"),
     ("security", "pin_hash"),
+    ("auto_backup", "key"),
+    ("heartbeat", "url"),
 )
 
 
@@ -78,10 +81,10 @@ def fill_masked_secrets(cfg: dict[str, Any], current: dict[str, Any]) -> dict[st
 
 
 # =============================================================================
-# PASSWORD ENCRYPTION (standard library only)
-#   Key: PBKDF2-HMAC-SHA256 (100k) -> separate encryption/MAC keys via HMAC
-#   Encryption: HMAC-SHA256 based counter-mode keystream (PRF-CTR)
-#   Integrity: encrypt-then-MAC (HMAC-SHA256), verified before decrypting
+# PASSWORD ENCRYPTION
+#   New backups use format v2 (core/backup_crypto.py: scrypt / PBKDF2-SHA512, HMAC-SHA512).
+#   Format v1 below (PBKDF2-HMAC-SHA256 100k, HMAC-SHA256 PRF-CTR, encrypt-then-MAC) is kept
+#   only so that older backups can still be opened.
 # =============================================================================
 
 
@@ -201,27 +204,35 @@ def build_full_bot_backup(
 
 
 def build_encrypted_backup(
-    config_path: Path, state_path: Path, password: str, app_version: str = "2.6.0"
+    config_path: Path,
+    state_path: Path,
+    password: str | None = None,
+    app_version: str = "2.6.0",
+    key_record: str | None = None,
+    prefix: str = "qbot_backup_encrypted",
 ) -> tuple[str, bytes]:
-    """Encrypt the full backup (everything included) with a password."""
-    if len(password or "") < MIN_BACKUP_PASSWORD_LEN:
+    """Encrypt the full backup (everything included) in format v2, with a password or a key record."""
+    if key_record is None and len(password or "") < MIN_BACKUP_PASSWORD_LEN:
         raise ValueError(f"Password must be at least {MIN_BACKUP_PASSWORD_LEN} characters")
     bundle = _read_bundle(config_path, state_path, app_version)
     plaintext = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
-    doc = {
-        "format": ENCRYPTED_BACKUP_FORMAT,
-        "app_version": app_version,
-        "exported_at": bundle["exported_at"],
-    }
-    doc.update(encrypt_payload(plaintext, password))
+    meta = {"app_version": app_version, "exported_at": bundle["exported_at"]}
+    doc = encrypt_document(plaintext, meta, password=password, key_record=key_record)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    filename = f"qbot_backup_encrypted_{stamp}.json"
-    return filename, (json.dumps(doc, indent=2) + "\n").encode("utf-8")
+    return f"{prefix}_{stamp}.json", (json.dumps(doc, indent=2) + "\n").encode("utf-8")
 
 
 def decrypt_backup_document(parsed: dict[str, Any], password: str) -> dict[str, Any]:
-    """Decrypt an encrypted backup and parse it as a full backup (ValueError: wrong password)."""
-    plaintext = decrypt_payload(parsed.get("doc") or {}, password)
+    """Decrypt an encrypted backup (v1 or v2) and parse it as a full backup.
+
+    BackupCryptoError (a ValueError): wrong password or damaged file; InsufficientMemoryError: this
+    device cannot run the backup's key derivation right now.
+    """
+    doc = parsed.get("doc") or {}
+    if doc.get("format") == FORMAT_V2:
+        plaintext = decrypt_document(doc, password)
+    else:
+        plaintext = decrypt_payload(doc, password)
     inner = parse_backup_document(plaintext)
     if inner.get("kind") != "bot_full":
         raise ValueError("Decrypted content is not a qBot full backup")
@@ -278,7 +289,7 @@ def parse_backup_document(content: bytes) -> dict[str, Any]:
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return {"kind": "invalid", "error": f"Invalid JSON: {exc}"}
 
-    if isinstance(data, dict) and data.get("format") == ENCRYPTED_BACKUP_FORMAT:
+    if isinstance(data, dict) and data.get("format") in (ENCRYPTED_BACKUP_FORMAT, FORMAT_V2):
         if not data.get("ciphertext") or not data.get("mac"):
             return {"kind": "invalid", "error": "Encrypted backup is incomplete."}
         return {

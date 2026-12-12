@@ -19,7 +19,7 @@ class CoreCallbacksMixin(RouterContext):
     """`_cb_<kind>` methods for the core screens."""
 
     def _cb_nf(self, ctx: CallbackCtx) -> None:
-        cb_id, chat_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.parts, ctx.is_admin
+        cb_id, chat_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.parts, ctx.can_control
         self._handle_notify_action_callback(cb_id, chat_id, parts[1], parts[2], is_admin)
 
     def _cb_cf(self, ctx: CallbackCtx) -> None:
@@ -37,7 +37,7 @@ class CoreCallbacksMixin(RouterContext):
         self._ack(cb_id)
 
     def _cb_so(self, ctx: CallbackCtx) -> None:
-        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.is_admin
+        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.can_control
         self._handle_sort_callback(cb_id, chat_id, msg_id, parts, is_admin=is_admin)
 
     def _cb_up(self, ctx: CallbackCtx) -> None:
@@ -137,36 +137,34 @@ class CoreCallbacksMixin(RouterContext):
 
     def _cb_hb(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.is_admin
-        self._handle_hub_callback(cb_id, chat_id, msg_id, parts, is_admin)
+        self._handle_hub_callback(cb_id, chat_id, msg_id, parts, is_admin, can_control=ctx.can_control)
 
     def _cb_gl(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts
         notice = ""
-        if parts[1] == "pa":
-            self._qbt.pause_torrents("all")
+        if parts[1] in ("pa", "ra"):
+            notice = self._tr.t("action_paused_all" if parts[1] == "pa" else "action_resumed_all")
+            self._ack(cb_id, notice)  # answer at once; the panel follows when qBittorrent has applied it
+            cb_id = ""
+            (self._qbt.pause_torrents if parts[1] == "pa" else self._qbt.resume_torrents)("all")
             time.sleep(0.4)
-            notice = self._tr.t("action_paused_all")
-        elif parts[1] == "ra":
-            self._qbt.resume_torrents("all")
-            time.sleep(0.4)
-            notice = self._tr.t("action_resumed_all")
         elif parts[1] == "tu":
             self._qbt.toggle_speed_limits_mode()
             notice = self._tr.t("turtle_toggled_on" if self._qbt.get_speed_limits_mode() else "turtle_toggled_off")
-        text, markup = self._render_torrents_hub(True, notice=notice, chat_id=chat_id)
+        text, markup = self._render_torrents_hub(ctx.is_admin, notice=notice, chat_id=chat_id, can_control=True)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, notice)
 
     def _cb_sp(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts
-        self._handle_speed_callback(cb_id, chat_id, msg_id, parts)
+        self._handle_speed_callback(cb_id, chat_id, msg_id, parts, admin=ctx.is_admin)
 
     def _cb_sc(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts
         self._handle_schedule_callback(cb_id, chat_id, msg_id, parts[1])
 
     def _cb_ls(self, ctx: CallbackCtx) -> None:
-        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.is_admin
+        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.can_control
         flt = parts[1] if parts[1] in _FILTERS else "all"
         page = max(0, int(parts[2])) if parts[2].isdigit() else 0
         text, markup = self._render_list(flt, page, is_admin=is_admin, sort_code=self._get_sort(chat_id))
@@ -174,11 +172,11 @@ class CoreCallbacksMixin(RouterContext):
         self._ack(cb_id)
 
     def _cb_dt(self, ctx: CallbackCtx) -> None:
-        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.is_admin
+        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.can_control
         self._show_detail(cb_id, chat_id, msg_id, parts[1], parts[2] if parts[2] in _FILTERS else "all", max(0, int(parts[3])) if parts[3].isdigit() else 0, is_admin)
 
     def _cb_lv(self, ctx: CallbackCtx) -> None:
-        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.is_admin
+        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.can_control
         flt = parts[3] if parts[3] in _FILTERS else "all"
         page = max(0, int(parts[4])) if parts[4].isdigit() else 0
         if parts[1] == "on":
@@ -188,7 +186,7 @@ class CoreCallbacksMixin(RouterContext):
             self._show_detail(cb_id, chat_id, msg_id, parts[2], flt, page, is_admin, toast=self._tr.t("live_stopped"))
 
     def _cb_fl(self, ctx: CallbackCtx) -> None:
-        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.is_admin
+        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.can_control
         self._show_files(cb_id, chat_id, msg_id, parts[1], parts[2], int(parts[3]) if parts[3].isdigit() else 0, int(parts[4]) if parts[4].isdigit() else 0, is_admin)
 
     def _cb_ft(self, ctx: CallbackCtx) -> None:
@@ -200,7 +198,7 @@ class CoreCallbacksMixin(RouterContext):
         self._set_all_files_priority(cb_id, chat_id, msg_id, parts[2], parts[3], int(parts[4]) if parts[4].isdigit() else 0, int(parts[5]) if parts[5].isdigit() else 0, enable=(parts[1] == "1"))
 
     def _cb_tr(self, ctx: CallbackCtx) -> None:
-        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.is_admin
+        cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.can_control
         self._show_trackers(cb_id, chat_id, msg_id, parts[1], parts[2], int(parts[3]) if parts[3].isdigit() else 0, is_admin)
 
     def _cb_tl(self, ctx: CallbackCtx) -> None:

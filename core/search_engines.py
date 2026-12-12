@@ -17,7 +17,7 @@ from api.qbittorrent import QBittorrentClient, QBittorrentError
 
 _LOGGER = logging.getLogger("qbot.search")
 
-_USER_AGENT = "qBot/2.6 (+https://github.com/TheDarkRoot/qBot)"
+_USER_AGENT = "qBot (+https://github.com/TheDarkRoot/qBot)"
 _HASH40_RE = re.compile(r"\b([a-fA-F0-9]{40})\b")
 _SIZE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?i?B)", re.IGNORECASE)
 

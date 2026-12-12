@@ -32,6 +32,10 @@ _DELEGATED: dict[str, tuple[str, str]] = {
     "auto_tasks": ("_automation", "update_auto_tasks_config"),
     "disk_guard": ("_automation", "update_disk_guard_config"),
     "smart_rules": ("_notifier", "update_smart_rules_config"),
+    "category_rules": ("_notifier", "update_category_rules_config"),
+    "auto_backup": ("_automation", "update_auto_backup_config"),
+    "disk_forecast": ("_automation", "update_disk_forecast_config"),
+    "heartbeat": ("_heartbeat", "update_config"),
 }
 
 # state.json keys that mirror an "enabled" flag (main.py prefers them over config.json at start-up)
@@ -58,6 +62,7 @@ class LiveSettingsMixin(RouterContext):
             "qbittorrent": self._live_qbittorrent,
             "security": self._live_security,
             "watchdog": self._live_watchdog,
+            "computers": self._live_computers,
         })
         return listeners
 

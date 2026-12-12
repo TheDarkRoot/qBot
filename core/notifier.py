@@ -16,6 +16,7 @@ from core.formatters import fmt_num, format_hours_total, format_size, is_paused_
 from core.i18n import Translator
 from core.localize import per_recipient_language, recipients
 from core.state import StateStore
+from core.torrent_sync import TorrentSync
 from telegram.client import TelegramClient, TelegramError, escape_html
 
 
@@ -31,6 +32,34 @@ def _format_ts(ts: Any) -> str:
 
 def _format_hours_duration(seconds: Any) -> str:
     return format_hours_total(seconds)
+
+
+MAX_CATEGORY_RULES = 20
+
+
+def clean_category_rules(raw: Any) -> list[dict[str, Any]]:
+    """Validated rule list: one rule per category, at most MAX_CATEGORY_RULES."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        cat = str(item.get("category") or "").strip()[:100]
+        if not cat or cat in seen:
+            continue
+        seen.add(cat)
+        move_to = str(item.get("move_to") or "").strip()[:250]
+        if any(ord(c) < 32 for c in move_to):
+            move_to = ""
+        out.append({
+            "category": cat,
+            "move_to": move_to,
+            "delete_after_seed": bool(item.get("delete_after_seed", False)),
+            "delete_files": bool(item.get("delete_files", False)),
+        })
+        if len(out) >= MAX_CATEGORY_RULES:
+            break
+    return out
 
 
 @dataclass
@@ -70,8 +99,10 @@ class CompletionNotifier:
         quiet_check: Callable[[], bool] | None = None,
         on_seed_target_reached: Callable[[dict], None] | None = None,
         auto_recover_cfg: dict[str, Any] | None = None,
+        category_rules_cfg: dict[str, Any] | None = None,
     ) -> None:
         self._qbt = qbt
+        self._sync = TorrentSync(qbt)  # incremental sync/maindata instead of the full list every poll
         self._tg = tg
         self._tr = translator
         self._chat_ids = list(notify_chat_ids)
@@ -105,6 +136,9 @@ class CompletionNotifier:
         self._seen_downloading: set[str] = set()
         self._known_hashes: set[str] = set()
         self._started_at = time.time()
+
+        self._category_rules: dict[str, Any] = {"enabled": False, "rules": []}
+        self.update_category_rules_config(**(category_rules_cfg or {}))
 
         rc = auto_recover_cfg or {}
         self._recover_enabled = bool(rc.get("enabled", False))
@@ -190,6 +224,62 @@ class CompletionNotifier:
                 self._smart_rules["action"] = kwargs["action"]
             return dict(self._smart_rules)
 
+    # ---- Category rules (move on completion / delete after the seeding target, with confirmation) ----
+
+    def get_category_rules_config(self) -> dict[str, Any]:
+        with self._lock:
+            return {"enabled": self._category_rules["enabled"], "rules": [dict(r) for r in self._category_rules["rules"]]}
+
+    def update_category_rules_config(self, **kwargs: Any) -> dict[str, Any]:
+        with self._lock:
+            if "enabled" in kwargs:
+                self._category_rules["enabled"] = bool(kwargs["enabled"])
+            if "rules" in kwargs:
+                self._category_rules["rules"] = clean_category_rules(kwargs["rules"])
+        return self.get_category_rules_config()
+
+    def category_rule(self, category: str) -> dict[str, Any] | None:
+        """The rule for a torrent's category, or None (rules off, no category or no rule)."""
+        cat = str(category or "")
+        with self._lock:
+            if not (self._category_rules["enabled"] and cat):
+                return None
+            for rule in self._category_rules["rules"]:
+                if rule["category"] == cat:
+                    return dict(rule)
+        return None
+
+    def _apply_move_rule(self, item: dict[str, Any]) -> str:
+        """Move a completed torrent as its category rule says; returns the new path or ""."""
+        rule = self.category_rule(str(item.get("category") or ""))
+        target = rule["move_to"] if rule else ""
+        if not target or target.rstrip("/\\") == str(item.get("save_path") or "").rstrip("/\\"):
+            return ""
+        try:
+            self._qbt.set_location(str(item["hash"]), target)
+        except QBittorrentError as exc:
+            self._logger.warning("Category rule move failed for %s: %s", str(item.get("hash", ""))[:12], exc)
+            return ""
+        self._logger.info("Category rule: moved %s to %s", str(item.get("hash", ""))[:12], target)
+        return target
+
+    @per_recipient_language
+    def _send_delete_proposal(self, torrent: dict[str, Any], delete_files: bool) -> None:
+        """Seeding target reached and the category rule says delete: ask, never delete on our own."""
+        short_hash = str(torrent.get("hash", "")).strip()[:12]
+        text = self._tr.t(
+            "cg_delete_ask",
+            name=escape_html(torrent.get("name", "Unknown")),
+            category=escape_html(str(torrent.get("category") or "")),
+            ratio=fmt_num(float(torrent.get("ratio", 0.0) or 0.0), 2),
+            files=self._tr.t("cg_with_files" if delete_files else "cg_keep_files"),
+        )
+        markup = {"inline_keyboard": [
+            [{"text": f"🗑 {self._tr.t('btn_cg_delete')}", "callback_data": f"cg:dl:{short_hash}:{1 if delete_files else 0}"}],
+            [{"text": f"✋ {self._tr.t('btn_cg_keep')}", "callback_data": f"cg:kp:{short_hash}"}],
+        ]}
+        self._broadcast(text, reply_markup=markup, critical=False)
+
     @property
     def global_auto_pause(self) -> bool:
         with self._lock:
@@ -253,7 +343,7 @@ class CompletionNotifier:
                 self._logger.warning("Failed to send alert to %s: %s", chat_id, exc)
 
     def _poll_once(self) -> None:
-        torrents = self._qbt.get_torrents()
+        torrents = self._sync.torrents()
         with self._lock:
             notify_complete = self._notify_on_complete
             notify_seed = self._notify_on_seed_target
@@ -293,8 +383,11 @@ class CompletionNotifier:
         self._seen_downloading.discard(t_hash)
         first_time = t_hash not in self._notified
         self._notified.add(t_hash)
-        if notify and eligible and first_time:
-            self._send_completion_notification(item)
+        if not (eligible and first_time):
+            return
+        moved_to = self._apply_move_rule(item)
+        if notify:
+            self._send_completion_notification(item, moved_to=moved_to)
 
     def _take_seed_baseline(self, torrents: list[dict[str, Any]], target_sec: float, run: _PollRun) -> None:
         """Mark torrents that are already past the target as handled, once, without notifying."""
@@ -324,6 +417,10 @@ class CompletionNotifier:
         self._send_seed_target_notification(item, target_hours, auto_paused=auto_paused)
         self._seed_notified.add(t_hash)
         run.seed_dirty = True
+        rule = self.category_rule(str(item.get("category") or ""))
+        if rule and rule["delete_after_seed"]:
+            run.pace()
+            self._send_delete_proposal(item, bool(rule["delete_files"]))
         if self._on_seed_target_reached is not None:
             try:
                 self._on_seed_target_reached(item)
@@ -528,7 +625,7 @@ class CompletionNotifier:
             )
 
     @per_recipient_language
-    def _send_completion_notification(self, torrent: dict) -> None:
+    def _send_completion_notification(self, torrent: dict, moved_to: str = "") -> None:
         short_hash = str(torrent.get("hash", "")).strip()[:12]
         text = self._tr.t(
             "notify_completed",
@@ -537,6 +634,8 @@ class CompletionNotifier:
             ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2),
             save_path=escape_html(torrent.get("save_path", "")),
         )
+        if moved_to:
+            text += "\n" + self._tr.t("cg_moved", path=escape_html(moved_to))
         markup = None
         if short_hash:
             markup = {

@@ -639,6 +639,7 @@ class PreaddMixin(RouterContext):
             return None
         with self._lock:
             self._pending_adds.pop(call.pid, None)
+        self._ack(call.cb_id)  # answered at once: adding may wait a few seconds for qBittorrent
         added_hash = item.get("already_added_hash", "")
         if added_hash:  # metadata was fetched by adding the magnet paused: apply the selection to it
             self._apply_preadd_selection_to_qbt(added_hash, self._qbt.get_torrent_files(added_hash), item)
@@ -650,7 +651,6 @@ class PreaddMixin(RouterContext):
         else:
             done = self._preadd_add_file(item)
         self._update_msg(call.chat_id, call.msg_id, done)
-        self._ack(call.cb_id)
         return None
 
     def _preadd_add_links(self, item: dict[str, Any]) -> str:

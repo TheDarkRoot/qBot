@@ -118,6 +118,17 @@ class TagVerificationTests(unittest.TestCase):
         st.make_signed_tag(self.repo, "v2.0.3", KEY_A, self.env, namespace=b"file")
         self.assertEqual(self.verify("v2.0.3")[0], rv.EXIT_BAD)
 
+    def test_offline_recovery_key(self):
+        """A second, offline key in allowed_signers can sign a release when the primary key is lost."""
+        recovery = st.signer_line(st.public_key(KEY_B), "recovery@example.com")
+        self.signers.write_text(st.signer_line(st.public_key(KEY_A)) + "\n" + recovery + "\n")
+        st.make_signed_tag(self.repo, "v5.0.0", KEY_B, self.env)
+        code, msg = self.verify("v5.0.0")
+        self.assertEqual(code, rv.EXIT_OK, msg)
+        self.assertIn(rv.fingerprint(st.key_blob(st.public_key(KEY_B))), msg)
+        st.make_signed_tag(self.repo, "v5.0.1", KEY_A, self.env)
+        self.assertEqual(self.verify("v5.0.1")[0], rv.EXIT_OK)
+
     def test_not_configured(self):
         st.make_signed_tag(self.repo, "v3.0.0", KEY_A, self.env)
         self.signers.write_text("# anahtar yok\n")

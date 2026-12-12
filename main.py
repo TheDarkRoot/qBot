@@ -5,7 +5,8 @@ import os
 import signal
 import sys
 import threading
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,9 @@ from api.qbittorrent import (
 from core.auth import AuthManager
 from core.automation import AutomationService
 from core.config import ConfigError, load_config
+from core.dispatcher import ChatDispatcher, update_chat_key
 from core.formatters import set_translator
+from core.heartbeat import Heartbeat
 from core.i18n import SUPPORTED_LANGUAGES, Translator, is_supported_language
 from core.logger import setup_logger
 from core.notifier import CompletionNotifier
@@ -35,19 +38,24 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.27.0"
+APP_VERSION = "2.28.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
 def register_command_menus(
-    tg: TelegramClient, tr: Translator, admin_ids: list[int], state: StateStore | None, force: bool = False
+    tg: TelegramClient,
+    tr: Translator,
+    admin_ids: list[int],
+    state: StateStore | None,
+    force: bool = False,
+    operator_ids: list[int] | None = None,
 ) -> None:
     """Write Telegram's "/" menu for every language, every admin and every user with a chosen language.
 
     Nothing is sent to Telegram when the plan has not changed (same signature).
     """
     user_langs = {int(k): v for k, v in tr.export_user_languages().items()}
-    plan = C.plan_menu_registration(tr, [code for code, _, _ in SUPPORTED_LANGUAGES], admin_ids, user_langs)
+    plan = C.plan_menu_registration(tr, [code for code, _, _ in SUPPORTED_LANGUAGES], admin_ids, user_langs, operator_ids or [])
     sig = C.plan_signature(plan)
     if not force and state is not None and state.get("command_menu_sig") == sig:
         return
@@ -101,6 +109,19 @@ def _connect_tg_with_retry(
     return None
 
 
+class Liveness:
+    """When the Telegram poll loop last completed a round (the heartbeat only pings while it is fresh)."""
+
+    def __init__(self) -> None:
+        self._at = time.monotonic()
+
+    def beat(self) -> None:
+        self._at = time.monotonic()
+
+    def fresh(self, max_age: float) -> bool:
+        return time.monotonic() - self._at <= max_age
+
+
 @dataclass
 class Services:
     """Everything main() builds, so start-up, polling and shutdown can be separate functions."""
@@ -119,10 +140,13 @@ class Services:
     automation: AutomationService
     notifier: CompletionNotifier
     router: BotRouter
+    heartbeat: Heartbeat | None = None
+    liveness: Liveness = field(default_factory=Liveness)
 
     @property
     def admin_ids(self) -> list[int]:
         return list(self.cfg["telegram"]["admin_ids"])
+
 
 
 def collect_secrets(cfg: dict[str, Any]) -> list[str]:
@@ -240,6 +264,9 @@ def build_services(
         default_save_path=qbt_cfg.get("default_save_path", ""),
         app_version=APP_VERSION,
         github_repo=GITHUB_REPO,
+        auto_backup_cfg=cfg.get("auto_backup", {}),
+        disk_forecast_cfg=cfg.get("disk_forecast", {}),
+        config_path=config_path,
     )
 
     seed_target_hours = float(bot_cfg.get("seed_target_hours", 150))
@@ -260,12 +287,25 @@ def build_services(
         quiet_check=automation.is_quiet_now,
         on_seed_target_reached=lambda _item: automation.record_seed_target_hit(),
         auto_recover_cfg=cfg.get("auto_recover", {}),
+        category_rules_cfg=cfg.get("category_rules", {}),
     )
 
+    liveness = Liveness()
+    poll_window = 2 * int(cfg["telegram"]["poll_timeout"]) + 90
+
+    def _healthy() -> bool:
+        if not liveness.fresh(poll_window):
+            return False
+        qbt.get_app_version()  # raises when qBittorrent does not answer
+        return True
+
+    heartbeat = Heartbeat(cfg.get("heartbeat", {}), stop_event, _healthy, user_agent=f"qBot/{APP_VERSION}")
+
+    auth = AuthManager(admin_ids=admin_ids, user_ids=cfg["telegram"]["user_ids"], operator_ids=cfg["telegram"].get("operator_ids", []))
     router = BotRouter(
         tg=tg,
         qbt=qbt,
-        auth=AuthManager(admin_ids=admin_ids, user_ids=cfg["telegram"]["user_ids"]),
+        auth=auth,
         translator=tr,
         default_save_path=qbt_cfg.get("default_save_path", ""),
         items_per_page=bot_cfg.get("items_per_page", 5),
@@ -280,25 +320,28 @@ def build_services(
         watchdog_restart_cmd=wd_restart_cmd,
         app_version=APP_VERSION,
         github_repo=GITHUB_REPO,
-        on_language_change=lambda: register_command_menus(tg, tr, admin_ids, state),
+        on_language_change=lambda: register_command_menus(tg, tr, admin_ids, state, operator_ids=auth.list_operators()),
         config_path=config_path,
         notifier=notifier,
         cfg=cfg,
         automation=automation,
+        heartbeat=heartbeat,
     )
 
     scheduler.start()
     watcher.start()
     automation.start()
     notifier.start()
+    heartbeat.start()
+    threading.Thread(target=router.run_power_schedules, args=(stop_event,), name="qbot-power", daemon=True).start()
     return Services(cfg, config_path, logger, stop_event, state, tr, qbt, qbt_ver, tg,
-                    scheduler, watcher, automation, notifier, router)
+                    scheduler, watcher, automation, notifier, router, heartbeat, liveness)
 
 
 def announce_startup(svc: Services) -> None:
     """Command menus, the pending update report, the ready marker and the first admin message."""
     try:
-        register_command_menus(svc.tg, svc.tr, svc.admin_ids, svc.state)
+        register_command_menus(svc.tg, svc.tr, svc.admin_ids, svc.state, operator_ids=svc.router._auth.list_operators())
     except TelegramError as exc:
         svc.logger.warning("Failed to register Telegram command menus: %s", exc)
 
@@ -326,13 +369,30 @@ def announce_startup(svc: Services) -> None:
     )
 
 
-def poll_updates(svc: Services) -> None:
-    """Long-poll Telegram until a stop is requested and hand every update to the router."""
+def handle_update_safely(svc: Services, update: dict[str, Any]) -> None:
+    """Run one update through the router; errors are logged, never raised to the dispatcher."""
+    try:
+        svc.router.handle_update(update)
+    except (TelegramError, QBittorrentError) as exc:
+        svc.logger.error("Update %s failed: %s", update.get("update_id"), exc)
+    except Exception as exc:
+        svc.logger.exception("Unexpected error handling update %s: %s", update.get("update_id"), exc)
+
+
+def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None) -> None:
+    """Long-poll Telegram until a stop is requested and hand every update to the per-chat dispatcher.
+
+    The poll loop itself never runs a handler: updates of one chat are handled in order on a worker,
+    different chats in parallel (core/dispatcher.py).
+    """
     logger, tg, stop_event = svc.logger, svc.tg, svc.stop_event
+    own = dispatcher is None
+    disp = dispatcher or ChatDispatcher(lambda upd: handle_update_safely(svc, upd))
     offset: int | None = None
     poll_timeout = int(svc.cfg["telegram"]["poll_timeout"])
 
     while not stop_event.is_set():
+        svc.liveness.beat()
         try:
             updates = tg.get_updates(offset=offset, timeout=poll_timeout)
         except TelegramAPIError as exc:
@@ -356,12 +416,9 @@ def poll_updates(svc: Services) -> None:
 
         for update in updates:
             offset = int(update["update_id"]) + 1
-            try:
-                svc.router.handle_update(update)
-            except (TelegramError, QBittorrentError) as exc:
-                logger.error("Update %s failed: %s", update.get("update_id"), exc)
-            except Exception as exc:
-                logger.exception("Unexpected error handling update %s: %s", update.get("update_id"), exc)
+            disp.submit(update_chat_key(update), update)
+    if own:
+        disp.shutdown(timeout=10.0)
 
 
 def shutdown(svc: Services) -> None:
@@ -370,6 +427,8 @@ def shutdown(svc: Services) -> None:
     svc.automation.join(timeout=5.0)
     svc.watcher.join(timeout=5.0)
     svc.scheduler.join(timeout=5.0)
+    if svc.heartbeat is not None:
+        svc.heartbeat.join(timeout=2.0)
     svc.logger.info("qbot stopped cleanly.")
 
 

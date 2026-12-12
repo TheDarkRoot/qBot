@@ -39,5 +39,5 @@ omit = ["tests/*"]
 
 [tool.coverage.report]
 # Minimum coverage: never lowered, raised as tests are added.
-fail_under = 68
+fail_under = 78
 skip_empty = true

@@ -29,6 +29,7 @@ class Command:
     aliases: tuple[str, ...] = field(default_factory=tuple)
     usage_key: str = ""
     in_menu: bool = True
+    operator: bool = False  # an admin command that operators may use too (torrent control)
 
     @property
     def desc_key(self) -> str:
@@ -57,13 +58,13 @@ COMMANDS: tuple[Command, ...] = (
     Command("errored", "torrents", admin=False, aliases=("errors",)),
     Command("find", "torrents", admin=False, usage_key="usage_word"),
     Command("add", "torrents", admin=False, usage_key="usage_link"),
-    Command("search", "torrents", usage_key="usage_word_opt"),
+    Command("search", "torrents", usage_key="usage_word_opt", operator=True),
     Command("categories", "torrents", aliases=("cats",)),
-    Command("speed", "torrents"),
-    Command("turtle", "torrents"),
+    Command("speed", "torrents", operator=True),
+    Command("turtle", "torrents", operator=True),
     Command("schedule", "torrents"),
-    Command("pauseall", "torrents"),
-    Command("resumeall", "torrents"),
+    Command("pauseall", "torrents", operator=True),
+    Command("resumeall", "torrents", operator=True),
     Command("rss", "torrents"),
     # Sistem
     Command("sysinfo", "system"),
@@ -74,6 +75,8 @@ COMMANDS: tuple[Command, ...] = (
     Command("logs", "system"),
     Command("cleanup", "system"),
     Command("update", "system"),
+    Command("pc", "system", aliases=("computer",)),
+    Command("wake", "system", usage_key="usage_pc_name_opt"),
     # Otomasyon
     Command("rules", "automation"),
     Command("autotasks", "automation"),
@@ -107,14 +110,30 @@ def resolve(text_cmd: str) -> Command | None:
     return _BY_NAME.get(name)
 
 
-def visible_commands(is_admin: bool) -> list[Command]:
-    return [c for c in COMMANDS if is_admin or not c.admin]
+Access = bool | str  # True/"admin", "operator", False/"user"
 
 
-def build_help(tr: Any, is_admin: bool, version: str) -> str:
+def access_level(access: Any) -> str:
+    """"admin" | "operator" | "user" from a bool, a level string or a core.auth.Role."""
+    if isinstance(access, bool):
+        return "admin" if access else "user"
+    value = str(getattr(access, "value", access))
+    return value if value in ("admin", "operator") else "user"
+
+
+def allowed(cmd: Command, access: Any) -> bool:
+    level = access_level(access)
+    return not cmd.admin or level == "admin" or (cmd.operator and level == "operator")
+
+
+def visible_commands(access: Any) -> list[Command]:
+    return [c for c in COMMANDS if allowed(c, access)]
+
+
+def build_help(tr: Any, access: Any, version: str) -> str:
     """Lists the commands the person can use, grouped and translated."""
     lines = [tr.t("help_title", version=escape_html(version))]
-    cmds = visible_commands(is_admin)
+    cmds = visible_commands(access)
     for group in GROUPS:
         items = [c for c in cmds if c.group == group]
         if not items:
@@ -131,10 +150,10 @@ def build_help(tr: Any, is_admin: bool, version: str) -> str:
     return "\n".join(lines)
 
 
-def menu_payload(tr: Any, is_admin: bool) -> list[dict[str, str]]:
+def menu_payload(tr: Any, access: Any) -> list[dict[str, str]]:
     """[{command, description}] for setMyCommands (Telegram: description 1-256 characters)."""
     out: list[dict[str, str]] = []
-    for c in visible_commands(is_admin):
+    for c in visible_commands(access):
         if not c.in_menu:
             continue
         desc = str(tr.t(c.desc_key)).strip()[:256] or c.name
@@ -143,29 +162,38 @@ def menu_payload(tr: Any, is_admin: bool) -> list[dict[str, str]]:
 
 
 def plan_menu_registration(
-    tr: Any, languages: Iterable[str], admin_ids: Iterable[int], user_languages: dict[int, str]
+    tr: Any,
+    languages: Iterable[str],
+    admin_ids: Iterable[int],
+    user_languages: dict[int, str],
+    operator_ids: Iterable[int] = (),
 ) -> list[tuple[dict[str, Any], list[dict[str, str]]]]:
     """(scope, commands) list for Telegram's command menu.
 
-    * Default scope: the non-admin commands; a separate entry per language via language_code.
+    * Default scope: the user commands; a separate entry per language via language_code.
     * Every admin's private chat: all commands, in that admin's own language.
+    * Every operator's private chat: the operator commands, in their own language.
     * Every user who chose a language: the user commands, in their own language.
     """
     plan: list[tuple[dict[str, Any], list[dict[str, str]]]] = []
     with tr.using(tr.default_language):
-        plan.append(({}, menu_payload(tr, False)))
+        plan.append(({}, menu_payload(tr, "user")))
     for code in languages:
         with tr.using(code):
-            plan.append(({"language_code": code}, menu_payload(tr, False)))
+            plan.append(({"language_code": code}, menu_payload(tr, "user")))
     admins = {int(a) for a in admin_ids}
+    operators = {int(o) for o in operator_ids} - admins
     for uid in sorted(admins):
         with tr.using(tr.user_language(uid)):
-            plan.append(({"scope": {"type": "chat", "chat_id": uid}}, menu_payload(tr, True)))
+            plan.append(({"scope": {"type": "chat", "chat_id": uid}}, menu_payload(tr, "admin")))
+    for uid in sorted(operators):
+        with tr.using(tr.user_language(uid)):
+            plan.append(({"scope": {"type": "chat", "chat_id": uid}}, menu_payload(tr, "operator")))
     for uid, code in sorted(user_languages.items()):
-        if int(uid) in admins:
+        if int(uid) in admins or int(uid) in operators:
             continue
         with tr.using(code):
-            plan.append(({"scope": {"type": "chat", "chat_id": int(uid)}}, menu_payload(tr, False)))
+            plan.append(({"scope": {"type": "chat", "chat_id": int(uid)}}, menu_payload(tr, "user")))
     return plan
 
 

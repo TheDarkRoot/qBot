@@ -154,6 +154,9 @@ class SearchMixin(FeatureBase):
             self._update_msg(chat_id, msg_id, t, reply_markup=mk)
             self._ack(cb_id)
         elif sub == "et" and len(parts) >= 3 and parts[2].isdigit():
+            if not ctx.is_admin:  # the engine list is a global setting; operators may only search
+                self._deny(cb_id)
+                return
             idx = int(parts[2])
             if 0 <= idx < len(ENGINE_CATALOG):
                 code = ENGINE_CATALOG[idx][0]

@@ -102,6 +102,7 @@ class FeatureBase(RouterContext):
         self._peers_cache: dict[int, list[dict[str, Any]]] = {}
         self._cats_cache: dict[int, list[str]] = {}
         self._pending_backups: dict[str, dict[str, Any]] = {}
+        self._cg_cats_cache: dict[int, list[str]] = {}
 
     def _cfg_section(self, name: str) -> dict[str, Any]:
         """Defaults merged with the live values of one config section (a copy)."""

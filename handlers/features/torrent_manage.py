@@ -237,7 +237,9 @@ class TorrentManageMixin(FeatureBase):
         toast: str | None = None, refresh: bool = False,
     ) -> None:
         torrent, sh, flt, page = view
-        if refresh:  # give qBittorrent a moment, then show the new state
+        if refresh:  # answer at once, give qBittorrent a moment, then show the new state
+            self._ack(cb_id, toast)
+            cb_id = ""
             time.sleep(0.25)
             torrent = self._find_by_short_hash(sh) or torrent
         text, markup = self.render_torrent_manage(torrent, sh, flt, page)
@@ -276,6 +278,7 @@ class TorrentManageMixin(FeatureBase):
             return
         with self._lock:
             tags = list(self._tm_tags_cache.get(chat_id, []))
+        self._ack(cb_id, self._tr.t("tm_tags_updated"))
         if idx_raw.isdigit() and int(idx_raw) < len(tags):
             tag = tags[int(idx_raw)]
             current = {t.strip() for t in str(torrent.get("tags", "")).split(",") if t.strip()}
@@ -284,7 +287,6 @@ class TorrentManageMixin(FeatureBase):
         updated = self._find_by_short_hash(sh) or torrent
         text, markup = self._render_tm_tags(chat_id, updated, sh, flt, page)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._ack(cb_id, self._tr.t("tm_tags_updated"))
 
     def _cb_tm(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, user_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.user_id, ctx.parts

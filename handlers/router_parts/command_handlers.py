@@ -14,14 +14,15 @@ class CommandHandlersMixin(RouterContext):
     """Route `/command` texts to the matching `_cmd_<name>` method according to the registry."""
 
     def _dispatch_command(self, chat_id: int, user_id: int, role: Role, cmd: str, arg: str) -> None:
-        is_admin = role is Role.ADMIN
         spec = C.resolve(cmd)
         if spec is None:
             self._send_msg(chat_id, self._tr.t("cmd_unknown", cmd=escape_html(cmd[:32])))
             return
-        if spec.admin and not is_admin:
+        if not C.allowed(spec, role):
             self._send_msg(chat_id, self._tr.t("admin_only"))
             return
+        # torrent commands give operators the control buttons; everything else stays admin-only inside
+        is_admin = role.can_control if spec.group == "torrents" else role is Role.ADMIN
         try:
             getattr(self, spec.handler)(chat_id, user_id, is_admin, arg)
         except QBittorrentError as exc:
@@ -40,7 +41,7 @@ class CommandHandlersMixin(RouterContext):
             self._tr.t(
                 "welcome_msg",
                 version=escape_html(self._app_version),
-                role=self._tr.t("role_admin" if is_admin else "role_user"),
+                role=self._tr.t(f"role_{C.access_level(self._auth.get_role(user_id))}"),
                 user_id=user_id,
                 qbt_ver=escape_html(self._qbt.get_app_version()),
                 count=len(torrents),
@@ -53,7 +54,7 @@ class CommandHandlersMixin(RouterContext):
     _cmd_status = _cmd_menu
 
     def _cmd_help(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
-        self._send_msg(chat_id, C.build_help(self._tr, is_admin, self._app_version))
+        self._send_msg(chat_id, C.build_help(self._tr, self._auth.get_role(user_id), self._app_version))
 
     def _cmd_lang(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
         self._panel(chat_id, self._render_lang_picker())
@@ -97,7 +98,7 @@ class CommandHandlersMixin(RouterContext):
         self._panel(chat_id, self.render_categories_panel(chat_id))
 
     def _cmd_speed(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
-        self._handle_speed_command(chat_id, arg)
+        self._handle_speed_command(chat_id, arg, admin=self._auth.get_role(user_id) is Role.ADMIN)
 
     def _cmd_turtle(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
         self._qbt.toggle_speed_limits_mode()
@@ -144,6 +145,30 @@ class CommandHandlersMixin(RouterContext):
 
     def _cmd_update(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
         self._run_bg(self._send_update_check, chat_id, None, None)
+
+    def _cmd_pc(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
+        self._panel(chat_id, self._render_computer_panel())
+
+    def _cmd_wake(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
+        """/wake [name]: Wake-on-LAN for the named computer (or the one the panel shows)."""
+        pcs = self._pc_list()
+        idx = self._pc_sel()
+        wanted = arg.strip().lower()
+        if wanted:
+            names = [self._pc_name(i).lower() for i in range(len(pcs))]
+            matches = [i for i, n in enumerate(names) if n == wanted] or [i for i, n in enumerate(names) if n.startswith(wanted)]
+            if len(matches) != 1:
+                listing = ", ".join(f"<code>{escape_html(self._pc_name(i))}</code>" for i in range(len(pcs))) or "—"
+                self._send_msg(chat_id, self._tr.t("pc_wake_which", names=listing))
+                return
+            idx = matches[0]
+        pc = self._pc(idx)
+        if pc is None or not pc.configured():
+            self._panel(chat_id, self._render_computer_panel())
+            return
+        msg_id = self._send_msg(chat_id, self._tr.t("pc_wol_sending", name=escape_html(self._pc_name(idx))))
+        if msg_id:
+            self._pc_thread(self._pc_wake_bg, chat_id, msg_id, user_id, idx)
 
     # ---- Otomasyon ----
 

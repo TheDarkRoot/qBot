@@ -3,11 +3,14 @@ and, where it asks for text, an `_input_<kind>` handler (see handlers/routing.py
 
 from __future__ import annotations
 
+from handlers.features.auto_backup import AutoBackupMixin
 from handlers.features.auto_tasks import AutoTasksMixin
 from handlers.features.backup import BackupMixin
 from handlers.features.categories import CategoriesMixin
+from handlers.features.category_rules import CategoryRulesMixin
 from handlers.features.digest import DigestMixin
 from handlers.features.health_monitor import HealthMonitorMixin
+from handlers.features.heartbeat import HeartbeatMixin
 from handlers.features.oom import OomMixin
 from handlers.features.opkg import OpkgMixin
 from handlers.features.peers import PeersMixin
@@ -43,6 +46,9 @@ FEATURE_MIXINS = (
     AutoTasksMixin,
     ProfilesMixin,
     PinsMixin,
+    HeartbeatMixin,
+    AutoBackupMixin,
+    CategoryRulesMixin,
 )
 
 # kind -> (minimum number of parts, takes text input)
@@ -66,4 +72,10 @@ FEATURE_ROUTES = {
     "at": (2, True),
     "pf": (2, True),
     "mp": (2, False),
+    "hk": (2, True),
+    "ab": (2, True),
+    "cg": (2, True),
 }
+
+# Feature panels that operators may use as well (torrent control); every other feature is admin-only.
+OPERATOR_FEATURES = frozenset({"tm", "pr", "sr"})

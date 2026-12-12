@@ -205,30 +205,30 @@ class TorrentViewMixin(RouterContext):
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._ack(cb_id)
             return
-        toast, flt, page = self._tr.t("batch_none_affected"), "all", 0
+        toast, flt, page, wait = self._tr.t("batch_none_affected"), "all", 0, 0.0
         if sub == "pa" and len(parts) >= 4:
             flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
             self._qbt.pause_torrents("all")
-            time.sleep(0.4)
+            wait = 0.4
             toast = self._tr.t("action_paused_all")
         elif sub == "rs" and len(parts) >= 4:
             flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
             self._qbt.resume_torrents("all")
-            time.sleep(0.4)
+            wait = 0.4
             toast = self._tr.t("action_resumed_all")
         elif sub == "pc" and len(parts) >= 4:
             flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
             hs = [str(t["hash"]) for t in self._qbt.get_torrents() if float(t.get("progress", 0.0)) >= 1.0 and not is_paused_state(str(t.get("state", "")))]
             if hs:
                 self._qbt.pause_torrents(hs)
-                time.sleep(0.3)
+                wait = 0.3
                 toast = self._tr.t("batch_paused_done", count=len(hs))
         elif sub == "re" and len(parts) >= 4:
             flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
             hs = [str(t["hash"]) for t in self._qbt.get_torrents() if t.get("state") in ("error", "missingFiles")]
             if hs:
                 self._qbt.recheck_torrents(hs)
-                time.sleep(0.3)
+                wait = 0.3
                 toast = self._tr.t("batch_rechecked_err", count=len(hs))
         elif sub == "ra" and len(parts) >= 4:
             flt, page = parts[2], int(parts[3]) if parts[3].isdigit() else 0
@@ -243,16 +243,19 @@ class TorrentViewMixin(RouterContext):
                 hs = [str(t["hash"]) for t in self._qbt.get_torrents(category=cn)]
                 if hs:
                     self._qbt.pause_torrents(hs) if sub == "cp" else self._qbt.resume_torrents(hs)
-                    time.sleep(0.3)
+                    wait = 0.3
                     toast = self._tr.t("batch_cat_paused" if sub == "cp" else "batch_cat_resumed", cat=cn, count=len(hs))
+        self._ack(cb_id, toast)  # answered at once; the panel follows once qBittorrent has applied it
+        if wait:
+            time.sleep(wait)
         text, markup = self._render_batch_panel(chat_id, flt, page)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._ack(cb_id, toast)
 
     def _preset_label(self, kb: int) -> str:
         return "∞" if kb == 0 else (f"{kb // 1024}M" if kb >= 1024 else f"{kb}K")
 
-    def _render_speed_panel(self) -> tuple[str, dict[str, Any]]:
+    def _render_speed_panel(self, admin: bool = True) -> tuple[str, dict[str, Any]]:
+        """Global speed limits. Operators come from the torrents hub, admins from Settings → Downloads & Speed."""
         trf, t_on, unlim = self._qbt.get_transfer_info(), self._qbt.get_speed_limits_mode(), self._tr.t("unlimited")
         ts = self._tr.t("turtle_on" if t_on else "turtle_off")
         text = self._tr.t("speed_msg", dl=format_speed(trf.get("dl_info_speed", 0)), ul=format_speed(trf.get("up_info_speed", 0)), dl_limit=format_limit(trf.get("dl_rate_limit", 0), unlim), ul_limit=format_limit(trf.get("up_rate_limit", 0), unlim), turtle=ts)
@@ -260,11 +263,11 @@ class TorrentViewMixin(RouterContext):
             [{"text": f"⬇️ {self._preset_label(kb)}", "callback_data": f"sp:dl:{kb}"} for kb in _GLOBAL_DL_PRESETS_KB],
             [{"text": f"⬆️ {self._preset_label(kb)}", "callback_data": f"sp:ul:{kb}"} for kb in _GLOBAL_UL_PRESETS_KB],
             [{"text": f"🐢 {self._tr.t('btn_turtle_toggle')}: {ts}", "callback_data": "sp:tu"}],
-            [self._btn_back("cf:c:dl"), self._btn_refresh("sp:m"), self._btn_home()],
+            [self._btn_back("cf:c:dl" if admin else "hb:tr"), self._btn_refresh("sp:m"), self._btn_home()],
         ]
         return text, {"inline_keyboard": rows}
 
-    def _handle_speed_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str]) -> None:
+    def _handle_speed_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], admin: bool = True) -> None:
         toast = self._tr.t("callback_refreshed")
         if parts[1] == "dl" and len(parts) >= 3 and parts[2].isdigit():
             self._qbt.set_global_download_limit(int(parts[2]) * 1024)
@@ -275,13 +278,13 @@ class TorrentViewMixin(RouterContext):
         elif parts[1] == "tu":
             self._qbt.toggle_speed_limits_mode()
             toast = self._tr.t("turtle_toggled_on" if self._qbt.get_speed_limits_mode() else "turtle_toggled_off")
-        text, markup = self._render_speed_panel()
+        text, markup = self._render_speed_panel(admin)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, toast)
 
-    def _handle_speed_command(self, chat_id: int, arg: str) -> None:
+    def _handle_speed_command(self, chat_id: int, arg: str, admin: bool = True) -> None:
         if not arg:
-            text, markup = self._render_speed_panel()
+            text, markup = self._render_speed_panel(admin)
             self._send_panel(chat_id, text, reply_markup=markup)
             return
         tokens = arg.split()
@@ -300,7 +303,7 @@ class TorrentViewMixin(RouterContext):
             self._qbt.set_global_download_limit(limit_bytes)
         else:
             self._qbt.set_global_upload_limit(limit_bytes)
-        text, markup = self._render_speed_panel()
+        text, markup = self._render_speed_panel(admin)
         self._send_panel(chat_id, text, reply_markup=markup)
 
     def _send_list(self, chat_id: int, flt: str, page: int, is_admin: bool = True) -> None:
@@ -650,27 +653,25 @@ class TorrentViewMixin(RouterContext):
             self._update_msg(chat_id, msg_id, self._tr.t("delete_confirm_msg", name=escape_html(str(torrent.get("name", "Unknown")))), reply_markup=mk)
             self._ack(cb_id)
             return
-        toast, upd = "", None
-        if action == "ps":
-            self._qbt.pause_torrents(fh)
-            toast, upd = self._tr.t("action_paused"), self._wait_torrent_state(short_hash, lambda t: is_paused_state(str(t.get("state", ""))))
-        elif action == "rs":
-            self._qbt.resume_torrents(fh)
-            toast, upd = self._tr.t("action_resumed"), self._wait_torrent_state(short_hash, lambda t: not is_paused_state(str(t.get("state", ""))))
-        elif action == "fs":
-            self._qbt.force_start_torrents(fh, value=True)
-            toast, upd = self._tr.t("action_force_started"), self._wait_torrent_state(short_hash, _is_forced_state)
-        elif action == "nf":
-            self._qbt.force_start_torrents(fh, value=False)
-            toast, upd = self._tr.t("action_normal_mode"), self._wait_torrent_state(short_hash, lambda t: not _is_forced_state(t))
-        elif action == "rc":
-            self._qbt.recheck_torrents(fh)
-            toast = self._tr.t("action_rechecked")
-            time.sleep(0.3)
-        elif action == "ra":
-            self._qbt.reannounce_torrents(fh)
-            toast = self._tr.t("action_reannounced")
-        self._show_detail(cb_id, chat_id, msg_id, short_hash, flt, page, is_admin=True, toast=toast, torrent=upd)
+        # (toast, qBittorrent call, state the detail page waits for). The press is answered at once;
+        # the page is redrawn when qBittorrent shows the new state (at most ~2 s).
+        actions: dict[str, tuple[str, Callable[[], Any], Callable[[dict[str, Any]], bool] | None]] = {
+            "ps": ("action_paused", lambda: self._qbt.pause_torrents(fh), lambda t: is_paused_state(str(t.get("state", "")))),
+            "rs": ("action_resumed", lambda: self._qbt.resume_torrents(fh), lambda t: not is_paused_state(str(t.get("state", "")))),
+            "fs": ("action_force_started", lambda: self._qbt.force_start_torrents(fh, value=True), _is_forced_state),
+            "nf": ("action_normal_mode", lambda: self._qbt.force_start_torrents(fh, value=False), lambda t: not _is_forced_state(t)),
+            "rc": ("action_rechecked", lambda: self._qbt.recheck_torrents(fh), lambda t: str(t.get("state", "")).startswith("checking")),
+            "ra": ("action_reannounced", lambda: self._qbt.reannounce_torrents(fh), None),
+        }
+        spec = actions.get(action)
+        if spec is None:
+            self._show_detail(cb_id, chat_id, msg_id, short_hash, flt, page, is_admin=True)
+            return
+        toast_key, call, done = spec
+        call()
+        self._ack(cb_id, self._tr.t(toast_key))
+        upd = self._wait_torrent_state(short_hash, done) if done is not None else None
+        self._show_detail("", chat_id, msg_id, short_hash, flt, page, is_admin=True, torrent=upd)
 
     def _run_delete_confirmed(self, cb_id: str, chat_id: int, msg_id: int, mode: str, short_hash: str, flt: str, page: int) -> None:
         torrent = self._find_by_short_hash(short_hash)
@@ -679,9 +680,9 @@ class TorrentViewMixin(RouterContext):
             return
         df = mode == "f"
         self._qbt.delete_torrents(str(torrent["hash"]), delete_files=df)
+        self._ack(cb_id, self._tr.t("deleted_files" if df else "deleted_keep"))
         with self._lock:
             self._hash_cache.pop(short_hash, None)
         time.sleep(0.3)
         text, markup = self._render_list(flt, page, is_admin=True, sort_code=self._get_sort(chat_id))
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
-        self._ack(cb_id, self._tr.t("deleted_files" if df else "deleted_keep"))

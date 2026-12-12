@@ -378,7 +378,7 @@ class MenuMixin(RouterContext):
     # Hub pages                                                           #
     # ------------------------------------------------------------------ #
 
-    def _render_torrents_hub(self, is_admin: bool, notice: str = "", chat_id: int | None = None) -> tuple[str, dict[str, Any]]:
+    def _render_torrents_hub(self, is_admin: bool, notice: str = "", chat_id: int | None = None, can_control: bool | None = None) -> tuple[str, dict[str, Any]]:
         t = self._tr.t
         sort_code = self._get_sort(chat_id) if chat_id is not None else "ad"
         sf, sr, sk = _SORT_MODES.get(sort_code, _SORT_MODES["ad"])
@@ -402,8 +402,9 @@ class MenuMixin(RouterContext):
         if notice:
             text = f"{notice}\n\n{text}"
         rows: list[list[dict[str, str]]] = [[{"text": f"📋 {t('filter_all')}", "callback_data": "ls:all:0"}]]
-        if is_admin:
+        if is_admin if can_control is None else can_control:  # operators: search and the control buttons
             rows[0].append({"text": f"🔎 {t('menu_btn_search')}", "callback_data": "sr:m"})
+        if is_admin:
             rows.append([{"text": f"🏷 {t('menu_btn_categories')}", "callback_data": "ct:m"}, {"text": f"📡 {t('menu_btn_rss')}", "callback_data": "rs:fd"}])
             rows.append([{"text": f"⚡ {t('settings_cat_dl')}", "callback_data": "cf:c:dl"}])
         rows.append([self._btn_home(), self._btn_refresh("hb:tr")])
@@ -442,9 +443,9 @@ class MenuMixin(RouterContext):
         lines.extend(self._dash_updates_section())
         return "\n".join(lines), {"inline_keyboard": rows}
 
-    def _handle_hub_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], is_admin: bool) -> None:
+    def _handle_hub_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], is_admin: bool, can_control: bool | None = None) -> None:
         if parts[1] == "tr":
-            text, markup = self._render_torrents_hub(is_admin, chat_id=chat_id)
+            text, markup = self._render_torrents_hub(is_admin, chat_id=chat_id, can_control=can_control)
         elif parts[1] == "sy" and is_admin:
             text, markup = self._render_system_hub()
         else:

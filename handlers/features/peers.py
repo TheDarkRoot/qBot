@@ -97,10 +97,10 @@ class PeersMixin(FeatureBase):
             if 0 <= pidx < len(plist):
                 addr = plist[pidx]["addr"]
                 self._qbt.ban_peers([addr])
+                self._ack(cb_id, self._tr.t("pr_banned", peer=addr))
                 time.sleep(0.3)
                 t, mk = self._render_peers(chat_id, torrent, sh, flt, page, ppage)
                 self._update_msg(chat_id, msg_id, t, reply_markup=mk)
-                self._ack(cb_id, self._tr.t("pr_banned", peer=addr))
             else:
                 self._ack(cb_id)
         elif sub == "rn":

@@ -17,6 +17,7 @@ from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core import notify_buttons as nb
+from core.disk_forecast import DiskForecaster
 from core.formatters import fmt_hours, fmt_num, fmt_pct_sign, format_duration, format_size, is_paused_state
 from core.i18n import Translator
 from core.localize import per_recipient_language, recipients
@@ -25,6 +26,7 @@ from core.security import safe_command_argv
 from core.state import StateStore
 from core.traffic import TrafficMeter
 from core.wan_monitor import WanMonitor, fmt_duration, fmt_range
+from monitor.backup_ops import build_encrypted_backup
 from monitor.entware_ops import (
     check_opkg_updates,
     get_smart_test_snapshot,
@@ -61,7 +63,7 @@ def fetch_public_trackers(url: str, max_count: int = 25) -> tuple[list[str], boo
         ctx = ssl.create_default_context()
         req = urllib.request.Request(
             url=cleaned_url,
-            headers={"User-Agent": "qbot/2.6"},
+            headers={"User-Agent": "qBot"},
         )
         try:
             with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
@@ -175,6 +177,9 @@ class AutomationService:
         default_save_path: str = "",
         app_version: str = "",
         github_repo: str = "",
+        auto_backup_cfg: dict[str, Any] | None = None,
+        disk_forecast_cfg: dict[str, Any] | None = None,
+        config_path: Path | None = None,
     ) -> None:
         self._qbt = qbt
         self._app_version = str(app_version or "")
@@ -242,6 +247,22 @@ class AutomationService:
         }
         self._last_disk_check = float("-inf")  # first check right away
 
+        abc = auto_backup_cfg or {}
+        self._auto_backup: dict[str, Any] = {
+            "enabled": bool(abc.get("enabled", False)),
+            "weekday": max(0, min(6, int(abc.get("weekday", 6)))),
+            "time": self._normalize_hhmm(str(abc.get("time") or "04:30"), "04:30"),
+            "key": str(abc.get("key") or ""),
+        }
+        self._config_path = Path(config_path) if config_path is not None else None
+
+        dfc = disk_forecast_cfg or {}
+        self._disk_forecast: dict[str, Any] = {
+            "enabled": bool(dfc.get("enabled", False)),
+            "alert_hours": max(1, min(720, int(dfc.get("alert_hours", 48) or 48))),
+        }
+        self.forecaster = DiskForecaster(state)
+
         self.traffic = TrafficMeter(state, qbt, enabled=bool((traffic_cfg or {}).get("enabled", False)))
         self.wan = WanMonitor(state, wan_monitor_cfg)
 
@@ -250,9 +271,9 @@ class AutomationService:
         self._smart_devices = list(smart_devices) if smart_devices is not None else ["auto"]
         self._default_save_path = str(default_save_path or "").strip()
 
-        self._last_oom_check = 0.0
-        self._last_oom_alert = 0.0
-        self._last_wan_check = 0.0
+        self._last_oom_check = float("-inf")  # monotonic time starts near 0 after a router boot
+        self._last_oom_alert = float("-inf")
+        self._last_wan_check = float("-inf")
         self._smart_task_running = False
         self._thread = threading.Thread(target=self._run, name="qbot-auto", daemon=True)
 
@@ -415,6 +436,124 @@ class AutomationService:
                 self._disk_guard["path"] = str(kwargs["path"] or "").strip()
             self._last_disk_check = float("-inf")  # first check right away
             return dict(self._disk_guard)
+
+    # ---- Weekly encrypted backup ----
+
+    def get_auto_backup_config(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._auto_backup)
+
+    def update_auto_backup_config(self, **kwargs: Any) -> dict[str, Any]:
+        with self._lock:
+            if "enabled" in kwargs:
+                self._auto_backup["enabled"] = bool(kwargs["enabled"])
+            if "weekday" in kwargs:
+                self._auto_backup["weekday"] = max(0, min(6, int(kwargs["weekday"])))
+            if "time" in kwargs:
+                self._auto_backup["time"] = self._normalize_hhmm(str(kwargs["time"]), self._auto_backup["time"])
+            if "key" in kwargs:
+                self._auto_backup["key"] = str(kwargs["key"] or "")
+            return dict(self._auto_backup)
+
+    def _check_auto_backup_once(self, now_dt: datetime | None = None) -> None:
+        cfg = self.get_auto_backup_config()
+        if not (cfg["enabled"] and cfg["key"]) or self._config_path is None:
+            return
+        now_dt = now_dt or datetime.now()
+        hh, mm = map(int, cfg["time"].split(":"))
+        if now_dt.weekday() != cfg["weekday"] or (now_dt.hour, now_dt.minute) < (hh, mm):
+            return
+        today = now_dt.strftime("%Y-%m-%d")
+        if self._state is None or str(self._state.get("auto_backup_last") or "") == today:
+            return
+        self._state.set("auto_backup_last", today)
+        self.send_auto_backup_now()
+
+    def send_auto_backup_now(self, chat_id: int | None = None) -> bool:
+        """Build the weekly encrypted backup with the stored key and send it to the admins (or one chat)."""
+        cfg = self.get_auto_backup_config()
+        if not cfg["key"] or self._config_path is None:
+            return False
+        try:
+            filename, content = build_encrypted_backup(
+                self._config_path, self._config_path.parent / "state.json",
+                app_version=self._app_version, key_record=cfg["key"], prefix="qbot_weekly_backup",
+            )
+        except (OSError, ValueError) as exc:
+            self._logger.error("Weekly backup failed: %s", exc)
+            self._send_key_alert("ab_failed", [], True, error=escape_html(str(exc)[:200]))
+            return False
+        if self._state is not None:
+            self._state.set("auto_backup_last_sent", datetime.now().strftime("%Y-%m-%d %H:%M"))
+        if chat_id is not None:
+            with self._tr.using(self._tr.user_language(int(chat_id))):
+                return self._send_backup_file(int(chat_id), filename, content)
+        self._send_auto_backup(filename, content)
+        return True
+
+    def _send_backup_file(self, chat_id: int, filename: str, content: bytes) -> bool:
+        caption = self._tr.t("ab_caption", size=format_size(len(content)))
+        try:
+            self._tg.send_document(chat_id=chat_id, filename=filename, content=content, caption=caption)
+            return True
+        except TelegramError as exc:
+            self._logger.warning("Weekly backup could not be sent to %s: %s", chat_id, exc)
+            return False
+
+    @per_recipient_language
+    def _send_auto_backup(self, filename: str, content: bytes) -> None:
+        for cid in recipients(self):
+            self._send_backup_file(cid, filename, content)
+
+    # ---- Disk-full forecast ----
+
+    def get_disk_forecast_config(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._disk_forecast)
+
+    def update_disk_forecast_config(self, **kwargs: Any) -> dict[str, Any]:
+        with self._lock:
+            if "enabled" in kwargs:
+                self._disk_forecast["enabled"] = bool(kwargs["enabled"])
+            if "alert_hours" in kwargs:
+                self._disk_forecast["alert_hours"] = max(1, min(720, int(kwargs["alert_hours"])))
+            return dict(self._disk_forecast)
+
+    def disk_forecast(self, now: float | None = None) -> dict[str, Any] | None:
+        """Current forecast for the watched disk (reserve = the Disk Guard minimum when it is on)."""
+        guard = self.get_disk_guard_config()
+        reserve = int(guard["min_free_gb"] * 1024**3) if guard["enabled"] else 0
+        return self.forecaster.forecast(reserve_bytes=reserve, now=now)
+
+    def _check_disk_forecast_once(self, now: float | None = None) -> None:
+        cfg = self.get_disk_forecast_config()
+        if not cfg["enabled"] or not self.forecaster.sample_due(now):
+            return
+        path, free = self.disk_guard_free_bytes()
+        if free is None:
+            return
+        self.forecaster.add_sample(path, free, now)
+        fc = self.disk_forecast(now)
+        if fc is None or fc["hours"] is None or fc["hours"] > cfg["alert_hours"]:
+            return
+        ts = time.time() if now is None else now
+        last = float(self._state.get("disk_forecast_alerted_at", 0) or 0) if self._state is not None else 0.0
+        if ts - last < 12 * 3600:
+            return
+        if self._state is not None:
+            self._state.set("disk_forecast_alerted_at", ts)
+        self._send_forecast_alert(path, fc)
+
+    @per_recipient_language
+    def _send_forecast_alert(self, path: str, fc: dict[str, Any]) -> None:
+        text = self._tr.t(
+            "df_alert",
+            path=escape_html(path),
+            eta=format_duration(int(fc["hours"] * 3600), 2),
+            rate=format_size(abs(int(fc["rate_per_day"]))),
+            free=format_size(int(fc["free"])),
+        )
+        self._broadcast(text, reply_markup=nb.with_nav(self._tr, [("💽", "btn_disk_guard", "dk:m")]), critical=True)
 
     def disk_guard_paused_hashes(self) -> list[str]:
         raw = self._state.get("disk_guard_paused", []) if self._state is not None else []
@@ -1014,6 +1153,8 @@ class AutomationService:
             try:
                 self._check_oom_once()
                 self._check_disk_guard_once()
+                self._check_disk_forecast_once()
+                self._check_auto_backup_once()
                 self._check_digest_once()
                 self._check_auto_opkg_once()
                 self._check_qbot_update_once()

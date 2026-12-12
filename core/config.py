@@ -51,6 +51,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "bot_token": "",
         "admin_ids": [],
         "user_ids": [],
+        "operator_ids": [],
         "poll_timeout": 30,
         "allow_groups": False,
     },
@@ -194,6 +195,29 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "menu": {
         "pinned": [],
     },
+    "auto_backup": {
+        "enabled": False,
+        "weekday": 6,
+        "time": "04:30",
+        "key": "",
+    },
+    "heartbeat": {
+        "enabled": False,
+        "url": "",
+        "interval_min": 5,
+    },
+    "disk_forecast": {
+        "enabled": False,
+        "alert_hours": 48,
+    },
+    "computers": {
+        "extra": [],
+        "schedules": [],
+    },
+    "category_rules": {
+        "enabled": False,
+        "rules": [],
+    },
 }
 
 
@@ -271,6 +295,7 @@ def load_config(config_path: Path) -> tuple[dict[str, Any], list[str]]:
         ("QBOT_BOT_TOKEN", ("telegram", "bot_token"), str),
         ("QBOT_ADMIN_IDS", ("telegram", "admin_ids"), _parse_int_list),
         ("QBOT_USER_IDS", ("telegram", "user_ids"), _parse_int_list),
+        ("QBOT_OPERATOR_IDS", ("telegram", "operator_ids"), _parse_int_list),
         ("QBOT_QBT_URL", ("qbittorrent", "url"), str),
         ("QBOT_QBT_USERNAME", ("qbittorrent", "username"), str),
         ("QBOT_QBT_PASSWORD", ("qbittorrent", "password"), str),
@@ -315,6 +340,12 @@ def _validate_config(cfg: dict[str, Any]) -> None:
         isinstance(uid, int) and not isinstance(uid, bool) for uid in user_ids
     ):
         raise ConfigError("All entries in 'telegram.user_ids' must be integers.")
+
+    operator_ids = cfg["telegram"].get("operator_ids", [])
+    if not isinstance(operator_ids, list) or not all(
+        isinstance(uid, int) and not isinstance(uid, bool) for uid in operator_ids
+    ):
+        raise ConfigError("All entries in 'telegram.operator_ids' must be integers.")
 
     poll_timeout = cfg["telegram"].get("poll_timeout", 30)
     if not isinstance(poll_timeout, int) or not (5 <= poll_timeout <= 60):

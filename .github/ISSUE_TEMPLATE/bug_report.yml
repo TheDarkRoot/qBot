@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in qBot does not work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Security problems:** please do not file them here — see [SECURITY.md](https://github.com/TheDarkRoot/qBot/blob/main/SECURITY.md).
+        Remove bot tokens, passwords, heartbeat URLs and personal IDs from anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: qBot version
+      description: Shown by /start or on the dashboard.
+      placeholder: "2.28.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Entware (Keenetic)
+        - OpenWrt
+        - Linux (systemd)
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: qbittorrent
+    attributes:
+      label: qBittorrent version
+      placeholder: "5.0.2"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The steps that lead to the problem (commands or buttons you pressed).
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log excerpt
+      description: The relevant lines of /tmp/qbot.log (Entware) or the console, with secrets removed.
+      render: text

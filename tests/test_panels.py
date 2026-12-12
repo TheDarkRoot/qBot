@@ -23,7 +23,7 @@ FEATURE_MODULES = [importlib.import_module(f"handlers.features.{m.name}") for m 
 
 H = "0123456789abcdef0123456789abcdef01234567"
 OPS_KINDS = ("tm", "rs", "sv", "op", "sm", "om", "dg", "ss", "ms", "us")
-TOOLS_KINDS = ("sr", "ct", "pr", "bk", "qh", "rl", "at", "pf", "mp")
+TOOLS_KINDS = ("sr", "ct", "pr", "bk", "qh", "rl", "at", "pf", "mp", "hk", "ab", "cg")
 TORRENT = {"hash": H, "name": "Ubuntu ISO", "category": "linux", "tags": "iso, lts", "save_path": "/mnt/d",
            "state": "uploading", "progress": 1.0, "size": 4 << 30, "priority": 0, "num_seeds": 3, "num_leechs": 1,
            "dlspeed": 0, "upspeed": 2048, "ratio": 1.5, "auto_tmm": False, "seq_dl": False}
@@ -139,6 +139,7 @@ class PanelCrawlTests(unittest.TestCase):
             ("sr", r.render_search_home()), ("ct", r.render_categories_panel(100)), ("bk", r.render_backup_panel()),
             ("qh", r.render_quiet_panel()), ("rl", r.render_smart_rules_panel()), ("at", r.render_auto_tasks_panel()),
             ("pf", r.render_profiles_panel()), ("mp", r.render_menu_pins_panel()),
+            ("hk", r.render_heartbeat_panel()), ("ab", r.render_auto_backup_panel()), ("cg", r.render_category_rules_panel()),
         ]
         r.send_services_bg(100, 5)
         r.send_opkg_check_bg(100, 5)
