@@ -172,9 +172,14 @@ class PreaddMixin(RouterContext):
             }
         return pid
 
-    def _open_preadd_for_links(self, chat_id: int, user_id: int, links: list[str]) -> None:
-        label = self._extract_magnet_name(links[0]) if len(links) == 1 else f"{len(links)} link"
+    def _open_preadd_for_links(self, chat_id: int, user_id: int, links: list[str], approved: bool = False,
+                               label: str = "") -> None:
+        if label:
+            label = truncate(label, 54)   # e.g. a search result title: an indexer link may carry its API key
+        else:
+            label = self._extract_magnet_name(links[0]) if len(links) == 1 else f"{len(links)} link"
         pid = self._create_pending(user_id=user_id, kind="links", label=label, links=links)
+        self._pending_adds[pid]["approved"] = approved   # an admin approved this user's request
         text, markup = self._render_preadd(pid)
         self._send_msg(chat_id, text, reply_markup=markup)
 
@@ -203,7 +208,7 @@ class PreaddMixin(RouterContext):
             return
         self._handle_torrent_document(chat_id, user_id, document)
 
-    def _handle_torrent_document(self, chat_id: int, user_id: int, document: dict[str, Any]) -> None:
+    def _handle_torrent_document(self, chat_id: int, user_id: int, document: dict[str, Any], approved: bool = False) -> None:
         filename = str(document.get("file_name") or "file.torrent")
         if not (filename.lower().endswith(".torrent") or str(document.get("mime_type") or "") == "application/x-bittorrent"):
             return
@@ -222,6 +227,7 @@ class PreaddMixin(RouterContext):
                 self._send_msg(chat_id, self._tr.t("torrent_invalid", name=escape_html(truncate(filename, 54)), error=escape_html(str(exc)[:160])))
                 return
             pid = self._create_pending(user_id=user_id, kind="file", label=truncate(filename, 54), filename=filename, content=content)
+            self._pending_adds[pid]["approved"] = approved
             text, markup = self._render_preadd(pid)
             self._send_msg(chat_id, text, reply_markup=markup)
         except TelegramError as exc:
@@ -673,10 +679,13 @@ class PreaddMixin(RouterContext):
         return None
 
     def _record_adder(self, item: dict[str, Any]) -> None:
-        """Remember who added the torrent(s), so that person is told when they finish (core/adders.py)."""
+        """Remember who added the torrent(s): finish notice, "My torrents", daily limit (core/adders.py)."""
+        uid = int(item.get("user_id") or 0)
         hashes = [str(item.get("already_added_hash") or ""), str(item.get("info_hash") or "")]
         hashes += adders.hashes_from_links(item.get("links") or [])
-        adders.record(self._state, [h for h in hashes if h], int(item.get("user_id") or 0))
+        adders.record(self._state, [h for h in hashes if h], uid)
+        if uid and not item.get("approved") and self._auth.get_role(uid) is not Role.ADMIN:
+            adders.count_add(self._state, uid, max(1, len(item.get("links") or [])))
 
     def _preadd_add_links(self, item: dict[str, Any]) -> str:
         ok = self._qbt.add_magnet(

@@ -237,7 +237,7 @@ class CoreCallbacksMixin(RouterContext):
 
     def _cb_tf(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts
-        self._handle_traffic_callback(cb_id, chat_id, msg_id, parts)
+        self._handle_traffic_callback(cb_id, chat_id, msg_id, parts, int(ctx.user_id))
 
     def _cb_dk(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, user_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.user_id, ctx.parts

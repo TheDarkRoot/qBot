@@ -26,6 +26,15 @@ def _parse_hhmm(value: str, fallback: tuple[int, int]) -> tuple[int, int]:
     return fallback
 
 
+DAY_MODES = ("window", "day", "night")   # per weekday: follow the night window, day limits all day, night limits all day
+
+
+def normalize_day_modes(value: Any) -> list[str]:
+    """Seven modes, Monday first; anything unknown becomes "window"."""
+    raw = list(value) if isinstance(value, (list, tuple)) else []
+    return [str(raw[i]) if i < len(raw) and str(raw[i]) in DAY_MODES else "window" for i in range(7)]
+
+
 class SpeedScheduler:
     """Zero-dependency day/night global speed profile scheduler."""
 
@@ -55,6 +64,7 @@ class SpeedScheduler:
         self._day_dl_kb = 3072
         self._day_ul_kb = 512
         self._notify = False
+        self._day_modes = ["window"] * 7
         self._set_fields({k: v for k, v in cfg.items() if k in self.FIELDS})
 
         self._active_profile: str | None = None
@@ -77,6 +87,9 @@ class SpeedScheduler:
 
     def current_window_profile(self, now: datetime | None = None) -> str:
         cur = now or datetime.now()
+        mode = self._day_modes[cur.weekday()]
+        if mode != "window":
+            return mode          # e.g. the weekend on night limits all day
         cur_min = cur.hour * 60 + cur.minute
         start_min = self._night_start[0] * 60 + self._night_start[1]
         end_min = self._night_end[0] * 60 + self._night_end[1]
@@ -102,10 +115,11 @@ class SpeedScheduler:
                 "night_ul_bytes": self._night_ul_kb * 1024,
                 "day_dl_bytes": self._day_dl_kb * 1024,
                 "day_ul_bytes": self._day_ul_kb * 1024,
+                "day_modes": list(self._day_modes),
             }
 
     FIELDS = ("night_start", "night_end", "night_dl_limit_kb", "night_ul_limit_kb", "day_dl_limit_kb",
-              "day_ul_limit_kb", "notify_on_switch", "check_interval")
+              "day_ul_limit_kb", "notify_on_switch", "check_interval", "day_modes")
 
     def _set_fields(self, changes: dict[str, Any]) -> None:
         with self._lock:
@@ -121,6 +135,8 @@ class SpeedScheduler:
                 self._notify = bool(changes["notify_on_switch"])
             if "check_interval" in changes:
                 self._interval = max(15, int(changes["check_interval"] or 60))
+            if "day_modes" in changes:
+                self._day_modes = normalize_day_modes(changes["day_modes"])
 
     def config_values(self) -> dict[str, Any]:
         """Current settings in config.json form (HH:MM strings, KB/s limits)."""
@@ -135,6 +151,7 @@ class SpeedScheduler:
                 "day_dl_limit_kb": self._day_dl_kb,
                 "day_ul_limit_kb": self._day_ul_kb,
                 "notify_on_switch": self._notify,
+                "day_modes": list(self._day_modes),
             }
 
     def update_config(self, **changes: Any) -> dict[str, Any]:
@@ -226,7 +243,7 @@ class SpeedScheduler:
             except QBittorrentError as exc:
                 self._logger.debug("Scheduler tick skipped (qBittorrent error): %s", exc)
             except Exception as exc:
-                self._logger.error("Unexpected scheduler error: %s", exc)
+                self._logger.exception("Unexpected scheduler error: %s", exc)
 
             self._stop_event.wait(self._interval)
         self._logger.info("Speed scheduler stopped.")

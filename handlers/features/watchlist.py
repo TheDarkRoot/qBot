@@ -64,7 +64,7 @@ class WatchlistMixin(FeatureBase):
                 self._ack(ctx.cb_id, t("wl_hit_gone"), alert=True)
                 return
             self._ack(ctx.cb_id)
-            self._open_preadd_for_links(ctx.chat_id, ctx.user_id, [str(hit["magnet"])])
+            self._open_preadd_for_links(ctx.chat_id, ctx.user_id, [str(hit["magnet"])], label=str(hit.get("title") or ""))
             return
         if sub == "tg":
             self._save_cfg({("watchlist", "enabled"): not cfg["enabled"]})

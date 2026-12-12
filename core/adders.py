@@ -1,7 +1,9 @@
-"""Who added which torrent through the bot, so that person hears when it finishes.
+"""Who added which torrent through the bot: finish notices, "My torrents" and per-user limits.
 
-Kept in state.json under "torrent_adders": {info hash (lower-case hex): {"uid": int, "at": epoch}}.
-Entries are removed when the finish notice is sent and expire after MAX_AGE_SEC otherwise.
+Kept in state.json under "torrent_adders":
+    {info hash (lower-case hex): {"uid": int, "at": epoch, "notified": bool}}
+An entry stays while the torrent exists in qBittorrent (prune() drops the others), so a user can
+still see "their" torrents after the finish notice was sent.
 """
 
 from __future__ import annotations
@@ -10,11 +12,14 @@ import base64
 import re
 import time
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 
 STATE_KEY = "torrent_adders"
-MAX_ENTRIES = 500
-MAX_AGE_SEC = 60 * 24 * 3600.0
+COUNTS_KEY = "add_counts"
+MAX_ENTRIES = 2000
+PRUNE_GRACE_SEC = 24 * 3600.0     # a just-added torrent may not be listed by qBittorrent yet
+DAILY_LIMITS = (0, 3, 5, 10, 20)  # Settings → Users cycles through these (0 = no limit)
 
 _BTIH_RE = re.compile(r"xt=urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})(?=$|&)")
 
@@ -44,19 +49,28 @@ def hashes_from_links(links: Iterable[str]) -> list[str]:
 
 def _load(state: Any) -> dict[str, dict[str, Any]]:
     raw = state.get(STATE_KEY) if state is not None else None
-    return raw if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict):
+        return {}
+    return {h: v for h, v in raw.items() if isinstance(v, dict)}
+
+
+def _uid(entry: dict[str, Any] | None) -> int | None:
+    try:
+        return int((entry or {}).get("uid") or 0) or None
+    except (TypeError, ValueError):
+        return None
 
 
 def record(state: Any, hashes: Iterable[str], user_id: int, now: float | None = None) -> None:
-    if state is None:
+    if state is None or not user_id:
         return
     now = time.time() if now is None else now
-    data = {h: v for h, v in _load(state).items() if isinstance(v, dict) and now - float(v.get("at") or 0) < MAX_AGE_SEC}
+    data = _load(state)
     changed = False
     for raw in hashes:
         h = normalize_hash(raw)
         if h:
-            data[h] = {"uid": int(user_id), "at": now}
+            data[h] = {"uid": int(user_id), "at": now, "notified": False}
             changed = True
     if not changed:
         return
@@ -66,15 +80,68 @@ def record(state: Any, hashes: Iterable[str], user_id: int, now: float | None = 
     state.set(STATE_KEY, data)
 
 
-def pop(state: Any, info_hash: str) -> int | None:
-    """The user who added this torrent (and forget the entry), or None."""
+def owner(state: Any, info_hash: str) -> int | None:
+    """Who added this torrent through the bot (None when unknown)."""
+    return _uid(_load(state).get(normalize_hash(info_hash)))
+
+
+def owned_by(state: Any, user_id: int) -> set[str]:
+    """The hashes of the torrents this person added."""
+    return {h for h, v in _load(state).items() if _uid(v) == int(user_id)}
+
+
+def take_notice(state: Any, info_hash: str) -> int | None:
+    """The user to tell that this torrent finished, once (the entry itself is kept for "My torrents")."""
     h = normalize_hash(info_hash)
     data = _load(state)
-    entry = data.pop(h, None) if h else None
-    if entry is None:
+    entry = data.get(h) if h else None
+    if entry is None or entry.get("notified"):
         return None
+    entry["notified"] = True
     state.set(STATE_KEY, data)
+    return _uid(entry)
+
+
+def prune(state: Any, present: Iterable[str], now: float | None = None) -> int:
+    """Forget torrents that are no longer in qBittorrent (after a grace period); returns how many."""
+    if state is None:
+        return 0
+    now = time.time() if now is None else now
+    keep = {normalize_hash(h) for h in present}
+    data = _load(state)
+    gone = [h for h, v in data.items() if h not in keep and now - float(v.get("at") or 0) > PRUNE_GRACE_SEC]
+    for h in gone:
+        del data[h]
+    if gone:
+        state.set(STATE_KEY, data)
+    return len(gone)
+
+
+# ---- daily limit -----------------------------------------------------------------------------------
+
+def _today(now: float | None = None) -> str:
+    return datetime.fromtimestamp(time.time() if now is None else now).strftime("%Y-%m-%d")
+
+
+def added_today(state: Any, user_id: int, now: float | None = None) -> int:
+    raw = state.get(COUNTS_KEY) if state is not None else None
+    entry = raw.get(str(int(user_id))) if isinstance(raw, dict) else None
+    if not isinstance(entry, dict) or entry.get("day") != _today(now):
+        return 0
     try:
-        return int(entry.get("uid") or 0) or None
+        return max(0, int(entry.get("n") or 0))
     except (TypeError, ValueError):
-        return None
+        return 0
+
+
+def count_add(state: Any, user_id: int, amount: int = 1, now: float | None = None) -> int:
+    """Count torrents added today by this person; returns the new total. Old days are dropped."""
+    if state is None or not user_id:
+        return 0
+    day = _today(now)
+    raw = state.get(COUNTS_KEY)
+    data = {k: v for k, v in raw.items() if isinstance(v, dict) and v.get("day") == day} if isinstance(raw, dict) else {}
+    total = added_today(state, user_id, now) + max(0, int(amount))
+    data[str(int(user_id))] = {"day": day, "n": total}
+    state.set(COUNTS_KEY, data)
+    return total

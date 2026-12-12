@@ -2,6 +2,38 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.30.0] — 2026-12
+
+### Added
+- **Requests:** when read-only users may not add torrents, their links and files go to the admins with **Approve / Reject** buttons (Settings → Users, *Users may request torrents*, on by default; at most five open requests per user, kept for seven days). Approving opens the usual add dialog for the admin; the user hears the decision in their own language and later when the torrent finishes.
+- **My torrents:** a 👤 **Mine** filter in the torrent list, and a switch that lets read-only users see only the torrents they added through the bot (lists, searches and direct links by hash).
+- **Daily limit** for torrents added by users and operators (off, 3, 5, 10 or 20 per day).
+- **Language from Telegram:** operators and users who have not chosen a language get the bot in their Telegram app's language (when it is one of the 17).
+- **Prowlarr / Jackett** as a search engine (`/search` → Engines → 🔌, admins): address, API key and a test search. Results appear next to the other engines and in the watchlist; private-tracker download links, which carry the API key, are never shown. The key is deleted from the chat, masked in logs and left out of safe backups.
+- **What's new** on the Update panel: the highlights of the next release from its `CHANGELOG.md`, with a link to all changes.
+- **Monthly traffic limit** (`/traffic` → 📏): the admins are told once at 80 % and once at 100 % of the limit each month.
+- **Speed profile per weekday** (Scheduler → 📅 Days): each day follows the night window, or uses the day or the night limits all day.
+- **Disk Guard cleanup offers:** when Disk Guard pauses downloads it suggests finished torrents on the same disk to delete with their files (those that seeded enough first, oldest first). Deleting needs the PIN and is written to the audit log; offers are single-use and valid for 24 hours.
+
+### Changed
+- **Entware packages:** `python3-xml` is installed (the Nyaa search engine needs it), the list lives in `deploy/entware-packages.txt`, and the updater installs packages a new version needs before switching (`QBOT_SKIP_OPKG=1` turns that off). At start-up the admins are told which packages are missing; the XML module is loaded only when it is used, so a missing package no longer stops qBot from starting.
+- **No unverified updates:** without git, `/update` asks you to install git and re-run the installer instead of downloading an unsigned archive.
+- The installer checks out the newest **stable** release (beta tags are only for the beta channel).
+- Only the backlog of updates that piled up while qBot was offline is treated as stale; a wrong router clock no longer drops live commands.
+- **Shutdown** finishes within 15 s (state saved first and last); `S99qbot` and the systemd unit wait 25 s before killing it. The systemd unit is hardened (`UMask=0077`, `ProtectKernelTunables`, `RestrictSUIDSGID`, …) with an optional block to run as its own user.
+- **Crash log:** tokens and passwords are masked in `logs/crash.log`, which is written with mode 600.
+- Background errors are reported in the message they belonged to even when the cause is unexpected, and loops log the full traceback.
+- Translations that nobody uses are released from memory (about 5 MB with all 17 languages loaded).
+- PINs shorter than 6 digits (from older versions) keep working, but the admin is reminded once a week to set a longer one and the PIN panel shows a warning.
+- The old `state.json` copies of the scheduler and alert switches are moved into `config.json` once; `config.json` is again the only place for them.
+- Coverage gate raised to 82 %.
+
+### Removed
+- Dead code: the old tag parser in the update panel, an unused PIN helper and the v1 backup encryption (v1 backups still open).
+
+### Fixed
+- Format hints in Japanese, Korean, Polish and Vietnamese named the fields in English; the Turkish download folder example used a personal path.
+
 ## [2.29.0] — 2026-12
 
 ### Added

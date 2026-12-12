@@ -199,10 +199,6 @@ class PinGuard:
     def grace_minutes(self) -> int:
         return int(round(self._grace / 60.0))
 
-    @property
-    def lock_minutes(self) -> int:
-        return int(round(self._lock_sec / 60.0))
-
     def set_hash(self, pin_hash: str) -> None:
         with self._lock:
             self._hash = str(pin_hash or "")
@@ -279,6 +275,7 @@ CRITICAL_CALLBACKS: tuple[tuple[str, ...], ...] = (
     ("cf", "in", "wd"),
     ("cf", "pin", "set"),
     ("cf", "pin", "rm"),
+    ("dk", "cd"),          # delete the torrents of a disk cleanup offer, with their files
 )
 
 

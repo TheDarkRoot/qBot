@@ -7,8 +7,9 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from core import indexers
 from core.formatters import format_size, truncate
-from core.search_engines import ENGINE_CATALOG, ENGINE_LABELS, VALID_ENGINES, search_torrents
+from core.search_engines import ENGINE_CATALOG, ENGINE_LABELS, search_torrents
 from handlers.features._shared import _SEARCH_PER_PAGE, FeatureBase
 from telegram.client import escape_html
 
@@ -19,13 +20,19 @@ if TYPE_CHECKING:
 class SearchMixin(FeatureBase):
     """Multi-engine torrent search (/search)."""
 
+    def _engine_choices(self) -> list[tuple[str, str]]:
+        """The engines that can be used now (Prowlarr / Jackett only once it is set up)."""
+        ready = indexers.configured(self._cfg_section("search"))
+        return [(code, label) for code, label in ENGINE_CATALOG if code != "indexer" or ready]
+
     def _get_enabled_engines(self) -> list[str]:
+        usable = {code for code, _ in self._engine_choices()}
         raw = self._cfg_section("search").get("engines")
         if isinstance(raw, list):
-            valid = [str(e) for e in raw if str(e) in VALID_ENGINES]
+            valid = [str(e) for e in raw if str(e) in usable]
             if valid:
                 return valid
-        return list(VALID_ENGINES)
+        return [code for code, _ in self._engine_choices() if code != "indexer"]
 
     def render_search_home(self) -> tuple[str, dict[str, Any]]:
         enabled = self._get_enabled_engines()
@@ -33,16 +40,19 @@ class SearchMixin(FeatureBase):
         text = self._tr.t("sr_panel_msg", engines=escape_html(labels), count=len(enabled))
         rows = [
             [{"text": f"🔎 {self._tr.t('btn_sr_new')}", "callback_data": "sr:go"}],
-            [{"text": f"⚙️ {self._tr.t('btn_sr_engines')} ({len(enabled)}/{len(VALID_ENGINES)})", "callback_data": "sr:eg"}],
+            [{"text": f"⚙️ {self._tr.t('btn_sr_engines')} ({len(enabled)}/{len(self._engine_choices())})", "callback_data": "sr:eg"}],
             [self._btn_back("hb:tr"), self._btn_home()],
         ]
         return text, {"inline_keyboard": rows}
 
-    def _render_search_engines(self) -> tuple[str, dict[str, Any]]:
+    def _render_search_engines(self, is_admin: bool = True) -> tuple[str, dict[str, Any]]:
         enabled = set(self._get_enabled_engines())
+        usable = {code for code, _ in self._engine_choices()}
         rows: list[list[dict[str, str]]] = []
         row: list[dict[str, str]] = []
         for idx, (code, label) in enumerate(ENGINE_CATALOG):
+            if code not in usable:
+                continue
             on = code in enabled
             row.append({"text": f"{'✅' if on else '⬜'} {label}", "callback_data": f"sr:et:{idx}"})
             if len(row) == 2:
@@ -50,6 +60,8 @@ class SearchMixin(FeatureBase):
                 row = []
         if row:
             rows.append(row)
+        if is_admin:
+            rows.append([{"text": f"🔌 {self._tr.t('btn_indexer')}", "callback_data": "ix:m"}])
         rows.append([self._btn_back("sr:m"), self._btn_home()])
         return self._tr.t("sr_engines_title"), {"inline_keyboard": rows}
 
@@ -65,7 +77,7 @@ class SearchMixin(FeatureBase):
         else:
             msg_id = self._send_panel(chat_id, wait_txt)
 
-        res = search_torrents(cleaned, engines=engines, qbt=self._qbt, max_results=max_res)
+        res = search_torrents(cleaned, engines=engines, qbt=self._qbt, max_results=max_res, indexer=self._cfg_section("search"))
         items = res["results"]
         if not items:
             mk = {
@@ -150,7 +162,7 @@ class SearchMixin(FeatureBase):
             self._update_msg(chat_id, msg_id, self._tr.t("sr_prompt_query"), reply_markup=mk)
             self._ack(cb_id)
         elif sub == "eg":
-            t, mk = self._render_search_engines()
+            t, mk = self._render_search_engines(ctx.is_admin)
             self._update_msg(chat_id, msg_id, t, reply_markup=mk)
             self._ack(cb_id)
         elif sub == "et" and len(parts) >= 3 and parts[2].isdigit():
@@ -167,7 +179,7 @@ class SearchMixin(FeatureBase):
                 else:
                     cur.append(code)
                 self._save_cfg({("search", "engines"): cur})
-            t, mk = self._render_search_engines()
+            t, mk = self._render_search_engines(ctx.is_admin)
             self._update_msg(chat_id, msg_id, t, reply_markup=mk)
             self._ack(cb_id, self._tr.t("settings_saved"))
         elif sub == "pg" and len(parts) >= 4:
@@ -183,7 +195,9 @@ class SearchMixin(FeatureBase):
                 return
             chosen = entry["results"][idx]
             self._ack(cb_id)
-            self._open_preadd_for_links(chat_id, user_id, [chosen["magnet"]])
+            link = str(chosen.get("magnet") or chosen.get("link") or "")
+            if link and self._gate_add(chat_id, user_id, ctx.role, str(chosen.get("title") or ""), links=[link]):
+                self._open_preadd_for_links(chat_id, user_id, [link], label=str(chosen.get("title") or ""))
 
     def _input_sr(self, chat_id: int, field: str, panel_msg_id: int, val: str, meta: dict[str, Any], cancelled: bool) -> None:
         if field == "sr:query":

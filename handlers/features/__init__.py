@@ -11,6 +11,7 @@ from handlers.features.category_rules import CategoryRulesMixin
 from handlers.features.digest import DigestMixin
 from handlers.features.health_monitor import HealthMonitorMixin
 from handlers.features.heartbeat import HeartbeatMixin
+from handlers.features.indexer import IndexerMixin
 from handlers.features.media_server import MediaServerMixin
 from handlers.features.oom import OomMixin
 from handlers.features.opkg import OpkgMixin
@@ -19,6 +20,7 @@ from handlers.features.pins import PinsMixin
 from handlers.features.profiles import ProfilesMixin
 from handlers.features.qbt_profile import QbtProfileMixin
 from handlers.features.quiet_hours import QuietHoursMixin
+from handlers.features.requests import RequestsMixin
 from handlers.features.rss import RssMixin
 from handlers.features.search import SearchMixin
 from handlers.features.send_files import SendFilesMixin
@@ -33,6 +35,8 @@ from handlers.features.users import UsersMixin
 from handlers.features.watchlist import WatchlistMixin
 
 FEATURE_MIXINS = (
+    IndexerMixin,
+    RequestsMixin,
     TorrentManageMixin,
     RssMixin,
     ServicesMixin,
@@ -65,6 +69,8 @@ FEATURE_MIXINS = (
 
 # kind -> (minimum number of parts, takes text input)
 FEATURE_ROUTES = {
+    "ix": (2, True),
+    "rq": (3, False),
     "tm": (2, True),
     "rs": (2, True),
     "sv": (2, False),

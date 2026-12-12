@@ -182,6 +182,6 @@ class HealthWatcher:
                 if self.enabled:
                     self._check_once()
             except Exception as exc:
-                self._logger.error("Health watcher tick failed: %s", exc)
+                self._logger.exception("Health watcher tick failed: %s", exc)
             self._stop_event.wait(self._interval)
         self._logger.info("Health watcher stopped.")

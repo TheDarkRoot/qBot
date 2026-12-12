@@ -332,7 +332,8 @@ class StaleBacklogTests(unittest.TestCase):
         old_cmd = {"message": {"text": "/pauseall", "date": start - 3600}}
         new_cmd = {"message": {"text": "/pauseall", "date": start - 10}}
         old_link = {"message": {"text": "magnet:?xt=urn:btih:" + "a" * 40, "date": start - 3600}}
-        self.assertTrue(is_stale_update(old_cmd, start, backlog=False))
+        self.assertTrue(is_stale_update(old_cmd, start, backlog=True))
+        self.assertFalse(is_stale_update(old_cmd, start, backlog=False), "after the backlog everything is live (v2.30)")
         self.assertFalse(is_stale_update(new_cmd, start, backlog=True))
         self.assertFalse(is_stale_update(old_link, start, backlog=True), "a link only opens a dialog")
         self.assertFalse(is_stale_update({"edited_message": {}}, start, backlog=True))
@@ -466,15 +467,17 @@ class AdderTests(unittest.TestCase):
         links = [f"magnet:?xt=urn:btih:{hexhash}&dn=a", f"magnet:?xt=urn:btih:{b32}", "https://x/y.torrent"]
         self.assertEqual(adders.hashes_from_links(links), [hexhash])
 
-    def test_record_pop_expiry_and_cap(self) -> None:
+    def test_record_notice_prune_and_cap(self) -> None:
         from core import adders
         st = _MemState()
         h1, h2 = "a" * 40, "b" * 40
         adders.record(st, [h1], 42, now=1000.0)
-        adders.record(st, [h2], 43, now=1000.0 + adders.MAX_AGE_SEC + 1)   # h1 expires meanwhile
-        self.assertNotIn(h1, st.get(adders.STATE_KEY))
-        self.assertEqual(adders.pop(st, h2.upper()), 43)
-        self.assertIsNone(adders.pop(st, h2))
+        adders.record(st, [h2], 43, now=1000.0)
+        self.assertEqual(adders.take_notice(st, h2.upper()), 43)
+        self.assertIsNone(adders.take_notice(st, h2), "told once")
+        self.assertEqual(adders.owner(st, h2), 43, "kept for My torrents (v2.30)")
+        self.assertEqual(adders.prune(st, [h2], now=1000.0 + adders.PRUNE_GRACE_SEC + 1), 1)
+        self.assertIsNone(adders.owner(st, h1), "deleted from qBittorrent: forgotten")
         with mock.patch.object(adders, "MAX_ENTRIES", 3):
             adders.record(st, [f"{n:040x}" for n in range(5)], 1, now=5000.0)
         self.assertEqual(len(st.get(adders.STATE_KEY)), 3)
@@ -528,7 +531,7 @@ class NotifierV229Tests(unittest.TestCase):
         self.assertIn("Ubuntu", to_adder[0]["text"])
         self.assertTrue(any(m["chat_id"] == 1 for m in self.tg.sent), "the admins still get their notice")
         self.n.media.request_refresh.assert_called()
-        self.assertIsNone(adders.pop(self.state, h), "the entry is used once")
+        self.assertIsNone(adders.take_notice(self.state, h), "the notice is sent once")
 
     def test_admin_adder_is_not_notified_twice_and_switch_off(self) -> None:
         from core import adders
@@ -819,7 +822,7 @@ class RouterV229Tests(unittest.TestCase):
         link = "magnet:?xt=urn:btih:" + "a" * 40 + "&dn=X"
         self.r.handle_update(self._message(link, uid=8))
         self.assertNotIn(self.r._tr.t("users_cannot_add"), self._texts())
-        self.r._save_cfg({("telegram", "users_can_add"): False})
+        self.r._save_cfg({("telegram", "users_can_add"): False, ("telegram", "user_requests"): False})
         before = len(self.tg.out)
         self.r.handle_update(self._message(link, uid=8))
         self.r.handle_update(self._message("/add " + link, uid=8))

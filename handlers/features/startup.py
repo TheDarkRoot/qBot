@@ -109,6 +109,18 @@ class StartupNoticesMixin(FeatureBase):
                 except TelegramError as exc:
                     self._logger.warning("Could not send the restore notice to %s: %s", admin_id, exc)
 
+    def notify_missing_packages(self, admin_ids: list[int], packages: list[str]) -> None:
+        """Some optional stdlib modules are missing (Entware ships them as separate packages)."""
+        if not packages:
+            return
+        names = " ".join(escape_html(p) for p in packages)
+        for admin_id in admin_ids:
+            with self._tr.for_user(admin_id):
+                try:
+                    self._send_msg(admin_id, self._tr.t("deps_missing", packages=names))
+                except TelegramError as exc:
+                    self._logger.warning("Could not send the missing package notice to %s: %s", admin_id, exc)
+
     def _cb_qs(self, ctx: CallbackCtx) -> None:
         if ctx.parts[1] != "rt":
             self._ack(ctx.cb_id)

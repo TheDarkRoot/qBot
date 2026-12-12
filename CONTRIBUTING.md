@@ -28,6 +28,15 @@ Contributions, bug reports, and new locale translations are welcome.
 - `core/fileio.py` — crash-safe writes (mode-600 temporary file, fsync, rename, directory fsync) and the `.bak` fallback for `config.json` / `state.json`. `StateStore` batches writes (`set(..., durable=True)` for values that must be on disk at once).
 - `deploy/S99qbot` — the Entware service script and supervisor (restart with back-off, crash report in `.crash_report`, read by `core/crash.py` at the next start).
 
+## Entware Packages
+
+Entware and OpenWrt split Python's standard library into packages (`python3-urllib`, `python3-xml`, …). If you import a module that lives in one of them:
+
+1. add the package to `deploy/entware-packages.txt` **and** to the `opkg install` line of `install.sh` (`tests/test_v230.py` checks that they match), and the module to `core/deps.ENTWARE_MODULES` so a missing package is reported to the admins at start-up;
+2. import it lazily inside the feature that needs it (see `core/search_engines.parse_xml`), so a missing package breaks only that feature and never the start-up.
+
+The updater (`deploy/qbot_update.sh`) installs packages from the new version's list before switching.
+
 ## Running the Tests and Checks
 
 ```bash
@@ -57,7 +66,7 @@ Rules: new features come with tests; never lower `fail_under`, raise it as cover
 
 ## Roles
 
-`core.auth.Role` has ADMIN, OPERATOR, USER. `Route(operator=True)` and `Command(operator=True)` open an admin route or command to operators; `ctx.can_control` (admins and operators) decides whether torrent control buttons are shown. Settings, system, terminal, computers, backups, updates and users stay admin-only.
+`core.auth.Role` has ADMIN, OPERATOR, USER. `Route(operator=True)` and `Command(operator=True)` open an admin route or command to operators; `ctx.can_control` (admins and operators) decides whether torrent control buttons are shown. Settings, system, terminal, computers, backups, updates and users stay admin-only. Torrent lists shown to people go through `self._visible()` and lookups by hash through `self._may_see()`, so *Users see only their own torrents* is respected everywhere; new ways of adding torrents go through `self._gate_add()` (permission, requests and the daily limit).
 
 ## Release Signing (maintainers)
 

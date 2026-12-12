@@ -1,5 +1,5 @@
 [Unit]
-Description=qbot - Zero-Dependency Telegram Bot for qBittorrent
+Description=qBot - Zero-Dependency Telegram Bot for qBittorrent
 After=network-online.target
 Wants=network-online.target
 
@@ -10,8 +10,26 @@ ExecStart=/usr/bin/python3 /opt/qbot/main.py
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=10
+# qBot stops within 15 s; give it a little more before it is killed
+TimeoutStopSec=25
+# files qBot creates (logs, keys, backups) are readable by the owner only
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+# Optional, stricter: run as an unprivileged user and make the system read-only for qBot.
+# Do this only if you do not use the terminal, opkg/apt updates, S.M.A.R.T. or the qBittorrent
+# restart command from Telegram, which need root:
+#   sudo useradd --system --home /opt/qbot qbot && sudo chown -R qbot: /opt/qbot
+#User=qbot
+#Group=qbot
+#ProtectSystem=strict
+#ProtectHome=read-only
+#ReadWritePaths=/opt/qbot /path/to/your/downloads
 
 [Install]
 WantedBy=multi-user.target

@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import Any
@@ -107,8 +108,14 @@ def mark_stopped(base_dir: Path) -> None:
         pass
 
 
+def _no_redaction(text: str) -> str:
+    return text
+
+
 def _append_crash(base_dir: Path, title: str, exc_type: type[BaseException], exc: BaseException,
-                  tb: TracebackType | None) -> None:
+                  tb: TracebackType | None, redact: Callable[[str], str] = _no_redaction) -> str:
+    """Append the traceback (secrets masked) to logs/crash.log; returns the masked text."""
+    text = redact("".join(traceback.format_exception(exc_type, exc, tb)))
     path = base_dir / CRASH_LOG
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,31 +123,45 @@ def _append_crash(base_dir: Path, title: str, exc_type: type[BaseException], exc
             keep = path.read_bytes()[-_CRASH_LOG_MAX // 2:]
             path.write_bytes(keep)
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        with open(path, "a", encoding="utf-8") as fh:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)   # private from the first byte
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
             fh.write(f"{stamp} {title}\n")
-            fh.write("".join(traceback.format_exception(exc_type, exc, tb)))
+            fh.write(text)
         if os.name == "posix":
             os.chmod(path, 0o600)
     except OSError:
         pass
+    return text
 
 
-def install_excepthooks(base_dir: Path, logger: logging.Logger) -> None:
-    """Uncaught exceptions (main thread and every other thread) go to logs/crash.log and the log."""
+def install_excepthooks(base_dir: Path, logger: logging.Logger,
+                       redact: Callable[[str], str] = _no_redaction) -> None:
+    """Uncaught exceptions (main thread and every other thread) go to logs/crash.log and the log.
+
+    The bot token and passwords are masked (`redact`), also in the traceback printed to the console,
+    which S99qbot writes to /tmp/qbot.log.
+    """
     previous_hook = sys.excepthook
 
     def _main_hook(exc_type: type[BaseException], exc: BaseException, tb: TracebackType | None) -> None:
-        if not issubclass(exc_type, KeyboardInterrupt):
-            _append_crash(base_dir, "Uncaught exception in the main thread", exc_type, exc, tb)
-            logger.critical("Uncaught exception: %s: %s", exc_type.__name__, exc)
-        previous_hook(exc_type, exc, tb)
+        if issubclass(exc_type, KeyboardInterrupt):
+            previous_hook(exc_type, exc, tb)
+            return
+        text = _append_crash(base_dir, "Uncaught exception in the main thread", exc_type, exc, tb, redact)
+        logger.critical("Uncaught exception: %s: %s", exc_type.__name__, redact(str(exc)))
+        try:
+            sys.stderr.write(text)
+        except (OSError, ValueError):
+            pass
 
     def _thread_hook(args: threading.ExceptHookArgs) -> None:
         if args.exc_type is SystemExit or args.exc_value is None:
             return
         name = args.thread.name if args.thread is not None else "?"
-        _append_crash(base_dir, f"Uncaught exception in thread {name}", args.exc_type, args.exc_value, args.exc_traceback)
-        logger.error("Thread %s stopped by an uncaught exception: %s: %s", name, args.exc_type.__name__, args.exc_value)
+        _append_crash(base_dir, f"Uncaught exception in thread {name}", args.exc_type, args.exc_value,
+                      args.exc_traceback, redact)
+        logger.error("Thread %s stopped by an uncaught exception: %s: %s", name, args.exc_type.__name__,
+                     redact(str(args.exc_value)))
 
     sys.excepthook = _main_hook
     threading.excepthook = _thread_hook

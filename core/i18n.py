@@ -4,7 +4,7 @@ import contextlib
 import json
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -171,6 +171,18 @@ class Translator:
     def has_user_language(self, user_id: int) -> bool:
         with self._lock:
             return int(user_id) in self._user_langs
+
+    def release_unused(self, keep: Iterable[str] = ()) -> int:
+        """Forget the cached languages nobody uses now (they are read again from disk when needed).
+
+        Registering the command menus loads all 17 languages; on a router every MB counts.
+        """
+        with self._lock:
+            wanted = {"en", self._language, *self._user_langs.values(), *(str(k) for k in keep)}
+            unused = [code for code in self._cache if code not in wanted]
+            for code in unused:
+                del self._cache[code]
+            return len(unused)
 
     @contextmanager
     def using(self, language: str | None) -> Iterator[None]:

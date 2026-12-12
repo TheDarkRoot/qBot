@@ -371,7 +371,7 @@ class SettingsMixin(RouterContext):
         return True
 
     # Fields whose answer is a secret: the user's message is deleted from the chat right away.
-    _SENSITIVE_FIELDS = frozenset({"pin", "pinset", "sh_pin", "pass", "user", "url", "wd", "pf:add", "bk:pw", "bk:dec", "ab:pw", "hk:url", "md:tok"})
+    _SENSITIVE_FIELDS = frozenset({"pin", "pinset", "sh_pin", "pass", "user", "url", "wd", "pf:add", "bk:pw", "bk:dec", "ab:pw", "hk:url", "md:tok", "ix:key"})
     # Settings-panel text inputs: field -> handler(chat_id, user_id, value) returning the banner (or None).
     _SETTINGS_INPUTS: dict[str, str] = {
         "pass": "_input_qbt_password",
@@ -421,6 +421,8 @@ class SettingsMixin(RouterContext):
             return self._consume_computer_input(chat_id, user_id, field, panel_msg_id, val, meta)
         if field in ("dk_min", "dk_mg"):
             return self._consume_disk_guard_input(chat_id, user_id, field, panel_msg_id, val)
+        if field == "tf_cap":
+            return self._consume_traffic_cap_input(chat_id, user_id, panel_msg_id, val)
         kind = field.split(":", 1)[0] if ":" in field else ""
         if kind in INPUT_KINDS:
             return self._consume_feature_input(kind, chat_id, field, panel_msg_id, val, meta)

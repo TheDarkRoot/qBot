@@ -54,8 +54,9 @@ case "$PLATFORM" in
     entware|openwrt)
         OPKG="$(command -v opkg)"
         "$OPKG" update >/dev/null
-        "$OPKG" install python3-light python3-urllib python3-openssl python3-logging python3-codecs python3-uuid ca-bundle
-        "$OPKG" install python3-email smartmontools >/dev/null 2>&1 || true
+        # keep in step with deploy/entware-packages.txt (tests/test_v230.py checks it)
+        "$OPKG" install python3-light python3-urllib python3-openssl python3-email python3-logging python3-codecs python3-uuid python3-xml ca-bundle
+        "$OPKG" install smartmontools >/dev/null 2>&1 || true
         "$OPKG" install git git-http >/dev/null 2>&1 || msg "    (git could not be installed; installing from an archive, /update will not work)" "    (git kurulamadı; arşivden kurulacak, /update çalışmaz)"
         ;;
     systemd)
@@ -73,7 +74,8 @@ esac
 msg "[3/4] Downloading qBot..." "[3/4] qBot indiriliyor..."
 mkdir -p "$INSTALL_DIR"
 latest_tag() {
-    git -C "$INSTALL_DIR" tag -l 'v*' --sort=-v:refname 2>/dev/null | head -n 1
+    # the newest stable release: test releases (vX.Y.Z-beta.N, -rc.N) are only for the beta channel
+    git -C "$INSTALL_DIR" tag -l 'v*' --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1
 }
 if command -v git >/dev/null 2>&1; then
     if [ ! -d "$INSTALL_DIR/.git" ]; then

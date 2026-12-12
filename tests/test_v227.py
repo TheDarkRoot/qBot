@@ -99,7 +99,7 @@ class LiveWiringTests(unittest.TestCase):
 
         r._handle_schedule_command(100, "on")
         self.assertTrue(r._scheduler.enabled)
-        self.assertTrue(r._state.get_bool("scheduler_enabled", False))
+        self.assertIsNone(r._state.get("scheduler_enabled"), "config.json is the only place for the switch (v2.30)")
         self.assertTrue(json.loads(cfg.read_text())["scheduler"]["enabled"])
         qbt.set_global_download_limit.assert_called()
 
@@ -113,7 +113,7 @@ class LiveWiringTests(unittest.TestCase):
         self.assertTrue(r._watcher.enabled)
         self.assertEqual(r._watcher._disk_warn_pct, 50)
         self.assertEqual(json.loads(cfg.read_text())["monitor"]["disk_warn_percent"], 50)
-        self.assertTrue(r._state.get_bool("alerts_enabled", False))
+        self.assertIsNone(r._state.get("alerts_enabled"))
 
     def test_panel_inputs_apply_live_without_error(self) -> None:
         """v2.26.0: a new night start showed an error and limits/thresholds waited for a restart."""

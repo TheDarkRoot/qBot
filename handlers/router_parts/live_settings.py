@@ -41,9 +41,6 @@ _DELEGATED: dict[str, tuple[str, str]] = {
     "media_server": ("_notifier", "update_media_config"),
 }
 
-# state.json keys that mirror an "enabled" flag (main.py prefers them over config.json at start-up)
-_STATE_FLAGS = {"scheduler": "scheduler_enabled", "monitor": "alerts_enabled"}
-
 
 class LiveSettingsMixin(RouterContext):
     def _init_settings(self) -> None:
@@ -73,9 +70,6 @@ class LiveSettingsMixin(RouterContext):
 
     def _delegate(self, section: str, attr: str, method: str) -> Callable[[Changes], Effective]:
         def _apply(changes: Changes) -> Effective:
-            flag = _STATE_FLAGS.get(section)
-            if flag and "enabled" in changes and self._state is not None:
-                self._state.set(flag, bool(changes["enabled"]))
             target = getattr(self, attr, None)
             fn = getattr(target, method, None) if target is not None else None
             if not callable(fn):
@@ -99,11 +93,15 @@ class LiveSettingsMixin(RouterContext):
         auto = self._automation
         if "enabled" in changes and auto is not None:
             auto.traffic.set_enabled(bool(changes["enabled"]))
+        if "monthly_cap_gb" in changes and auto is not None:
+            auto.traffic.set_cap(changes["monthly_cap_gb"])
         return None
 
     def _live_search(self, changes: Changes) -> Effective:
-        if "engines" in changes and self._automation is not None:
-            self._automation.set_search_engines(list(changes["engines"] or []))
+        if self._automation is not None:
+            if "engines" in changes:
+                self._automation.set_search_engines(list(changes["engines"] or []))
+            self._automation.update_search_config(**{k: v for k, v in changes.items() if k.startswith("indexer_")})
         return None
 
     def _live_telegram(self, changes: Changes) -> Effective:

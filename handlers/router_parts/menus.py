@@ -399,7 +399,7 @@ class MenuMixin(RouterContext):
         sort_code = self._get_sort(chat_id) if chat_id is not None else "ad"
         sf, sr, sk = _SORT_MODES.get(sort_code, _SORT_MODES["ad"])
         try:
-            torrents = self._qbt.get_torrents(sort=sf, reverse=sr)
+            torrents = self._visible(self._qbt.get_torrents(sort=sf, reverse=sr))
         except QBittorrentError as exc:
             torrents = []
             notice = notice or t("dash_qbt_down", error=escape_html(str(exc)[:120]))

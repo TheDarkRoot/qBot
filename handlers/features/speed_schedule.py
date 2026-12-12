@@ -4,15 +4,31 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from handlers.features._shared import _HHMM_RE, FeatureBase, _fmt_limit_kb, _parse_speed_to_kb
+from core.scheduler import DAY_MODES, normalize_day_modes
+from handlers.features._shared import _HHMM_RE, _WEEKDAY_KEYS, FeatureBase, _fmt_limit_kb, _parse_speed_to_kb
 from telegram.client import escape_html
 
 if TYPE_CHECKING:
     from handlers.routing import CallbackCtx
 
 
+_MODE_ICONS = {"window": "🔁", "day": "☀️", "night": "🌙"}
+
+
 class SpeedScheduleMixin(FeatureBase):
     """Day / night speed profile settings."""
+
+    def _ss_day_modes(self) -> list[str]:
+        return normalize_day_modes(self._cfg_section("scheduler").get("day_modes"))
+
+    def render_day_modes(self) -> tuple[str, dict[str, Any]]:
+        """One button per weekday, cycling: night window → day limits all day → night limits all day."""
+        t = self._tr.t
+        modes = self._ss_day_modes()
+        rows = [[{"text": f"{t(_WEEKDAY_KEYS[i])}: {_MODE_ICONS[m]} {t('ss_mode_' + m)}", "callback_data": f"ss:dw:{i}"}]
+                for i, m in enumerate(modes)]
+        rows.append([self._btn_back("ss:m"), self._btn_home()])
+        return t("ss_days_msg"), {"inline_keyboard": rows}
 
     def render_scheduler_settings(self) -> tuple[str, dict[str, Any]]:
         sc = self._cfg_section("scheduler")
@@ -47,6 +63,8 @@ class SpeedScheduleMixin(FeatureBase):
                 {"text": f"☀️⬇️ {_fmt_limit_kb(sc['day_dl_limit_kb'], unlim)}", "callback_data": "ss:in:day_dl_limit_kb"},
                 {"text": f"☀️⬆️ {_fmt_limit_kb(sc['day_ul_limit_kb'], unlim)}", "callback_data": "ss:in:day_ul_limit_kb"},
             ],
+            [{"text": f"📅 {self._tr.t('btn_ss_days')}: {''.join(_MODE_ICONS[m] for m in self._ss_day_modes())}",
+              "callback_data": "ss:dw"}],
             [self._btn_back("cf:c:dl"), self._btn_home()],
         ]
         return text, {"inline_keyboard": rows}
@@ -71,6 +89,17 @@ class SpeedScheduleMixin(FeatureBase):
             text, markup = self.render_scheduler_settings()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._ack(cb_id, self._tr.t("settings_saved"))
+        elif sub == "dw":
+            toast = None
+            if len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) < 7:
+                modes = self._ss_day_modes()
+                day = int(parts[2])
+                modes[day] = DAY_MODES[(DAY_MODES.index(modes[day]) + 1) % len(DAY_MODES)]
+                self._save_cfg({("scheduler", "day_modes"): modes})
+                toast = self._tr.t("settings_saved")
+            text, markup = self.render_day_modes()
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._ack(cb_id, toast)
         elif sub == "in" and len(parts) >= 3:
             field = parts[2]
             self._set_pending(chat_id, user_id, f"ss:{field}", msg_id)

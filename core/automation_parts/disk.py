@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import time
 from typing import Any
@@ -13,6 +14,34 @@ from core.automation_parts.context import AutomationContext
 from core.formatters import format_duration, format_size, is_paused_state
 from core.localize import per_recipient_language
 from telegram.client import escape_html
+
+CLEANUP_KEY = "disk_cleanup_offer"      # {"id", "at", "hashes", "bytes"}
+CLEANUP_MAX_ITEMS = 8
+CLEANUP_TTL_SEC = 24 * 3600              # an offer can be confirmed for a day
+CLEANUP_REPEAT_SEC = 12 * 3600           # at most one new offer every 12 hours
+_SEEDED_ENOUGH_SEC = 72 * 3600
+
+
+def cleanup_candidates(torrents: list[dict[str, Any]], need_bytes: int, same_device: Any = None) -> list[dict[str, Any]]:
+    """Finished torrents whose deletion would free `need_bytes`: those that have done their part first
+    (ratio ≥ 1 or seeded for 3 days), oldest finished first; at most CLEANUP_MAX_ITEMS."""
+    done = [t for t in torrents if t.get("hash") and float(t.get("progress") or 0) >= 1.0
+            and int(t.get("size") or t.get("total_size") or 0) > 0 and (same_device is None or same_device(t))]
+
+    def did_part(t: dict[str, Any]) -> bool:
+        return float(t.get("ratio") or 0) >= 1.0 or int(t.get("seeding_time") or 0) >= _SEEDED_ENOUGH_SEC
+
+    done.sort(key=lambda t: (0 if did_part(t) else 1, int(t.get("completion_on") or 0) if int(t.get("completion_on") or 0) > 0 else 2**62))
+    picked: list[dict[str, Any]] = []
+    total = 0
+    for t in done:
+        if total >= need_bytes or len(picked) >= CLEANUP_MAX_ITEMS:
+            break
+        size = int(t.get("size") or t.get("total_size") or 0)
+        picked.append({"hash": str(t["hash"]), "name": str(t.get("name") or "?"), "size": size,
+                       "ratio": round(float(t.get("ratio") or 0), 2)})
+        total += size
+    return picked
 
 
 class DiskMixin(AutomationContext):
@@ -39,6 +68,8 @@ class DiskMixin(AutomationContext):
                 self._disk_guard["resume_margin_gb"] = self._clamp_gb(kwargs["resume_margin_gb"], 0.0, self._disk_guard["resume_margin_gb"])
             if "path" in kwargs:
                 self._disk_guard["path"] = str(kwargs["path"] or "").strip()
+            if "suggest_cleanup" in kwargs:
+                self._disk_guard["suggest_cleanup"] = bool(kwargs["suggest_cleanup"])
             self._last_disk_check = float("-inf")  # first check right away
             return dict(self._disk_guard)
 
@@ -190,6 +221,8 @@ class DiskMixin(AutomationContext):
             self._logger.warning("Disk guard paused %d torrent(s); free=%s < %s", len(targets), format_size(free), format_size(min_free))
             if first_trigger:
                 self._send_dg_alert(path, free, min_free, len(targets))
+                if cfg.get("suggest_cleanup", True):
+                    self._offer_cleanup(torrents, path, resume_at - free)
             return
 
         if paused and free >= resume_at:
@@ -207,6 +240,47 @@ class DiskMixin(AutomationContext):
             count=count,
         )
         self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.DISK_GUARD, nb.LIST_DL, nb.CLEANUP]), critical=True)
+
+    # ---- cleanup suggestion (v2.30): finished torrents to delete when the disk is full ----
+
+    def _offer_cleanup(self, torrents: list[dict[str, Any]], path: str, need_bytes: int, now: float | None = None) -> bool:
+        if self._state is None or need_bytes <= 0:
+            return False
+        ts = time.time() if now is None else now
+        old = self._state.get(CLEANUP_KEY)
+        if isinstance(old, dict) and ts - float(old.get("at") or 0) < CLEANUP_REPEAT_SEC:
+            return False
+        items = cleanup_candidates(torrents, need_bytes, lambda t: self._same_device(str(t.get("save_path") or path), path))
+        if not items:
+            return False
+        offer = {"id": secrets.token_hex(4), "at": ts, "hashes": [i["hash"] for i in items],
+                 "bytes": sum(int(i["size"]) for i in items)}
+        self._state.set(CLEANUP_KEY, offer, durable=True)
+        self._send_cleanup_offer(path, items, offer)
+        return True
+
+    def take_cleanup_offer(self, offer_id: str, now: float | None = None) -> dict[str, Any] | None:
+        """The offer with this id while it is still valid; it can be used only once."""
+        if self._state is None:
+            return None
+        offer = self._state.get(CLEANUP_KEY)
+        ts = time.time() if now is None else now
+        if not isinstance(offer, dict) or offer.get("id") != offer_id or offer.get("used") \
+                or ts - float(offer.get("at") or 0) > CLEANUP_TTL_SEC:
+            return None
+        self._state.set(CLEANUP_KEY, {**offer, "used": True}, durable=True)   # keeps the 12-hour pause
+        return offer
+
+    @per_recipient_language
+    def _send_cleanup_offer(self, path: str, items: list[dict[str, Any]], offer: dict[str, Any]) -> None:
+        lines = "\n".join(f"• {escape_html(i['name'][:60])} — {format_size(int(i['size']))} · {i['ratio']:g}" for i in items)
+        text = self._tr.t("dg_cleanup_offer", path=escape_html(path), items=lines, count=len(items),
+                          size=format_size(int(offer["bytes"])))
+        markup = {"inline_keyboard": [
+            [{"text": f"🗑 {self._tr.t('btn_dg_cleanup', count=len(items))}", "callback_data": f"dk:cd:{offer['id']}"}],
+            [{"text": f"✋ {self._tr.t('btn_dg_keep')}", "callback_data": f"dk:ck:{offer['id']}"}],
+        ]}
+        self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.DISK_GUARD], markup), critical=True)
 
     @per_recipient_language
     def _send_dg_resumed(self, free: int, count: int) -> None:

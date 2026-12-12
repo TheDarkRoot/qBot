@@ -14,7 +14,7 @@ from typing import Any
 
 from core import notify_buttons as nb
 from core.formatters import format_duration
-from core.release_check import CHANNELS, TAG_RE, fetch_latest_version, is_release_tag, parse_semver, version_key
+from core.release_check import CHANNELS, fetch_latest_version, fetch_whats_new, is_release_tag, version_key
 from core.release_verify import fingerprint, load_allowed_signers
 from handlers.router_parts.base import RouterContext
 from handlers.router_parts.common import (
@@ -29,8 +29,6 @@ _UPDATER_SCRIPT = _BASE_DIR / "deploy" / "qbot_update.sh"
 _UPDATE_RESULT_FILE = _BASE_DIR / ".update_result.json"
 
 _UPDATE_PREV_FILE = _BASE_DIR / ".update_prev"
-
-_TAG_RE = TAG_RE
 
 
 def _git_update_supported() -> bool:
@@ -58,12 +56,8 @@ def _read_update_result(remove: bool = False) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-_parse_semver = parse_semver
-
-
 class UpdateMixin(RouterContext):
     """Updates: GitHub version check, safe /update, rollback and reports."""
-
 
     def send_pending_update_report(self, qbt_ver: str = "") -> None:
         """Send a post-restart update completion report if /update triggered this restart."""
@@ -146,6 +140,7 @@ class UpdateMixin(RouterContext):
             text = self._tr.t("update_check_fail", current=cur_display, error=escape_html(err))
         elif version_key(latest_tag) > version_key(self._app_version):
             text = self._tr.t("update_available", current=cur_display, latest=escape_html(latest_tag))
+            text += self._whats_new_block(latest_tag)
             if has_entware:
                 rows.append([{"text": f"⬆️ {self._tr.t('btn_update_now')}", "callback_data": "up:go"}])
         else:
@@ -161,6 +156,22 @@ class UpdateMixin(RouterContext):
                       "callback_data": "up:ch"}])
         rows.append([self._btn_back("hb:sy"), self._btn_refresh("up:ck"), self._btn_home()])
         return text, {"inline_keyboard": rows}
+
+    def _whats_new_block(self, tag: str) -> str:
+        """The new release's highlights from its CHANGELOG.md (read once per version), with a link to the release."""
+        cache: dict[str, list[str]] | None = getattr(self, "_whats_new_cache", None)
+        if cache is None:
+            cache = {}
+            self._whats_new_cache = cache
+        if tag not in cache:
+            items = fetch_whats_new(self._github_repo, tag, self._app_version)
+            if not items:
+                return ""   # not cached: tried again at the next check
+            cache.clear()   # only the newest release is ever needed
+            cache[tag] = items
+        bullets = "\n".join(f"• {escape_html(item)}" for item in cache[tag])
+        url = f"https://github.com/{self._github_repo}/releases/tag/{tag}"
+        return "\n\n" + self._tr.t("update_whats_new", items=bullets, url=escape_html(url))
 
     def _signing_status_line(self) -> str:
         """For the update panel: are release signatures verified, and with which key?"""
@@ -222,13 +233,13 @@ class UpdateMixin(RouterContext):
         if not _ENTWARE_INIT_SCRIPT.exists():
             self._update_msg(chat_id, msg_id, self._tr.t("update_unsupported"))
             return
-        git_mode = _git_update_supported()
-        if rollback and not git_mode:
-            self._update_msg(chat_id, msg_id, self._tr.t("update_unsupported"))
+        if not _git_update_supported():
+            # Installs without git cannot verify the release signature: no unverified update is ever run.
+            self._update_msg(chat_id, msg_id, self._tr.t("update_needs_git"))
             return
 
         tag = self._latest_tag
-        if git_mode and not rollback and not is_release_tag(tag, allow_pre=True):
+        if not rollback and not is_release_tag(tag, allow_pre=True):
             tag, err = self._fetch_latest_github_version()
             if not is_release_tag(tag, allow_pre=True):
                 self._update_msg(
@@ -240,7 +251,7 @@ class UpdateMixin(RouterContext):
             self._latest_tag = tag
 
         # Downgrade protection: "Reinstall" never switches to an older version.
-        if git_mode and not rollback and version_key(str(tag)) < version_key(self._app_version):
+        if not rollback and version_key(str(tag)) < version_key(self._app_version):
             self._update_msg(
                 chat_id,
                 msg_id,
@@ -265,20 +276,11 @@ class UpdateMixin(RouterContext):
             )
         self._update_msg(chat_id, msg_id, self._tr.t("update_rollback_running" if rollback else "update_running"))
 
-        if git_mode:
-            try:
-                _UPDATE_RESULT_FILE.unlink()
-            except OSError:
-                pass
-            cmd = ["sh", str(_UPDATER_SCRIPT), "rollback" if rollback else "update", "-" if rollback else str(tag), str(_BASE_DIR)]
-        else:
-            # Legacy path (installs without git): install the main branch with install.sh.
-            script = (
-                "sleep 2; export SSL_CERT_FILE=/opt/etc/ssl/certs/ca-certificates.crt; "
-                f"curl -fsSL \"https://raw.githubusercontent.com/{self._github_repo}/main/install.sh?t=$(date +%s)\" | sh; "
-                "find /opt/share/qbot -name '__pycache__' -type d -exec rm -rf {} +; /opt/etc/init.d/S99qbot restart"
-            )
-            cmd = ["sh", "-c", script]
+        try:
+            _UPDATE_RESULT_FILE.unlink()
+        except OSError:
+            pass
+        cmd = ["sh", str(_UPDATER_SCRIPT), "rollback" if rollback else "update", "-" if rollback else str(tag), str(_BASE_DIR)]
         try:
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
         except OSError as exc:
@@ -286,5 +288,4 @@ class UpdateMixin(RouterContext):
                 self._state.set("pending_update_report", None)
             self._send_msg(chat_id, self._tr.t("api_error", error=escape_html(str(exc))))
             return
-        if git_mode:
-            threading.Thread(target=self._lang_bound(self._watch_update_result), args=(int(chat_id),), name="qbot-update-watch", daemon=True).start()
+        threading.Thread(target=self._lang_bound(self._watch_update_result), args=(int(chat_id),), name="qbot-update-watch", daemon=True).start()

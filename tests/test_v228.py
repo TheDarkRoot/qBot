@@ -14,7 +14,7 @@ from unittest import mock
 from api.qbittorrent import QBittorrentError
 from core.dispatcher import ChatDispatcher, update_chat_key
 from core.torrent_sync import TorrentSync
-from tests.helpers import bare_router, press, tmpdir
+from tests.helpers import bare_router, encrypt_v1_payload, press, tmpdir
 
 
 class DispatcherTests(unittest.TestCase):
@@ -288,7 +288,7 @@ class BackupCryptoTests(unittest.TestCase):
         inner = B.decrypt_backup_document(parsed, "correct horse")
         self.assertEqual(inner["config"]["telegram"]["bot_token"], "1:SECRET")
         v1 = {"format": B.ENCRYPTED_BACKUP_FORMAT, "app_version": "2.20.0", "exported_at": "-"}
-        v1.update(B.encrypt_payload(json.dumps({"format": B.FULL_BACKUP_FORMAT, "config": inner["config"], "state": {}}).encode(), "old password", iterations=20_000))
+        v1.update(encrypt_v1_payload(json.dumps({"format": B.FULL_BACKUP_FORMAT, "config": inner["config"], "state": {}}).encode(), "old password", iterations=20_000))
         old = B.parse_backup_document(json.dumps(v1).encode())
         self.assertEqual(B.decrypt_backup_document(old, "old password")["kind"], "bot_full")
         masked, count = B.mask_secrets(json.loads(cfg.read_text()))

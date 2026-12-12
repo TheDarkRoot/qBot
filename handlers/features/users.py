@@ -4,10 +4,20 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from core import adders
 from handlers.features._shared import FeatureBase
 
 if TYPE_CHECKING:
     from handlers.routing import CallbackCtx
+
+
+# Settings → Users switches: callback -> (telegram.<field>, default)
+_TOGGLES = {
+    "ca": ("users_can_add", True),
+    "na": ("notify_adders", True),
+    "rq": ("user_requests", True),
+    "oo": ("users_see_own_only", False),
+}
 
 
 class UsersMixin(FeatureBase):
@@ -26,11 +36,20 @@ class UsersMixin(FeatureBase):
         tg_cfg = self._cfg_section("telegram")
         can_add = bool(tg_cfg.get("users_can_add", True))
         notify = bool(tg_cfg.get("notify_adders", True))
+        requests = bool(tg_cfg.get("user_requests", True))
+        own_only = bool(tg_cfg.get("users_see_own_only", False))
+        limit = int(tg_cfg.get("user_daily_limit", 0) or 0)
+
+        def onoff(flag: bool) -> str:
+            return t("on_label" if flag else "off_label")
+
         rows: list[list[dict[str, str]]] = [[{"text": f"➕ {t('btn_us_add')}", "callback_data": "us:add"}]]
-        rows.append([{"text": f"{'📥' if can_add else '🚫'} {t('btn_us_can_add')}: {t('on_label' if can_add else 'off_label')}",
-                      "callback_data": "us:ca"}])
-        rows.append([{"text": f"{'🔔' if notify else '🔕'} {t('btn_us_notify_adders')}: {t('on_label' if notify else 'off_label')}",
-                      "callback_data": "us:na"}])
+        rows.append([{"text": f"{'📥' if can_add else '🚫'} {t('btn_us_can_add')}: {onoff(can_add)}", "callback_data": "us:ca"}])
+        if not can_add:
+            rows.append([{"text": f"{'📨' if requests else '🚫'} {t('btn_us_requests')}: {onoff(requests)}", "callback_data": "us:rq"}])
+        rows.append([{"text": f"{'👤' if own_only else '👥'} {t('btn_us_own_only')}: {onoff(own_only)}", "callback_data": "us:oo"}])
+        rows.append([{"text": f"🎫 {t('btn_us_daily_limit', limit=limit if limit else t('us_limit_off'))}", "callback_data": "us:ql"}])
+        rows.append([{"text": f"{'🔔' if notify else '🔕'} {t('btn_us_notify_adders')}: {onoff(notify)}", "callback_data": "us:na"}])
         for uid in operators[:8]:
             rows.append([{"text": f"⬇️ {t('btn_us_demote', uid=uid)}", "callback_data": f"us:op:{uid}"},
                          {"text": f"🗑 {uid}", "callback_data": f"us:rm:{uid}"}])
@@ -56,9 +75,17 @@ class UsersMixin(FeatureBase):
             text, markup = self.render_users_settings()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._ack(cb_id)
-        elif sub in ("ca", "na"):
-            field = "users_can_add" if sub == "ca" else "notify_adders"
-            self._save_cfg({("telegram", field): not bool(self._cfg_section("telegram").get(field, True))})
+        elif sub in _TOGGLES:
+            field, default = _TOGGLES[sub]
+            self._save_cfg({("telegram", field): not bool(self._cfg_section("telegram").get(field, default))})
+            text, markup = self.render_users_settings()
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._ack(cb_id, self._tr.t("settings_saved"))
+        elif sub == "ql":
+            current = int(self._cfg_section("telegram").get("user_daily_limit", 0) or 0)
+            steps = adders.DAILY_LIMITS
+            nxt = steps[(steps.index(current) + 1) % len(steps)] if current in steps else steps[0]
+            self._save_cfg({("telegram", "user_daily_limit"): nxt})
             text, markup = self.render_users_settings()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._ack(cb_id, self._tr.t("settings_saved"))

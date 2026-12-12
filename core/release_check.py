@@ -84,3 +84,56 @@ def fetch_latest_version(repo: str, app_version: str, timeout: int = 10, channel
     if valid:
         return max(valid, key=version_key), ""
     return None, last_err or "No tags/releases found"
+
+
+# --- "What's new" (v2.30): the CHANGELOG.md section of a release, shown on the update panel -------------
+
+MAX_CHANGELOG_BYTES = 512 * 1024
+_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+
+
+def _plain(line: str) -> str:
+    line = _MD_LINK.sub(r"\1", line)
+    return re.sub(r"\s+", " ", line.replace("**", "").replace("`", "")).strip()
+
+
+def _short(text: str, limit: int) -> str:
+    sentence = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+    if len(sentence) <= limit:
+        return sentence
+    return sentence[: limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+
+def changelog_highlights(markdown: str, tag: str, max_items: int = 6, limit: int = 110) -> list[str]:
+    """The first bullets of the `## [X.Y.Z]` section ("Added" first), as short plain-text lines."""
+    version = str(tag or "").strip().lstrip("vV")
+    items: list[str] = []
+    inside = False
+    for raw in markdown.splitlines():
+        line = raw.rstrip()
+        if line.startswith("## "):
+            if inside:
+                break
+            inside = bool(re.match(rf"\[?{re.escape(version)}\]?(\s|$)", line[3:].strip()))
+            continue
+        if inside and line.startswith("- "):
+            text = _plain(line[2:])
+            if text:
+                items.append(_short(text, limit))
+            if len(items) >= max_items:
+                break
+    return items
+
+
+def fetch_whats_new(repo: str, tag: str, app_version: str, timeout: int = 8, max_items: int = 6) -> list[str]:
+    """Highlights of `tag` from its own CHANGELOG.md on GitHub; an empty list when it cannot be read."""
+    if not is_release_tag(tag, allow_pre=True) or not re.fullmatch(r"[\w.-]+/[\w.-]+", str(repo or "")):
+        return []
+    url = f"https://raw.githubusercontent.com/{repo}/{tag}/CHANGELOG.md"
+    req = urllib.request.Request(url=url, headers={"User-Agent": f"qbot/{app_version}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as resp:
+            raw = resp.read(MAX_CHANGELOG_BYTES)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return []
+    return changelog_highlights(raw.decode("utf-8", errors="replace"), tag, max_items=max_items)

@@ -9,7 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from api.qbittorrent import QBittorrentClient
+from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core import notify_buttons as nb
 from core.automation_parts.backup import AutoBackupMixin
 from core.automation_parts.digest import DigestMixin
 from core.automation_parts.disk import DiskMixin
@@ -18,8 +19,9 @@ from core.automation_parts.helpers import _fmt_elapsed, fetch_public_trackers, r
 from core.automation_parts.tasks import AutoTasksMixin
 from core.automation_parts.watchlist import WatchlistMixin
 from core.disk_forecast import DiskForecaster
+from core.formatters import format_size
 from core.i18n import Translator
-from core.localize import recipients
+from core.localize import per_recipient_language, recipients
 from core.speed_history import SpeedHistory
 from core.state import StateStore
 from core.traffic import TrafficMeter
@@ -121,6 +123,7 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
             "resume_margin_gb": self._clamp_gb(dgc.get("resume_margin_gb", 2), 0.0, 2.0),
             "check_interval": max(30, int(dgc.get("check_interval", 120) or 120)),
             "path": str(dgc.get("path") or "").strip(),
+            "suggest_cleanup": bool(dgc.get("suggest_cleanup", True)),
         }
         self._last_disk_check = float("-inf")  # first check right away
 
@@ -140,7 +143,8 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
         }
         self.forecaster = DiskForecaster(state)
 
-        self.traffic = TrafficMeter(state, qbt, enabled=bool((traffic_cfg or {}).get("enabled", False)))
+        self.traffic = TrafficMeter(state, qbt, enabled=bool((traffic_cfg or {}).get("enabled", False)),
+                                    cap_gb=(traffic_cfg or {}).get("monthly_cap_gb", 0))
         self.speed_history = SpeedHistory(state)
         self._update_channel = "stable"
         self._init_watchlist(watchlist_cfg, search_cfg)
@@ -321,6 +325,21 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
     def set_update_channel(self, channel: str) -> None:
         self._update_channel = "beta" if channel == "beta" else "stable"
 
+    def _check_traffic_cap_once(self) -> None:
+        """Monthly traffic limit: tell the admins at 80 % and at 100 % (once each per month)."""
+        if not self.traffic.enabled:
+            return
+        level = self.traffic.take_cap_alert()
+        status = self.traffic.cap_status()
+        if level is not None and status is not None:
+            self._send_traffic_cap_alert(level, status)
+
+    @per_recipient_language
+    def _send_traffic_cap_alert(self, level: int, status: dict[str, Any]) -> None:
+        text = self._tr.t("tf_cap_reached" if level >= 100 else "tf_cap_alert", pct=int(status["pct"]),
+                          used=format_size(int(status["used"])), cap=format_size(int(status["cap"])), month=status["month"])
+        self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.TRAFFIC]), critical=level >= 100)
+
     def _sample_speed(self) -> None:
         """About once a minute: current speeds into the 24-hour history (dashboard mini chart)."""
         now = time.monotonic()
@@ -343,6 +362,7 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
             self._check_auto_smart_once,
             self._check_wan_ip_once,
             self.traffic.sample,
+            self._check_traffic_cap_once,
             self._check_wan_monitor_once,
             self._sample_speed,
             self._check_watchlist_once,
@@ -352,8 +372,10 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
             for check in checks:
                 try:
                     check()
-                except Exception as exc:
-                    self._logger.error("Automation step %s failed: %s", getattr(check, "__name__", "?"), exc)
+                except QBittorrentError as exc:
+                    self._logger.warning("Automation step %s skipped: %s", getattr(check, "__name__", "?"), exc)
+                except Exception as exc:  # a bug: keep the traceback, carry on with the other steps
+                    self._logger.exception("Automation step %s failed: %s", getattr(check, "__name__", "?"), exc)
             self._stop_event.wait(20)
         try:
             self.traffic.flush(force=True)

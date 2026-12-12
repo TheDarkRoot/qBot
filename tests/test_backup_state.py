@@ -9,7 +9,7 @@ import monitor.backup_ops as B
 from core.logger import setup_logger
 from core.state import StateStore
 from monitor.maintenance import safe_delete_orphan
-from tests.helpers import tmpdir
+from tests.helpers import encrypt_v1_payload, tmpdir
 
 PIN = S.hash_pin("4321")
 CFG = {
@@ -54,9 +54,9 @@ class BackupTests(unittest.TestCase):
 
     def test_encryption_roundtrip_and_tamper(self):
         for pt in (b"", b"a", os.urandom(3000)):
-            doc = B.encrypt_payload(pt, "password123", iterations=20000)
+            doc = encrypt_v1_payload(pt, "password123", iterations=20000)
             self.assertEqual(B.decrypt_payload(doc, "password123"), pt)
-        doc = B.encrypt_payload(b"hello", "password123", iterations=20000)
+        doc = encrypt_v1_payload(b"hello", "password123", iterations=20000)
         with self.assertRaises(ValueError):
             B.decrypt_payload(doc, "wrongpass")
         ct = bytearray(base64.b64decode(doc["ciphertext"]))

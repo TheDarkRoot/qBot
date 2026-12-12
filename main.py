@@ -16,10 +16,10 @@ from api.qbittorrent import (
     QBittorrentClient,
     QBittorrentError,
 )
-from core import clock, crash
+from core import clock, crash, deps
 from core.auth import AuthManager
 from core.automation import AutomationService
-from core.config import CONFIG_RESTORED_WARNING, ConfigError, load_config
+from core.config import CONFIG_RESTORED_WARNING, ConfigError, load_config, update_config_values
 from core.dispatcher import ChatDispatcher, update_chat_key
 from core.formatters import set_translator
 from core.heartbeat import Heartbeat
@@ -40,7 +40,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.29.0"
+APP_VERSION = "2.30.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -60,10 +60,12 @@ def register_command_menus(
     plan = C.plan_menu_registration(tr, [code for code, _, _ in SUPPORTED_LANGUAGES], admin_ids, user_langs, operator_ids or [])
     sig = C.plan_signature(plan)
     if not force and state is not None and state.get("command_menu_sig") == sig:
+        tr.release_unused()
         return
     done = C.apply_menu_plan(tg, plan)
     if state is not None and done == len(plan):
         state.set("command_menu_sig", sig)
+    tr.release_unused()   # building the menus loaded every language; keep only the ones in use
 
 
 # How long start-up waits for an unreachable qBittorrent before the bot goes online without it.
@@ -163,6 +165,7 @@ class Services:
     qbt_problem: str = ""   # "" | "wrong_password" | "banned" | "down" — started without qBittorrent
     qbt_error: str = ""
     previous_exit: dict[str, Any] | None = None   # how the last run ended when it was not clean (core/crash.py)
+    missing_packages: list[str] = field(default_factory=list)   # Entware packages whose modules are missing
     restored_files: list[str] = field(default_factory=list)   # damaged files restored from their .bak
     redact: Any = None                            # masks secrets in text sent to Telegram
 
@@ -175,9 +178,10 @@ class Services:
 def collect_secrets(cfg: dict[str, Any]) -> list[str]:
     """Values that must never appear in logs (bot token and every qBittorrent password)."""
     secrets = [cfg["telegram"]["bot_token"], cfg["qbittorrent"]["password"]]
-    media_token = str((cfg.get("media_server") or {}).get("token") or "")
-    if media_token:
-        secrets.append(media_token)
+    for token in (str((cfg.get("media_server") or {}).get("token") or ""),
+                  str((cfg.get("search") or {}).get("indexer_key") or "")):
+        if token:
+            secrets.append(token)
     for prof in (cfg.get("servers") or {}).get("profiles") or []:
         if isinstance(prof, dict) and prof.get("password"):
             secrets.append(str(prof["password"]))
@@ -204,11 +208,31 @@ def build_translator(cfg: dict[str, Any], state: StateStore) -> Translator:
     return tr
 
 
-def _section_with_state_flag(cfg: dict[str, Any], section: str, state: StateStore, key: str) -> dict[str, Any]:
-    """A config section whose "enabled" flag is taken from state.json when set there (older installs)."""
-    sec = dict(cfg.get(section, {}))
-    sec["enabled"] = state.get_bool(key, bool(sec.get("enabled", False)))
-    return sec
+# Versions before 2.30 also kept these "enabled" flags in state.json, and that copy won at start-up.
+LEGACY_STATE_FLAGS = {"scheduler": "scheduler_enabled", "monitor": "alerts_enabled"}
+
+
+def migrate_legacy_state_flags(cfg: dict[str, Any], config_path: Path, state: StateStore, logger: logging.Logger) -> None:
+    """Move the old state.json copies of the scheduler / alert switches into config.json, once.
+
+    config.json is then the only place for them, so editing it by hand works again.
+    """
+    updates: dict[tuple[str, str], Any] = {}
+    for section, key in LEGACY_STATE_FLAGS.items():
+        value = state.get(key)
+        if not isinstance(value, bool):
+            continue
+        if bool(cfg.get(section, {}).get("enabled", False)) != value:
+            cfg.setdefault(section, {})["enabled"] = value
+            updates[(section, "enabled")] = value
+    if updates:
+        try:
+            update_config_values(config_path, updates)
+        except ConfigError as exc:
+            logger.warning("Could not move the old switches to config.json: %s", exc)
+            return
+    for key in LEGACY_STATE_FLAGS.values():
+        state.delete(key)
 
 
 def watchdog_restart_command(cfg: dict[str, Any], logger: logging.Logger) -> str:
@@ -237,6 +261,7 @@ def build_services(
     Returns None when a connection cannot be made (bad credentials) or a stop was requested.
     """
     state = StateStore(config_path.parent / "state.json")
+    migrate_legacy_state_flags(cfg, config_path, state, logger)
     tr = build_translator(cfg, state)
     admin_ids = list(cfg["telegram"]["admin_ids"])
     qbt_cfg = cfg["qbittorrent"]
@@ -263,9 +288,9 @@ def build_services(
 
     scheduler = SpeedScheduler(
         qbt=qbt, tg=tg, translator=tr, notify_chat_ids=admin_ids, stop_event=stop_event,
-        cfg=_section_with_state_flag(cfg, "scheduler", state, "scheduler_enabled"),
+        cfg=dict(cfg.get("scheduler", {})),
     )
-    mon_cfg = _section_with_state_flag(cfg, "monitor", state, "alerts_enabled")
+    mon_cfg = dict(cfg.get("monitor", {}))
     watcher = HealthWatcher(
         tg=tg, translator=tr, notify_chat_ids=admin_ids, stop_event=stop_event, cfg=mon_cfg,
         preferred_save_path=qbt_cfg.get("default_save_path", ""),
@@ -391,6 +416,8 @@ def announce_startup(svc: Services) -> None:
     else:
         svc.router.send_setup_report(svc.admin_ids)
 
+    if svc.missing_packages:
+        svc.router.notify_missing_packages(svc.admin_ids, svc.missing_packages)
     if svc.previous_exit:
         svc.router.notify_previous_exit(svc.admin_ids, svc.previous_exit, svc.redact)
     if svc.state.restored_from_backup:
@@ -433,11 +460,14 @@ def is_stale_update(update: dict[str, Any], started_at: float, backlog: bool) ->
     """Updates that piled up while qBot was offline (Telegram keeps them for up to 24 hours).
 
     Button presses from that backlog are never run (they could repeat an old delete or pause), and
-    neither are commands sent more than a minute before start-up. Links, files and plain text still
-    are: they only open a dialog that asks before doing anything.
+    neither are commands in it that were sent more than a minute before start-up. Links, files and
+    plain text still are: they only open a dialog that asks before doing anything. Everything that
+    arrives after the backlog is live, whatever the router's clock says.
     """
+    if not backlog:
+        return False
     if "callback_query" in update:
-        return backlog
+        return True
     msg = update.get("message")
     if not isinstance(msg, dict):
         return False
@@ -516,17 +546,25 @@ def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None) -> Non
                 continue
             disp.submit(update_chat_key(update), update)
     if own:
-        disp.shutdown(timeout=10.0)
+        disp.shutdown(timeout=5.0)
 
 
-def shutdown(svc: Services) -> None:
-    svc.router.shutdown()
-    svc.notifier.join(timeout=5.0)
-    svc.automation.join(timeout=5.0)
-    svc.watcher.join(timeout=5.0)
-    svc.scheduler.join(timeout=5.0)
-    if svc.heartbeat is not None:
-        svc.heartbeat.join(timeout=2.0)
+# S99qbot waits 25 s before it kills the process; stopping must finish well within that.
+SHUTDOWN_BUDGET_SEC = 15.0
+
+
+def shutdown(svc: Services, budget: float = SHUTDOWN_BUDGET_SEC) -> None:
+    """Stop everything within `budget` seconds; state.json is written first and again at the end."""
+    deadline = time.monotonic() + budget
+    svc.state.flush()
+
+    def left(cap: float) -> float:
+        return max(0.0, min(cap, deadline - time.monotonic()))
+
+    svc.router.shutdown(timeout=left(5.0))
+    for service in (svc.notifier, svc.automation, svc.watcher, svc.scheduler, svc.heartbeat):
+        if service is not None:
+            service.join(timeout=left(5.0))
     svc.state.flush()
     svc.logger.info("qbot stopped cleanly.")
 
@@ -549,13 +587,18 @@ def main() -> int:
     )
     for warning in warnings:
         logger.warning(warning)
+    missing = deps.missing_packages()
+    if missing:
+        logger.error("Missing Python packages: %s. Some features will not work. Install them with: opkg install %s",
+                     ", ".join(missing), " ".join(missing))
     tz_setting = str(cfg["bot"].get("timezone") or "")
     if tz_setting and not clock.apply(tz_setting):
         logger.warning("Time zone %r cannot be used here; using the system time zone.", tz_setting)
 
     stop_event = threading.Event()
     _install_signal_handlers(stop_event, logger)
-    crash.install_excepthooks(BASE_DIR, logger)
+    redact = _redactor(secrets)
+    crash.install_excepthooks(BASE_DIR, logger, redact=redact)
     previous = crash.previous_exit(BASE_DIR)
     crash.mark_running(BASE_DIR)
 
@@ -566,9 +609,10 @@ def main() -> int:
             return 0
         return 1
     svc.previous_exit = previous
+    svc.missing_packages = missing
     if any(w.startswith(CONFIG_RESTORED_WARNING) for w in warnings):
         svc.restored_files.append(config_path.name)
-    svc.redact = _redactor(secrets)
+    svc.redact = redact
     announce_startup(svc)
     poll_updates(svc)
     shutdown(svc)

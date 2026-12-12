@@ -8,12 +8,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core import indexers
 
 _LOGGER = logging.getLogger("qbot.search")
 
@@ -36,6 +36,7 @@ ENGINE_CATALOG: tuple[tuple[str, str], ...] = (
     ("yts", "YTS (Movies)"),
     ("nyaa", "Nyaa (Anime)"),
     ("knaben", "Knaben"),
+    ("indexer", "Prowlarr / Jackett"),   # only when set up (Search → Engines → Prowlarr / Jackett)
 )
 
 VALID_ENGINES: tuple[str, ...] = tuple(code for code, _ in ENGINE_CATALOG)
@@ -291,6 +292,16 @@ def _search_yts(query: str, limit: int = 20, timeout: int = 8) -> list[dict[str,
     return results
 
 
+def parse_xml(raw: bytes) -> Any:
+    """Parse an RSS / Torznab answer. ``xml`` is a separate package on Entware (python3-xml): without it
+    only the engines that need XML fail, with a message that names the package."""
+    try:
+        import xml.etree.ElementTree as ET
+    except ImportError as exc:
+        raise RuntimeError("python3-xml is not installed (opkg install python3-xml)") from exc
+    return ET.fromstring(raw)  # noqa: S314 - expat >= 2.4 limits entity expansion and loads no external entities
+
+
 # =============================================================================
 # ENGINE 5: Nyaa.si (anime / Asian media, RSS XML)
 # =============================================================================
@@ -299,7 +310,7 @@ def _search_yts(query: str, limit: int = 20, timeout: int = 8) -> list[dict[str,
 def _search_nyaa(query: str, limit: int = 20, timeout: int = 8) -> list[dict[str, Any]]:
     url = f"https://nyaa.si/?page=rss&q={urllib.parse.quote_plus(query)}&c=0_0&f=0"
     raw = _http_get_bytes(url, timeout=timeout)
-    root = ET.fromstring(raw)  # noqa: S314 - expat >= 2.4 limits entity expansion and loads no external entities
+    root = parse_xml(raw)
 
     ns = {"nyaa": "https://nyaa.si/xmlns/nyaa"}
     results: list[dict[str, Any]] = []
@@ -388,17 +399,20 @@ def search_torrents(
     qbt: QBittorrentClient | None = None,
     max_results: int = 25,
     timeout_sec: int = 9,
+    indexer: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Search across enabled torrent engines in parallel, deduplicate by info_hash, and sort by seeders."""
+    """Search across enabled torrent engines in parallel, deduplicate by info_hash, and sort by seeders.
+
+    `indexer` is the "search" config section with the Prowlarr / Jackett address and API key.
+    """
     cleaned = str(query or "").strip()
     if not cleaned:
         return {"results": [], "stats": {}, "elapsed_sec": 0.0}
 
-    active = [
-        e for e in (engines if engines is not None else VALID_ENGINES) if e in VALID_ENGINES
-    ]
+    usable = [e for e in VALID_ENGINES if e != "indexer" or indexers.configured(indexer)]
+    active = [e for e in (engines if engines is not None else usable) if e in usable]
     if not active:
-        active = list(VALID_ENGINES)
+        active = [e for e in usable if e != "indexer"]
 
     started = time.monotonic()
     stats: dict[str, dict[str, Any]] = {}
@@ -418,6 +432,8 @@ def search_torrents(
                 return eng, _search_nyaa(cleaned, limit=max_results, timeout=timeout_sec), ""
             if eng == "knaben":
                 return eng, _search_knaben(cleaned, limit=max_results, timeout=timeout_sec), ""
+            if eng == "indexer":
+                return eng, indexers.search(indexer or {}, cleaned, limit=max_results, timeout=max(timeout_sec, 15)), ""
             return eng, [], "unknown engine"
         except Exception as exc:
             _LOGGER.debug("Search engine '%s' failed: %s", eng, exc)

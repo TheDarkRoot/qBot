@@ -193,3 +193,21 @@ def consume(r, field: str, val: str, meta=None, chat_id: int = 100, msg_id: int 
     if kind not in INPUT_KINDS:
         return False
     return r._consume_feature_input(kind, chat_id, field, msg_id, val, meta or {})
+
+
+def encrypt_v1_payload(plaintext: bytes, password: str, iterations: int = 20_000) -> dict:
+    """Write a backup in the old v1 format (PBKDF2): qBot no longer writes it but must still open it."""
+    import base64
+    import hashlib
+    import hmac
+    import secrets
+
+    from monitor import backup_ops as B
+
+    salt = secrets.token_bytes(16)
+    nonce = secrets.token_bytes(16)
+    enc_key, mac_key = B._enc_keys(password, salt, iterations)
+    ct = B._keystream_xor(enc_key, nonce, plaintext)
+    tag = hmac.new(mac_key, B._mac_input(iterations, salt, nonce, ct), hashlib.sha256).hexdigest()
+    return {"kdf": "pbkdf2_sha256", "iterations": iterations, "salt": salt.hex(), "nonce": nonce.hex(),
+            "cipher": "hmac_sha256_ctr", "ciphertext": base64.b64encode(ct).decode("ascii"), "mac": tag}

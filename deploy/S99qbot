@@ -109,7 +109,7 @@ stop() {
     touch "$STOP_FLAG"
     alive "$PID" && kill "$PID" 2>/dev/null
     i=0
-    while [ "$i" -lt 20 ] && alive "$PID"; do
+    while [ "$i" -lt 25 ] && alive "$PID"; do
         sleep 1
         i=$((i + 1))
     done

@@ -75,6 +75,24 @@ install_init() {
     fi
 }
 
+# Install the Entware packages a new version needs, from its own (already signature-checked)
+# deploy/entware-packages.txt, before it is tried. Nothing happens without opkg (tests, other systems).
+ensure_packages() {
+    [ -f "$1" ] || return 0
+    command -v opkg >/dev/null 2>&1 || return 0
+    [ -n "${QBOT_SKIP_OPKG:-}" ] && return 0
+    _installed="$(opkg list-installed 2>/dev/null | cut -d' ' -f1)"
+    _need=""
+    for _p in $(sed 's/#.*//' "$1"); do
+        printf '%s' "$_p" | grep -Eq '^[a-z0-9][a-z0-9+._-]*$' || continue
+        printf '%s\n' "$_installed" | grep -qx "$_p" || _need="$_need $_p"
+    done
+    [ -z "$_need" ] && return 0
+    echo "Installing missing packages:$_need"
+    # shellcheck disable=SC2086
+    opkg install $_need || { opkg update && opkg install $_need; } || echo "Warning: could not install:$_need"
+}
+
 restart_bot() {
     rm -f "$READY"
     "$INIT" restart
@@ -161,6 +179,7 @@ update)
     # ---- Pre-flight: try the new version in a temporary directory, do not touch the installed files ----
     TMP="$(mktemp -d /tmp/qbot_new.XXXXXX)" || fail "mktemp failed"
     git -C "$DIR" archive "$NEW" | tar -x -C "$TMP" || fail "git archive/tar failed"
+    ensure_packages "$TMP/deploy/entware-packages.txt"
     (cd "$TMP" && "$PY" -B -c "import main" ) || fail "Import test failed for $TARGET (see logs/update.log)"
     (cd "$TMP" && "$PY" -B -c "import glob, json; [json.load(open(f, encoding='utf-8')) for f in glob.glob('locales/*.json')]" ) \
         || fail "Locale JSON test failed for $TARGET"

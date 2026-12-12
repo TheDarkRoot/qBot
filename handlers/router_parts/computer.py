@@ -267,7 +267,7 @@ class ComputerMixin(RouterContext):
             try:
                 self._power_schedule_tick(datetime.now())
             except Exception as exc:  # the loop must survive anything a single round throws
-                self._logger.error("Power schedule check failed: %s", exc)
+                self._logger.exception("Power schedule check failed: %s", exc)
             stop_event.wait(20)
 
     def _power_schedule_tick(self, now: datetime) -> list[dict[str, Any]]:

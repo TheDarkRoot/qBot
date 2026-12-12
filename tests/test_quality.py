@@ -865,7 +865,8 @@ class UpdatePanelTests(unittest.TestCase):
         self.r = r
 
     def _panel(self, latest: tuple[str | None, str]) -> tuple[str, list[str]]:
-        with mock.patch.object(self.U, "fetch_latest_version", return_value=latest):
+        with mock.patch.object(self.U, "fetch_latest_version", return_value=latest), \
+             mock.patch.object(self.U, "fetch_whats_new", return_value=[]):
             text, mk = self.r._render_update_panel()
         return text, [b["callback_data"] for row in mk["inline_keyboard"] for b in row]
 
@@ -903,10 +904,12 @@ class UpdatePanelTests(unittest.TestCase):
         with mock.patch.object(self.U, "fetch_latest_version", return_value=(None, "rate limited")):
             self.r._trigger_self_update(100, 5)
         self.assertIn("rate limited", self.r.updates[-1][1])
+        before = len(self.popen)
         with mock.patch.object(self.U, "_git_update_supported", lambda: False):
             self.r._trigger_self_update(100, 5, rollback=True)
             self.r._trigger_self_update(100, 5)
-        self.assertEqual(self.popen[-1][:2], ["sh", "-c"])                 # installs without git use install.sh
+        self.assertEqual(len(self.popen), before, "without git nothing unverified is ever run (v2.30)")
+        self.assertIn("opkg install git", self.r.updates[-1][1])
 
     def test_reports_after_restart(self) -> None:
         state = self.r._state

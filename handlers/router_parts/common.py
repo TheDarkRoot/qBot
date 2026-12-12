@@ -13,6 +13,7 @@ _FILTERS: dict[str, tuple[str | None, str]] = {
     "cp": ("completed", "filter_cp"),
     "ps": ("paused", "filter_ps"),
     "er": ("errored", "filter_er"),
+    "my": (None, "filter_my"),      # the torrents the viewer added through the bot
 }
 
 _SORT_MODES: dict[str, tuple[str, bool, str]] = {

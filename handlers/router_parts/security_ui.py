@@ -68,6 +68,8 @@ class SecurityUIMixin(RouterContext):
                 self._send_msg(chat_id, self._tr.t("settings_save_fail", error=escape_html(str(exc)[:180])))
                 return True
             self._pin.check(user_id, val)  # the admin who sets the PIN stays unlocked right away
+            if self._state is not None:
+                self._state.set("pin_is_short", False)
             self._audit.record(user_id, "pin", "set")
             text, markup = self._render_pin_panel(self._tr.t("pin_set_ok"))
             self._update_msg(chat_id, panel_msg_id, text, reply_markup=markup)
@@ -76,6 +78,7 @@ class SecurityUIMixin(RouterContext):
         status, num = self._pin.check(user_id, val)
         if status == "ok":
             self._audit.record(user_id, "pin", "ok")
+            self._note_pin_length(chat_id, val)
             cb = meta.get("cb")
             if isinstance(cb, dict):
                 self._handle_callback(cb)
@@ -90,6 +93,23 @@ class SecurityUIMixin(RouterContext):
         mk = {"inline_keyboard": [[self._btn_home()]]}
         self._update_msg(chat_id, panel_msg_id, self._tr.t("pin_locked", minutes=num), reply_markup=mk)
         return True
+
+    # A PIN saved by a version before 2.29 may be 4-5 digits long; it keeps working, but the owner is
+    # reminded (at most once a week) and the PIN panel shows a warning until a longer one is set.
+    PIN_SHORT_HINT_EVERY_SEC = 7 * 86400
+
+    def _note_pin_length(self, chat_id: int, pin: str) -> None:
+        if self._state is None or len(str(pin)) >= 6:
+            return
+        self._state.set("pin_is_short", True)
+        last = float(self._state.get("pin_short_hint_at") or 0)
+        if time.time() - last < self.PIN_SHORT_HINT_EVERY_SEC:
+            return
+        self._state.set("pin_short_hint_at", time.time())
+        try:
+            self._send_msg(chat_id, self._tr.t("pin_short_hint", digits=len(str(pin))))
+        except TelegramError as exc:
+            self._logger.warning("Could not send the short PIN hint: %s", exc)
 
     def _alert_pin_lockout(self, user_id: int, minutes: int) -> None:
         """Security notice to the other admins: someone entered the wrong PIN too often."""
@@ -111,6 +131,8 @@ class SecurityUIMixin(RouterContext):
             status=self._tr.t("on_label" if self._pin.enabled else "off_label"),
             grace=self._pin.grace_minutes,
         )
+        if self._pin.enabled and self._state is not None and self._state.get("pin_is_short"):
+            text += "\n\n" + self._tr.t("pin_short_warning")
         if banner:
             text = f"{banner}\n\n{text}"
         rows: list[list[dict[str, str]]] = [[{"text": f"🔐 {self._tr.t('btn_pin_set')}", "callback_data": "cf:pin:set"}]]

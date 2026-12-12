@@ -28,11 +28,11 @@ Verify a release yourself:
 ```sh
 git clone https://github.com/TheDarkRoot/qBot.git && cd qBot
 git config gpg.ssh.allowedSignersFile deploy/allowed_signers
-git tag -v v2.29.0     # Good "git" signature for … with ED25519 key SHA256:L8+Z+pQ6hG5c6rY4693fS/x2u82YSJo2JnmovC2KLoQ
+git tag -v v2.30.0     # Good "git" signature for … with ED25519 key SHA256:L8+Z+pQ6hG5c6rY4693fS/x2u82YSJo2JnmovC2KLoQ
 awk '!/^#/ && NF {print $3" "$4}' deploy/allowed_signers | ssh-keygen -lf -     # fingerprints of the trusted keys
 ```
 
-The **Update** panel in the bot also shows whether verification is active and which key is trusted.
+The **Update** panel in the bot also shows whether verification is active and which key is trusted. Since 2.30 there is no update path without this check: an installation without git is asked to install git (and re-run the installer) instead of downloading an unverified archive.
 
 ### Recovery key (maintainers)
 
@@ -50,13 +50,16 @@ Every rotation must be signed by a key the installed version already trusts; `te
 
 ## Data protection in the bot
 
-- `config.json` and `state.json` are written atomically with `chmod 600`: the temporary file is created with mode 600 too, so the data is never readable by others, not even for a moment. A `.bak` copy of the last good version is used if a power cut damages a file. Messages containing passwords, PINs, backup passwords, the heartbeat URL or the media server token are deleted after reading, and secrets are masked in logs and crash reports.
+- `config.json` and `state.json` are written atomically with `chmod 600`: the temporary file is created with mode 600 too, so the data is never readable by others, not even for a moment. A `.bak` copy of the last good version is used if a power cut damages a file. Messages containing passwords, PINs, backup passwords, the heartbeat URL, the media server token or the Prowlarr / Jackett API key are deleted after reading, and secrets are masked in logs and in `logs/crash.log` (written with mode 600).
 - Access is limited to the IDs listed as admins, operators or read-only users. Private chats only by default, and an audit log of critical actions.
 - **PIN** (PBKDF2-HMAC-SHA256, 6–12 digits for new PINs) for critical actions. Five wrong entries lock the user out for 15 minutes, doubling with every further lock-out up to 24 hours; the lock-out is kept in `state.json`, so restarting the bot does not reset it, and the other admins are notified. Power schedules that shut down or suspend a PC also need the PIN.
 - Watchdog / OOM restart commands are allow-listed. The terminal is off by default and PIN-protected per session.
 - **My Computer:** qBot sends only four fixed commands over key-based SSH. On the PC the key is installed with `restrict`, `from="<router address>"` and a forced command (`C:\ProgramData\qBot\qbot-power.ps1`, writable only by administrators and SYSTEM) that runs nothing but shutdown, restart, sleep and `whoami`. A copy of the private key taken from the router can therefore neither open a shell nor be used from another machine. PCs set up with qBot 2.28 or older should run the new setup script once.
 - After a wrong password qBot stops logging in to qBittorrent for an hour (five minutes after an IP ban), so it never keeps a ban going.
 - Button presses and commands that arrived while qBot was offline are not run on start-up (they could repeat an old deletion).
+- **Requests and visibility:** when read-only users may not add torrents, their links and files reach the admins as requests and are added only after an admin approves them (at most five open requests per user). With *Users see only their own torrents* on, other torrents are hidden from them in lists, searches and direct links by hash. The daily limit applies to everyone but admins.
+- **Disk Guard cleanup offers** delete torrents with their files only after a tap that needs the PIN; each offer is single-use, expires after 24 hours and is written to the audit log.
+- **Indexer links:** search results from Prowlarr / Jackett without a magnet link are added through the indexer's download link, which contains the API key; it is never shown in the chat.
 - **Beta channel:** test releases (`vX.Y.Z-beta.N`) are signed and verified exactly like stable ones; they are offered only to users who choose the beta channel.
 - **Encrypted backups (format v2):**
   - key derivation with **scrypt** N=2¹⁷, r=8, p=1 (128 MiB). On devices with less free memory it uses the equivalent OWASP sets (2¹⁶/p2, 2¹⁵/p3, 2¹⁴/p5, 2¹³/p10); without scrypt support it falls back to **PBKDF2-HMAC-SHA512** with 600,000 iterations;

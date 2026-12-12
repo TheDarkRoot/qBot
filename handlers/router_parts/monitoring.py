@@ -9,6 +9,7 @@ from api.qbittorrent import QBittorrentError
 from core.config import ConfigError
 from core.disk_forecast import ALERT_STEPS
 from core.formatters import format_duration, format_size
+from core.traffic import MAX_CAP_GB
 from core.wan_monitor import fmt_duration, fmt_range
 from handlers.router_parts.base import RouterContext
 from telegram.client import escape_html
@@ -171,12 +172,19 @@ class MonitoringMixin(RouterContext):
                 bars = int(round((d + u) * 10 / peak))
                 chart_lines.append(f"{lbl} {'█' * bars}{'·' * (10 - bars)} {fs(d + u)}")
             text += f"\n\n{self._tr.t('tf_chart_title')}\n<pre>" + escape_html("\n".join(chart_lines)) + "</pre>"
+        cap = meter.cap_status()
+        if cap is not None:
+            filled = min(10, int(cap["pct"]) // 10)
+            text += "\n\n" + self._tr.t("tf_cap_line", used=fs(cap["used"]), cap=fs(cap["cap"]), pct=int(cap["pct"]),
+                                         bar="█" * filled + "·" * (10 - filled))
         if not meter.enabled:
             text += "\n\n" + self._tr.t("tf_disabled_hint")
         if banner:
             text = f"{banner}\n\n{text}"
+        cap_label = f"{meter.cap_gb:g} GB" if meter.cap_gb else self._tr.t("off_label")
         rows = [
             [{"text": f"{'🟢' if meter.enabled else '⚪'} {self._tr.t('btn_tf_toggle')}", "callback_data": "tf:tg"}],
+            [{"text": f"📏 {self._tr.t('btn_tf_cap')}: {cap_label}", "callback_data": "tf:cap"}],
             [{"text": f"🗑 {self._tr.t('btn_tf_reset')}", "callback_data": "tf:rs"}],
             [
                 self._btn_back("hb:sy"),
@@ -186,7 +194,7 @@ class MonitoringMixin(RouterContext):
         ]
         return text, {"inline_keyboard": rows}
 
-    def _handle_traffic_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str]) -> None:
+    def _handle_traffic_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], user_id: int = 0) -> None:
         if self._automation is None:
             self._ack(cb_id)
             return
@@ -213,9 +221,36 @@ class MonitoringMixin(RouterContext):
         elif sub == "rsok":
             meter.reset()
             banner = self._tr.t("tf_reset_done")
+        elif sub == "cap":
+            self._arm_input(chat_id, user_id, "tf_cap", msg_id, {})
+            self._update_msg(chat_id, msg_id, self._tr.t("tf_prompt_cap"),
+                             reply_markup={"inline_keyboard": [[self._btn_cancel("tf:m")]]})
+            self._ack(cb_id)
+            return
         text, markup = self._render_traffic_panel(banner)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, toast)
+
+    def _consume_traffic_cap_input(self, chat_id: int, user_id: int, panel_msg_id: int, val: str) -> bool:
+        banner = ""
+        if val.lower() not in ("/cancel", "/iptal"):
+            try:
+                gb = float(val.lower().replace("gb", "").replace(",", ".").strip())
+                if not 0 <= gb <= MAX_CAP_GB:
+                    raise ValueError
+            except ValueError:
+                self._arm_input(chat_id, user_id, "tf_cap", panel_msg_id, {})
+                self._update_msg(chat_id, panel_msg_id, f"{self._tr.t('tf_cap_invalid')}\n\n{self._tr.t('tf_prompt_cap')}",
+                                 reply_markup={"inline_keyboard": [[self._btn_cancel("tf:m")]]})
+                return True
+            try:
+                self._settings.save({("traffic", "monthly_cap_gb"): round(gb, 1)})
+                banner = self._tr.t("settings_saved")
+            except ConfigError as exc:
+                banner = self._tr.t("settings_save_fail", error=escape_html(str(exc)[:180]))
+        text, markup = self._render_traffic_panel(banner)
+        self._update_msg(chat_id, panel_msg_id, text, reply_markup=markup)
+        return True
 
     # ---- Disk guard (v2.10.0) ----
 
@@ -251,6 +286,8 @@ class MonitoringMixin(RouterContext):
                 {"text": f"⏳ {t('btn_df_hours', hours=int(fc_cfg['alert_hours']))}", "callback_data": "dk:fh"},
             ],
         ]
+        rows.append([{"text": f"🧹 {t('btn_dg_suggest')}: {t('on_label' if cfg.get('suggest_cleanup', True) else 'off_label')}",
+                      "callback_data": "dk:sc"}])
         if auto.disk_guard_paused_hashes():
             rows.append([{"text": f"▶️ {self._tr.t('btn_dg_resume')}", "callback_data": "dk:rs"}])
         rows.append([
@@ -295,6 +332,13 @@ class MonitoringMixin(RouterContext):
         elif sub == "rs":
             count = self._automation.resume_disk_guard_now()
             banner = self._tr.t("dg_resume_done", count=count)
+        elif sub in ("cd", "ck") and len(parts) >= 3:   # cleanup offer: delete / keep
+            self._disk_cleanup_answer(cb_id, chat_id, msg_id, user_id, parts[2], delete=sub == "cd")
+            return
+        elif sub == "sc":
+            new_val = not self._automation.get_disk_guard_config().get("suggest_cleanup", True)
+            self._save_disk_guard(suggest_cleanup=new_val)
+            toast = self._tr.t("on_label" if new_val else "off_label")
         elif sub == "fc":
             new_val = not self._automation.get_disk_forecast_config()["enabled"]
             self._settings.save({("disk_forecast", "enabled"): new_val})
@@ -314,6 +358,27 @@ class MonitoringMixin(RouterContext):
         text, markup = self._render_disk_guard_panel(banner)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, toast)
+
+    def _disk_cleanup_answer(self, cb_id: str, chat_id: int, msg_id: int, user_id: int, offer_id: str, delete: bool) -> None:
+        offer = self._automation.take_cleanup_offer(offer_id) if self._automation is not None else None
+        if offer is None:
+            self._ack(cb_id, self._tr.t("dg_cleanup_gone"), alert=True)
+            return
+        if not delete:
+            self._ack(cb_id)
+            self._update_msg(chat_id, msg_id, self._tr.t("dg_cleanup_kept"))
+            return
+        self._ack(cb_id, self._tr.t("dg_cleanup_running"))
+        self._run_bg(self._disk_cleanup_bg, chat_id, msg_id, user_id, [str(h) for h in offer.get("hashes") or []])
+
+    def _disk_cleanup_bg(self, chat_id: int, msg_id: int, user_id: int, hashes: list[str]) -> None:
+        present = self._qbt.get_torrents(hashes=hashes) if hashes else []
+        found = [str(t["hash"]) for t in present if t.get("hash")]
+        freed = sum(int(t.get("size") or t.get("total_size") or 0) for t in present)
+        if found:
+            self._qbt.delete_torrents(found, delete_files=True)
+        self._audit.record(user_id, "dk:cleanup", "files", f"{len(found)} torrents, {freed} bytes")
+        self._update_msg(chat_id, msg_id, self._tr.t("dg_cleanup_done", count=len(found), size=format_size(freed)))
 
     def _consume_disk_guard_input(self, chat_id: int, user_id: int, field: str, panel_msg_id: int, val: str) -> bool:
         banner = ""

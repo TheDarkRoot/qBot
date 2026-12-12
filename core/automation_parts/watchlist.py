@@ -85,6 +85,11 @@ class WatchlistMixin(AutomationContext):
         with self._lock:
             self._search_cfg["engines"] = list(engines)
 
+    def update_search_config(self, **changes: Any) -> None:
+        """Live settings: engines and the Prowlarr / Jackett address and key."""
+        with self._lock:
+            self._search_cfg.update(changes)
+
     def watch_hit(self, hit_id: str) -> dict[str, Any] | None:
         with self._lock:
             hit = self._watch_hits.get(hit_id)
@@ -119,7 +124,8 @@ class WatchlistMixin(AutomationContext):
     def _check_watch_item(self, item: dict[str, Any], notify: bool) -> list[dict[str, Any]]:
         with self._lock:
             engines = list(self._search_cfg.get("engines") or [])
-        res = search_torrents(item["q"], engines=engines or None, qbt=self._qbt, max_results=30)
+            search_cfg = dict(self._search_cfg)
+        res = search_torrents(item["q"], engines=engines or None, qbt=self._qbt, max_results=30, indexer=search_cfg)
         results = [r for r in res.get("results") or [] if int(r.get("seeders") or 0) >= item["min_seeders"]]
         seen_all = self._state.get("watchlist_seen") if self._state is not None else None
         seen_all = seen_all if isinstance(seen_all, dict) else {}
@@ -142,7 +148,8 @@ class WatchlistMixin(AutomationContext):
         with self._lock:
             for r in results:
                 hit_id = str(next(self._watch_counter))
-                self._watch_hits[hit_id] = {"title": str(r.get("title") or ""), "magnet": str(r.get("magnet") or "")}
+                self._watch_hits[hit_id] = {"title": str(r.get("title") or ""),
+                                            "magnet": str(r.get("magnet") or r.get("link") or "")}
                 ids.append(hit_id)
             for old in list(self._watch_hits)[: max(0, len(self._watch_hits) - MAX_HITS_KEPT)]:
                 del self._watch_hits[old]
@@ -160,7 +167,7 @@ class WatchlistMixin(AutomationContext):
                 f"   {format_size(int(r.get('size') or 0))} · 🌱 {int(r.get('seeders') or 0)} · "
                 f"<i>{escape_html(str(r.get('source') or ''))}</i>"
             )
-            if r.get("magnet"):
+            if r.get("magnet") or r.get("link"):
                 buttons.append({"text": f"➕ {n}", "callback_data": f"wl:add:{hit_id}"})
         rows = [buttons[i:i + 5] for i in range(0, len(buttons), 5)]
         markup = nb.with_nav(self._tr, [("👁", "btn_watchlist", "wl:m")], {"inline_keyboard": rows})

@@ -206,6 +206,7 @@ class TerminalMixin(RouterContext):
         if status == "ok":
             sess = term.open(chat_id, user_id)
             self._audit.record(user_id, "sh:open", "ok")
+            self._note_pin_length(chat_id, val)
             self._sh_watch_start(sess)
             text, markup = self._render_terminal_panel(chat_id, user_id, t("sh_opened"))
             self._update_msg(chat_id, panel_msg_id, text, reply_markup=markup)

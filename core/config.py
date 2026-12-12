@@ -55,6 +55,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "user_ids": [],
         "operator_ids": [],
         "users_can_add": True,
+        "user_requests": True,         # users who may not add can ask an admin instead (v2.30)
+        "users_see_own_only": False,   # read-only users see only the torrents they added (v2.30)
+        "user_daily_limit": 0,         # torrents a non-admin may add per day, 0 = no limit (v2.30)
         "notify_adders": True,
         "poll_timeout": 30,
         "allow_groups": False,
@@ -96,6 +99,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "day_dl_limit_kb": 3072,
         "day_ul_limit_kb": 512,
         "notify_on_switch": False,
+        "day_modes": ["window"] * 7,   # v2.30, Monday first: "window", "day" (all day) or "night" (all day)
     },
     "monitor": {
         "enabled": False,
@@ -166,9 +170,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "resume_margin_gb": 2,
         "check_interval": 120,
         "path": "",
+        "suggest_cleanup": True,   # v2.30: offer to delete finished torrents when the disk is full
     },
     "traffic": {
         "enabled": False,
+        "monthly_cap_gb": 0,   # v2.30: monthly limit of the internet plan (download + upload), 0 = off
     },
     "computer": {
         "name": "",
@@ -197,6 +203,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "search": {
         "engines": ["qbt", "apibay", "torrentscsv", "yts", "nyaa", "knaben"],
         "max_results": 25,
+        "indexer_kind": "prowlarr",   # Prowlarr / Jackett (v2.30): "prowlarr" or "jackett"
+        "indexer_url": "",
+        "indexer_key": "",
     },
     "watchlist": {
         "enabled": False,

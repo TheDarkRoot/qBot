@@ -84,6 +84,18 @@ class StateStore:
                 return
         self.flush()
 
+    def delete(self, key: str, durable: bool = False) -> None:
+        """Remove a key (nothing happens when it is not there)."""
+        with self._lock:
+            if key not in self._data:
+                return
+            del self._data[key]
+            self._dirty = True
+            if not durable and self._flush_delay > 0:
+                self._schedule_locked()
+                return
+        self.flush()
+
     def _schedule_locked(self) -> None:
         if self._timer is not None:
             return

@@ -91,7 +91,7 @@ class TorrentViewMixin(RouterContext):
             return
         needle = cleaned.lower()
         matches = [
-            t for t in self._qbt.get_torrents()
+            t for t in self._visible(self._qbt.get_torrents())
             if needle in f"{t.get('name', '')} {t.get('category', '')} {t.get('tags', '')}".lower()
         ]
         if not matches:
@@ -315,7 +315,7 @@ class TorrentViewMixin(RouterContext):
         api_filter, title_key = _FILTERS.get(flt, (None, "filter_all"))
         title = self._tr.t(title_key)
         sf, sr, sk = _SORT_MODES.get(sort_code, _SORT_MODES["ad"])
-        torrents = self._qbt.get_torrents(filter_state=api_filter, sort=sf, reverse=sr)
+        torrents = self._visible(self._qbt.get_torrents(filter_state=api_filter, sort=sf, reverse=sr), mine=flt == "my")
         total = len(torrents)
         _flt_specs = (
             ("all", "📋"),
@@ -324,6 +324,7 @@ class TorrentViewMixin(RouterContext):
             ("cp", "✅"),
             ("ps", "⏸"),
             ("er", "❌"),
+            ("my", "👤"),
         )
         _flt_btns = [
             {
@@ -332,7 +333,7 @@ class TorrentViewMixin(RouterContext):
             }
             for c, ic in _flt_specs
         ]
-        rows: list[list[dict[str, str]]] = [_flt_btns[:3], _flt_btns[3:]]
+        rows: list[list[dict[str, str]]] = [_flt_btns[:4], _flt_btns[4:]]
         if total == 0:
             rows.append([self._btn_home(), {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:0"}])
             return self._tr.t("list_empty", title=title), {"inline_keyboard": rows}

@@ -23,6 +23,9 @@ from api.qbittorrent import QBittorrentError
 from monitor.network_info import _read_proc_net_dev, detect_default_route_interface
 
 _STATE_KEY = "traffic_stats"
+_CAP_ALERTS_KEY = "traffic_cap_alerts"   # {"month": "2026-12", "levels": [80, 100]}
+CAP_LEVELS = (80, 100)
+MAX_CAP_GB = 100_000.0
 _WRAP_32 = 2 ** 32
 _MAX_PLAUSIBLE_DELTA = 2_500_000_000  # ~1 Gbit/s x 20 sn
 _KEEP_DAYS = 62
@@ -45,13 +48,22 @@ def counter_delta(prev: int, cur: int, allow_wrap: bool) -> int:
     return cur
 
 
+def clamp_cap(value: Any) -> float:
+    try:
+        gb = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if gb != gb or gb <= 0 else min(gb, MAX_CAP_GB)   # gb != gb: NaN
+
+
 class TrafficMeter:
-    def __init__(self, state: Any, qbt: Any, enabled: bool = False) -> None:
+    def __init__(self, state: Any, qbt: Any, enabled: bool = False, cap_gb: Any = 0) -> None:
         self._state = state
         self._qbt = qbt
         self._lock = threading.RLock()
         self._logger = logging.getLogger("qbot.traffic")
         self._enabled = bool(enabled)
+        self._cap_gb = clamp_cap(cap_gb)
         raw = state.get(_STATE_KEY) if state is not None else None
         self._data: dict[str, Any] = copy.deepcopy(raw) if isinstance(raw, dict) else {}
         self._data.setdefault("days", {})
@@ -74,6 +86,44 @@ class TrafficMeter:
             self._data["last"] = {}
             self._dirty = True
         self.flush(force=True)
+
+    # ---- monthly limit (v2.30) ----
+
+    @property
+    def cap_gb(self) -> float:
+        with self._lock:
+            return self._cap_gb
+
+    def set_cap(self, gb: Any) -> None:
+        with self._lock:
+            self._cap_gb = clamp_cap(gb)
+        if self._state is not None:
+            self._state.delete(_CAP_ALERTS_KEY)   # a new limit is warned about again
+
+    def cap_status(self, today: date | None = None) -> dict[str, Any] | None:
+        """This month's WAN traffic (download + upload) against the limit; None while no limit is set."""
+        d = today or date.today()
+        with self._lock:
+            if self._cap_gb <= 0:
+                return None
+            vals = self._data["months"].get(d.strftime("%Y-%m")) or [0, 0, 0, 0]
+            cap = int(self._cap_gb * 1024 ** 3)
+        used = int(vals[0]) + int(vals[1])
+        return {"used": used, "cap": cap, "pct": int(used * 100 // cap) if cap else 0, "month": d.strftime("%m.%Y")}
+
+    def take_cap_alert(self, today: date | None = None) -> int | None:
+        """The highest limit level (80 or 100 %) crossed this month and not yet reported, marked as reported."""
+        st = self.cap_status(today)
+        if st is None or self._state is None:
+            return None
+        month = (today or date.today()).strftime("%Y-%m")
+        raw = self._state.get(_CAP_ALERTS_KEY)
+        done = [int(x) for x in raw.get("levels") or []] if isinstance(raw, dict) and raw.get("month") == month else []
+        crossed = [lvl for lvl in CAP_LEVELS if st["pct"] >= lvl]
+        if not crossed or max(crossed) in done:
+            return None
+        self._state.set(_CAP_ALERTS_KEY, {"month": month, "levels": sorted(set(done) | set(crossed))}, durable=True)
+        return max(crossed)
 
     def reset(self) -> None:
         with self._lock:

@@ -145,6 +145,7 @@ class CompletionNotifier:
         self._seen_downloading: set[str] = set()
         self._known_hashes: set[str] = set()
         self._missing_since: dict[str, float] = {}   # hash -> when it stopped being listed (monotonic)
+        self._last_adders_prune = float("-inf")
         self._started_at = time.time()
 
         self._category_rules: dict[str, Any] = {"enabled": False, "rules": []}
@@ -411,7 +412,7 @@ class CompletionNotifier:
     def _notify_adder(self, item: dict[str, Any], moved_to: str = "") -> None:
         """Tell the person who added the torrent through the bot (operators and users do not get the
         admins' notifications), in that person's language."""
-        uid = adders.pop(self._state, str(item.get("hash") or ""))
+        uid = adders.take_notice(self._state, str(item.get("hash") or ""))
         with self._lock:
             enabled = self._notify_adders
         if uid is None or not enabled or uid in self._chat_ids:
@@ -529,6 +530,9 @@ class CompletionNotifier:
     def _finish_poll(self, torrents: list[dict[str, Any]], current_hashes: set[str], run: _PollRun) -> None:
         """Forget removed torrents (after a grace period), run auto-recovery and persist what changed."""
         keep = self._hashes_to_keep(current_hashes)
+        if current_hashes and time.monotonic() - self._last_adders_prune >= 3600:
+            self._last_adders_prune = time.monotonic()
+            adders.prune(self._state, current_hashes)   # "My torrents": forget the ones deleted from qBittorrent
         self._notified.intersection_update(keep)
         self._seen_downloading.intersection_update(keep)
         self._known_hashes = keep
@@ -862,7 +866,7 @@ class CompletionNotifier:
             except QBittorrentError as exc:
                 self._handle_poll_error(exc)
             except Exception as exc:
-                self._logger.error("Unexpected notifier error: %s", exc)
+                self._logger.exception("Unexpected notifier error: %s", exc)
 
             self._stop_event.wait(self._interval)
         self._logger.info("Notifier stopped.")

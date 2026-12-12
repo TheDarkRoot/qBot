@@ -5,7 +5,6 @@ import copy
 import hashlib
 import hmac
 import json
-import secrets
 import time
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +19,6 @@ from core.security import _derive
 FULL_BACKUP_FORMAT = "qbot_full_backup_v1"
 ENCRYPTED_BACKUP_FORMAT = "qbot_encrypted_backup_v1"
 MASK = "__QBOT_MASKED__"
-_ENC_ITER = 100_000
 MIN_BACKUP_PASSWORD_LEN = 8
 
 # =============================================================================
@@ -34,6 +32,7 @@ _SECRET_FIELDS = (
     ("auto_backup", "key"),
     ("heartbeat", "url"),
     ("media_server", "token"),
+    ("search", "indexer_key"),
 )
 
 
@@ -108,23 +107,6 @@ def _keystream_xor(key: bytes, nonce: bytes, data: bytes) -> bytes:
 
 def _mac_input(iterations: int, salt: bytes, nonce: bytes, ct: bytes) -> bytes:
     return b"|".join([ENCRYPTED_BACKUP_FORMAT.encode(), str(iterations).encode(), salt, nonce, ct])
-
-
-def encrypt_payload(plaintext: bytes, password: str, iterations: int = _ENC_ITER) -> dict[str, Any]:
-    salt = secrets.token_bytes(16)
-    nonce = secrets.token_bytes(16)
-    enc_key, mac_key = _enc_keys(password, salt, iterations)
-    ct = _keystream_xor(enc_key, nonce, plaintext)
-    tag = hmac.new(mac_key, _mac_input(iterations, salt, nonce, ct), hashlib.sha256).hexdigest()
-    return {
-        "kdf": "pbkdf2_sha256",
-        "iterations": iterations,
-        "salt": salt.hex(),
-        "nonce": nonce.hex(),
-        "cipher": "hmac_sha256_ctr",
-        "ciphertext": base64.b64encode(ct).decode("ascii"),
-        "mac": tag,
-    }
 
 
 def decrypt_payload(doc: dict[str, Any], password: str) -> bytes:
