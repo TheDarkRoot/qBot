@@ -1,9 +1,19 @@
 #!/bin/sh
+# qBot service for Entware. A small supervisor keeps the bot running: if the Python process ends
+# without being stopped (crash, killed when memory ran out), it is started again after a short pause
+# and the next run tells the admins what happened (.crash_report). After 6 quick failures in a row the
+# supervisor gives up, so a broken install does not loop forever.
 
 ENABLED=yes
 BOT_DIR="/opt/share/qbot"
-PID_FILE="/opt/var/run/qbot.pid"
-LOG_FILE="/tmp/qbot.log"
+PY="/opt/bin/python3"
+RUN_DIR="/opt/var/run"
+PID_FILE="$RUN_DIR/qbot.pid"                 # the Python process
+SUP_PID_FILE="$RUN_DIR/qbot.supervisor.pid"  # the supervisor loop
+STOP_FLAG="$RUN_DIR/qbot.stop"
+LOG_FILE="/tmp/qbot.log"                     # RAM on most routers: kept small (see trim_log)
+LOG_MAX=524288
+CRASH_REPORT="$BOT_DIR/.crash_report"
 
 export SSL_CERT_FILE=/opt/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_DIR=/opt/etc/ssl/certs
@@ -12,47 +22,114 @@ export PYTHONUNBUFFERED=1
 # Only the owner may read the log and PID files (protects against token/password leaks)
 umask 077
 
+alive() {
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null
+}
+
+read_pid() {
+    [ -f "$1" ] && tr -d ' \r\n' < "$1"
+}
+
+note() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [supervisor] $1" >> "$LOG_FILE"
+}
+
+trim_log() {
+    if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE")" -gt "$LOG_MAX" ]; then
+        tail -n 300 "$LOG_FILE" > "$LOG_FILE.tmp" 2>/dev/null && mv -f "$LOG_FILE.tmp" "$LOG_FILE"
+    fi
+}
+
+supervise() {
+    fails=0
+    while [ ! -f "$STOP_FLAG" ]; do
+        trim_log
+        started=$(date +%s)
+        "$PY" "$BOT_DIR/main.py" >> "$LOG_FILE" 2>&1 < /dev/null &
+        child=$!
+        echo "$child" > "$PID_FILE"
+        wait "$child"
+        rc=$?
+        [ -f "$STOP_FLAG" ] && break
+        [ "$rc" -eq 0 ] && break
+        ran=$(( $(date +%s) - started ))
+        {
+            echo "exit_code=$rc"
+            echo "ran_seconds=$ran"
+            echo "---"
+            tail -n 40 "$LOG_FILE"
+        } > "$CRASH_REPORT" 2>/dev/null
+        if [ "$ran" -lt 60 ]; then fails=$((fails + 1)); else fails=1; fi
+        if [ "$fails" -ge 6 ]; then
+            note "qbot exited with code $rc again ($fails quick failures in a row); giving up. Check $LOG_FILE"
+            break
+        fi
+        delay=$((fails * 10))
+        note "qbot exited with code $rc after ${ran}s; starting it again in ${delay}s."
+        sleep "$delay"
+    done
+    rm -f "$PID_FILE" "$SUP_PID_FILE"
+}
+
 start() {
-    if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-        echo "qbot is already running (PID $(cat "$PID_FILE"))."
+    if alive "$(read_pid "$SUP_PID_FILE")" || alive "$(read_pid "$PID_FILE")"; then
+        echo "qbot is already running (PID $(read_pid "$PID_FILE"))."
         return 0
     fi
     echo -n "Starting qbot... "
-    mkdir -p /opt/var/run
-    /opt/bin/python3 "$BOT_DIR/main.py" > "$LOG_FILE" 2>&1 < /dev/null &
-    echo $! > "$PID_FILE"
+    mkdir -p "$RUN_DIR"
+    rm -f "$STOP_FLAG" "$PID_FILE"
+    : > "$LOG_FILE"
+    supervise < /dev/null > /dev/null 2>&1 &
+    echo $! > "$SUP_PID_FILE"
+    i=0
+    while [ "$i" -lt 10 ] && [ ! -f "$PID_FILE" ]; do
+        sleep 1
+        i=$((i + 1))
+    done
     sleep 2
-    if kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-        echo "done (PID $(cat "$PID_FILE"))."
+    if alive "$(read_pid "$PID_FILE")"; then
+        echo "done (PID $(read_pid "$PID_FILE"))."
     else
         echo "failed! Check $LOG_FILE"
-        rm -f "$PID_FILE"
         return 1
     fi
 }
 
 stop() {
-    if [ ! -f "$PID_FILE" ]; then
+    SUP="$(read_pid "$SUP_PID_FILE")"
+    PID="$(read_pid "$PID_FILE")"
+    if ! alive "$SUP" && ! alive "$PID"; then
         echo "qbot is not running."
+        rm -f "$PID_FILE" "$SUP_PID_FILE" "$STOP_FLAG"
         return 0
     fi
-    PID="$(cat "$PID_FILE")"
-    echo -n "Stopping qbot (PID $PID)... "
-    kill "$PID" 2>/dev/null
-    for _ in 1 2 3 4 5; do
-        kill -0 "$PID" 2>/dev/null || break
+    echo -n "Stopping qbot... "
+    mkdir -p "$RUN_DIR"
+    touch "$STOP_FLAG"
+    alive "$PID" && kill "$PID" 2>/dev/null
+    i=0
+    while [ "$i" -lt 20 ] && alive "$PID"; do
         sleep 1
+        i=$((i + 1))
     done
-    if kill -0 "$PID" 2>/dev/null; then
-        kill -9 "$PID" 2>/dev/null
-    fi
-    rm -f "$PID_FILE"
+    alive "$PID" && kill -9 "$PID" 2>/dev/null
+    i=0
+    while [ "$i" -lt 5 ] && alive "$SUP"; do
+        sleep 1
+        i=$((i + 1))
+    done
+    alive "$SUP" && kill "$SUP" 2>/dev/null
+    rm -f "$PID_FILE" "$SUP_PID_FILE" "$STOP_FLAG"
     echo "done."
 }
 
 status() {
-    if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-        echo "qbot is running (PID $(cat "$PID_FILE"))."
+    if alive "$(read_pid "$PID_FILE")"; then
+        echo "qbot is running (PID $(read_pid "$PID_FILE"))."
+    elif alive "$(read_pid "$SUP_PID_FILE")"; then
+        echo "qbot is restarting after a crash."
+        return 1
     else
         echo "qbot is stopped."
         return 1

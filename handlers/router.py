@@ -30,20 +30,26 @@ from handlers.features import (
     DigestMixin,
     HealthMonitorMixin,
     HeartbeatMixin,
+    MediaServerMixin,
     OomMixin,
     OpkgMixin,
     PeersMixin,
     PinsMixin,
     ProfilesMixin,
+    QbtProfileMixin,
     QuietHoursMixin,
     RssMixin,
     SearchMixin,
+    SendFilesMixin,
     ServicesMixin,
     SmartMixin,
     SmartRulesMixin,
     SpeedScheduleMixin,
+    StartupNoticesMixin,
+    TimezoneMixin,
     TorrentManageMixin,
     UsersMixin,
+    WatchlistMixin,
 )
 from handlers.router_parts.command_handlers import CommandHandlersMixin
 from handlers.router_parts.common import (
@@ -65,13 +71,24 @@ from handlers.router_parts.torrents import TorrentViewMixin
 from handlers.router_parts.updates import UpdateMixin
 from handlers.routing import ROUTES, CallbackCtx, handler_name
 from monitor.health_watcher import HealthWatcher
-from telegram.client import TelegramClient, TelegramError
+from telegram.client import TelegramClient, TelegramError, escape_html
 
 _MAGNET_RE = re.compile(r"magnet:\?xt=urn:[^\s]+", re.IGNORECASE)
 
 _TORRENT_URL_RE = re.compile(r"https?://[^\s]+\.torrent(?:\?[^\s]*)?", re.IGNORECASE)
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def _report_target(args: tuple[Any, ...]) -> tuple[int, int | None] | None:
+    """(chat_id, msg_id) from a background task's arguments: the first int is the chat, an int right
+    after it the message (bools are flags, not ids)."""
+    for i, arg in enumerate(args):
+        if isinstance(arg, int) and not isinstance(arg, bool):
+            nxt = args[i + 1] if i + 1 < len(args) else None
+            msg_id = nxt if isinstance(nxt, int) and not isinstance(nxt, bool) else None
+            return arg, msg_id
+    return None
 
 
 class BotRouter(
@@ -111,6 +128,12 @@ class BotRouter(
     HeartbeatMixin,
     AutoBackupMixin,
     CategoryRulesMixin,
+    StartupNoticesMixin,
+    TimezoneMixin,
+    WatchlistMixin,
+    MediaServerMixin,
+    QbtProfileMixin,
+    SendFilesMixin,
 ):
     """Routes Telegram messages and inline callback queries to qBittorrent & Entware actions."""
 
@@ -180,6 +203,7 @@ class BotRouter(
             grace_min=float(sec_cfg.get("pin_grace_min", 5) or 5),
             max_attempts=int(sec_cfg.get("pin_max_attempts", 5) or 5),
             lock_min=float(sec_cfg.get("pin_lock_min", 15) or 15),
+            state=state,
         )
         self._audit = AuditLog(_BASE_DIR / "logs" / "audit.log")
         _tg_cfg_raw = self._cfg.get("telegram")
@@ -231,18 +255,38 @@ class BotRouter(
         _run.__name__ = getattr(fn, "__name__", "task")
         return _run
 
-    def _run_bg(self, fn: Callable[..., Any], *args: Any) -> None:
+    def _run_bg(self, fn: Callable[..., Any], *args: Any, quiet: bool = False) -> None:
+        """Run fn(*args) on the worker pool. If it fails, the user is told (unless quiet): the message
+        it was working on (the first int argument is the chat, a following int the message) is replaced
+        by an error, so a "please wait…" message never stays forever."""
         bound = self._lang_bound(fn)
+        target = None if quiet else _report_target(args)
 
         def _wrapped() -> None:
             try:
                 bound(*args)
             except (TelegramError, QBittorrentError) as exc:
                 self._logger.error("Background task %s failed: %s", fn.__name__, exc)
+                self._report_bg_failure(target, exc)
             except Exception as exc:
                 self._logger.exception("Unexpected error in %s: %s", fn.__name__, exc)
+                self._report_bg_failure(target, exc)
 
-        self._executor.submit(_wrapped)
+        self._executor.submit(self._lang_bound(_wrapped))
+
+    def _report_bg_failure(self, target: tuple[int, int | None] | None, exc: Exception) -> None:
+        if target is None:
+            return
+        chat_id, msg_id = target
+        text = self._tr.t("bg_failed", error=escape_html(str(exc)[:200] or type(exc).__name__))
+        markup = {"inline_keyboard": [[self._btn_home()]]}
+        try:
+            if msg_id is not None:
+                self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            else:
+                self._send_msg(chat_id, text, reply_markup=markup)
+        except TelegramError as send_exc:
+            self._logger.warning("Could not report the failed task to %s: %s", chat_id, send_exc)
 
     def _stop_live_track(self, chat_id: int) -> bool:
         with self._lock:
@@ -437,6 +481,9 @@ class BotRouter(
 
         document = msg.get("document")
         if isinstance(document, dict):
+            if str(document.get("file_name") or "").lower().endswith(".torrent") and not self._may_add(role):
+                self._send_msg(chat_id, self._tr.t("users_cannot_add"))
+                return
             self._handle_document_upload(chat_id, int(user_id), role is Role.ADMIN, document)
             return
 
@@ -454,8 +501,16 @@ class BotRouter(
         torrent_urls = _TORRENT_URL_RE.findall(text)
         links = magnets + [u for u in torrent_urls if u not in magnets]
         if links:
+            if not self._may_add(role):
+                self._send_msg(chat_id, self._tr.t("users_cannot_add"))
+                return
             self._open_preadd_for_links(chat_id, int(user_id), links)
 
+    def _may_add(self, role: Role) -> bool:
+        """Admins and operators always; read-only users unless Settings → Users turned it off."""
+        if role.can_control:
+            return True
+        return role is Role.USER and bool(self._cfg_section("telegram").get("users_can_add", True))
 
     # =========================================================================
     # CALLBACK ROUTING

@@ -8,7 +8,7 @@ from typing import Any
 from core.config import ConfigError
 from core.security import hash_pin, is_valid_pin_format
 from handlers.router_parts.base import RouterContext
-from telegram.client import escape_html
+from telegram.client import TelegramError, escape_html
 
 
 class SecurityUIMixin(RouterContext):
@@ -86,9 +86,24 @@ class SecurityUIMixin(RouterContext):
             self._update_msg(chat_id, panel_msg_id, f"{self._tr.t('pin_wrong', left=num)}\n\n{self._tr.t('pin_prompt')}", reply_markup=cancel_mk)
             return True
         self._audit.record(user_id, "pin", "locked", f"min={num}")
+        self._alert_pin_lockout(user_id, num)
         mk = {"inline_keyboard": [[self._btn_home()]]}
         self._update_msg(chat_id, panel_msg_id, self._tr.t("pin_locked", minutes=num), reply_markup=mk)
         return True
+
+    def _alert_pin_lockout(self, user_id: int, minutes: int) -> None:
+        """Security notice to the other admins: someone entered the wrong PIN too often."""
+        prof = self.__dict__.get("_profiles", {}).get(int(user_id), {})
+        name = " ".join(x for x in (prof.get("first_name"), prof.get("last_name")) if x)
+        who = f"{escape_html(name)} (<code>{int(user_id)}</code>)" if name else f"<code>{int(user_id)}</code>"
+        for admin_id in self._auth.list_admins():
+            if int(admin_id) == int(user_id):
+                continue
+            with self._tr.for_user(admin_id):
+                try:
+                    self._send_msg(admin_id, self._tr.t("pin_lockout_alert", who=who, minutes=minutes))
+                except TelegramError as exc:
+                    self._logger.warning("Could not send the PIN lock-out alert to %s: %s", admin_id, exc)
 
     def _render_pin_panel(self, banner: str = "") -> tuple[str, dict[str, Any]]:
         text = self._tr.t(

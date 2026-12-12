@@ -14,6 +14,7 @@ from typing import Any
 from core import notify_buttons as nb
 from core.computer import (
     ComputerManager,
+    local_ip_towards,
     normalize_mac,
     read_arp_table,
     validate_ip,
@@ -291,7 +292,7 @@ class ComputerMixin(RouterContext):
             started.append(sc)
             self._pc_thread(self._run_scheduled_power, sc)
         if started and self._state is not None:
-            self._state.set("power_schedule_runs", {k: v for k, v in mem.items() if v == today})
+            self._state.set("power_schedule_runs", {k: v for k, v in mem.items() if v == today}, durable=True)
         return started
 
     def _run_scheduled_power(self, sc: dict[str, Any]) -> None:
@@ -414,7 +415,7 @@ class ComputerMixin(RouterContext):
             text, markup = self._render_computer_setup(t("pc_power_fail", error=escape_html(str(exc)[:200])))
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             return
-        script = windows_setup_script(pub)
+        script = windows_setup_script(pub, local_ip_towards(str(pc.cfg.get("ip") or "")))
         self._send_msg(chat_id, t("pc_key_msg", pubkey=escape_html(pub)))
         res = self._tg.send_document(chat_id=chat_id, filename="qbot_windows_setup.ps1",
                                      content=("\ufeff" + script).encode("utf-8"), caption=t("pc_script_caption"))

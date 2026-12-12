@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import unquote_plus
 
 from api.qbittorrent import QBittorrentError
+from core import adders
 from core.auth import Role
 from core.bencode import BencodeError, parse_torrent_bytes
 from core.formatters import format_size, truncate
@@ -413,6 +414,23 @@ class PreaddMixin(RouterContext):
             self._qbt.set_file_priority(full_hash, on_ids, 1)
 
     def _fetch_magnet_metadata_for_picker(self, chat_id: int, msg_id: int, pid: str) -> None:
+        try:
+            self._fetch_magnet_metadata_inner(chat_id, msg_id, pid)
+        except QBittorrentError:
+            # Do not leave a half-added torrent downloading on its own or a dialog that can never finish.
+            with self._lock:
+                item = self._pending_adds.pop(pid, None)
+            info_hash = str((item or {}).get("info_hash") or "")
+            if info_hash:
+                try:
+                    t = self._find_by_short_hash(info_hash[:12])
+                    if t:
+                        self._qbt.pause_torrents(str(t["hash"]))
+                except QBittorrentError:
+                    pass
+            raise
+
+    def _fetch_magnet_metadata_inner(self, chat_id: int, msg_id: int, pid: str) -> None:
         with self._lock:
             item = self._pending_adds.get(pid)
             if not item:
@@ -641,6 +659,7 @@ class PreaddMixin(RouterContext):
             self._pending_adds.pop(call.pid, None)
         self._ack(call.cb_id)  # answered at once: adding may wait a few seconds for qBittorrent
         added_hash = item.get("already_added_hash", "")
+        self._record_adder(item)
         if added_hash:  # metadata was fetched by adding the magnet paused: apply the selection to it
             self._apply_preadd_selection_to_qbt(added_hash, self._qbt.get_torrent_files(added_hash), item)
             if not item["paused"]:
@@ -652,6 +671,12 @@ class PreaddMixin(RouterContext):
             done = self._preadd_add_file(item)
         self._update_msg(call.chat_id, call.msg_id, done)
         return None
+
+    def _record_adder(self, item: dict[str, Any]) -> None:
+        """Remember who added the torrent(s), so that person is told when they finish (core/adders.py)."""
+        hashes = [str(item.get("already_added_hash") or ""), str(item.get("info_hash") or "")]
+        hashes += adders.hashes_from_links(item.get("links") or [])
+        adders.record(self._state, [h for h in hashes if h], int(item.get("user_id") or 0))
 
     def _preadd_add_links(self, item: dict[str, Any]) -> str:
         ok = self._qbt.add_magnet(

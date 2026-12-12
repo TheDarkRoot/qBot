@@ -5,7 +5,6 @@ import copy
 import hashlib
 import hmac
 import json
-import os
 import secrets
 import time
 from datetime import datetime
@@ -15,6 +14,7 @@ from typing import Any
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core.backup_crypto import FORMAT_V2, decrypt_document, encrypt_document
 from core.config import DEFAULT_CONFIG, ConfigError, _deep_merge, _validate_config
+from core.fileio import atomic_write_text
 from core.security import _derive
 
 FULL_BACKUP_FORMAT = "qbot_full_backup_v1"
@@ -33,6 +33,7 @@ _SECRET_FIELDS = (
     ("security", "pin_hash"),
     ("auto_backup", "key"),
     ("heartbeat", "url"),
+    ("media_server", "token"),
 )
 
 
@@ -146,24 +147,7 @@ def decrypt_payload(doc: dict[str, Any], password: str) -> bytes:
 
 
 def _atomic_write_json(path: Path, data: dict[str, Any], mode: int | None = None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
-    try:
-        with tmp.open("w", encoding="utf-8") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
-        if os.name == "posix" and mode is not None:
-            os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
-        raise
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", mode=mode if mode is not None else 0o600)
 
 
 def _read_bundle(config_path: Path, state_path: Path, app_version: str) -> dict[str, Any]:

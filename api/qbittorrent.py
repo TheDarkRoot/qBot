@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,8 +23,18 @@ class QBittorrentAuthError(QBittorrentError):
     """Raised when authentication fails or IP is temporarily banned."""
 
 
+class QBittorrentBannedError(QBittorrentAuthError):
+    """qBittorrent answered the login with HTTP 403: the client IP is banned for now."""
+
+
 class QBittorrentConnectionError(QBittorrentError):
     """Raised when qBittorrent server cannot be reached."""
+
+
+# After a failed login no new login is attempted for a while, so the bot's background polling
+# cannot keep qBittorrent's failed-login counter (and with it an IP ban) going.
+LOGIN_PAUSE_WRONG_PASSWORD = 3600.0
+LOGIN_PAUSE_BANNED = 300.0
 
 
 def _parse_version(version_str: str) -> tuple[int, ...]:
@@ -99,6 +110,8 @@ class QBittorrentClient:
         self._cookie_jar = http.cookiejar.CookieJar()
         self._webapi_version: tuple[int, ...] | None = None
         self._session_gen = 0
+        self._login_paused_until = 0.0
+        self._login_pause_reason = ""   # "" | "wrong_password" | "banned"
         self._opener = self._build_opener(self._base_url, self._cookie_jar, self._verify_ssl)
 
     @staticmethod
@@ -159,6 +172,8 @@ class QBittorrentClient:
             self._opener = probe._opener
             self._webapi_version = probe._webapi_version
             self._session_gen += 1
+            self._login_paused_until = 0.0
+            self._login_pause_reason = ""
 
         self._logger.info("Updated qBittorrent connection credentials live (%s).", self._base_url)
         return app_ver
@@ -264,18 +279,37 @@ class QBittorrentClient:
 
     def login(self) -> None:
         with self._lock:
+            left = self._login_paused_until - time.monotonic()
+            if left > 0:
+                if self._login_pause_reason == "banned":
+                    raise QBittorrentBannedError(
+                        f"qBittorrent banned this IP (HTTP 403); next login attempt in {int(left)}s."
+                    )
+                raise QBittorrentAuthError(
+                    f"qBittorrent rejected the password; logins are paused for {int(left)}s "
+                    "(fix the password in the bot's settings)."
+                )
             self._cookie_jar.clear()
-            raw = self._request(
-                "POST",
-                "/api/v2/auth/login",
-                data={"username": self._username, "password": self._password},
-                allow_relogin=False,
-            )
+            try:
+                raw = self._request(
+                    "POST",
+                    "/api/v2/auth/login",
+                    data={"username": self._username, "password": self._password},
+                    allow_relogin=False,
+                )
+            except QBittorrentAuthError as exc:
+                self._pause_logins("banned", LOGIN_PAUSE_BANNED)
+                raise QBittorrentBannedError(
+                    "qBittorrent banned this IP after failed logins (HTTP 403)."
+                ) from exc
             result = raw.decode("utf-8", errors="replace").strip()
             if result != "Ok.":
+                self._pause_logins("wrong_password", LOGIN_PAUSE_WRONG_PASSWORD)
                 raise QBittorrentAuthError(
                     f"Login rejected by qBittorrent (response: {result or 'empty'})."
                 )
+            self._login_paused_until = 0.0
+            self._login_pause_reason = ""
             self._session_gen += 1
             self._logger.debug("Successfully authenticated with qBittorrent.")
             try:
@@ -283,6 +317,25 @@ class QBittorrentClient:
                 self._webapi_version = _parse_version(raw_ver.decode("utf-8", errors="replace"))
             except QBittorrentError:
                 self._webapi_version = (2, 0, 0)
+
+    def _pause_logins(self, reason: str, seconds: float) -> None:
+        self._login_paused_until = time.monotonic() + seconds
+        self._login_pause_reason = reason
+        self._logger.warning("qBittorrent login failed (%s); no new login for %ds.", reason, int(seconds))
+
+    def login_pause(self) -> tuple[str, int]:
+        """("wrong_password" | "banned" | "", seconds left) — why logins are paused right now."""
+        with self._lock:
+            left = int(self._login_paused_until - time.monotonic())
+            return (self._login_pause_reason, left) if left > 0 else ("", 0)
+
+    def retry_login(self) -> str:
+        """Clear the login pause and log in now (the "Try again" button). Returns the app version."""
+        with self._lock:
+            self._login_paused_until = 0.0
+            self._login_pause_reason = ""
+            self.login()
+        return self.get_app_version()
 
     def get_app_version(self) -> str:
         return self._get_text("/api/v2/app/version")
@@ -292,6 +345,10 @@ class QBittorrentClient:
 
     def get_preferences(self) -> dict[str, Any]:
         return self._get_json("/api/v2/app/preferences")
+
+    def set_preferences(self, prefs: dict[str, Any]) -> None:
+        if prefs:
+            self._request("POST", "/api/v2/app/setPreferences", data={"json": json.dumps(prefs)})
 
     def get_main_log(
         self,

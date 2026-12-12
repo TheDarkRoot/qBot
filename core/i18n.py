@@ -22,6 +22,10 @@ SUPPORTED_LANGUAGES: tuple[tuple[str, str, str], ...] = (
     ("fa", "🇮🇷", "فارسی"),
     ("ar", "🇸🇦", "العربية"),
     ("zh", "🇨🇳", "简体中文"),
+    ("ja", "🇯🇵", "日本語"),
+    ("ko", "🇰🇷", "한국어"),
+    ("pl", "🇵🇱", "Polski"),
+    ("vi", "🇻🇳", "Tiếng Việt"),
 )
 
 _LANG_LABELS: dict[str, str] = {

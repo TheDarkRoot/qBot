@@ -94,7 +94,7 @@ def send_wol(mac: str, ip: str = "", broadcast: str = "") -> int:
     return sent
 
 
-def probe_online(ip: str, ports=PROBE_PORTS, timeout: float = 0.5) -> bool:
+def probe_online(ip: str, ports: tuple[int, ...] = PROBE_PORTS, timeout: float = 0.5) -> bool:
     if not ip:
         return False
     for port in ports:
@@ -222,8 +222,49 @@ class SSHRunner:
         return proc.returncode == 0, out[:300]
 
 
-def windows_setup_script(public_key: str, user_hint: str = "") -> str:
-    """Setup script to run once in an Administrator PowerShell on Windows 11."""
+def local_ip_towards(ip: str) -> str:
+    """The router's own address on the way to `ip` (no packet is sent), or "" when unknown."""
+    try:
+        target = validate_ip(ip)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((target, 9))
+            return str(sock.getsockname()[0])
+    except (OSError, ValueError):
+        return ""
+
+
+def _ps_quote(text: str) -> str:
+    """A PowerShell single-quoted string literal."""
+    return "'" + text.replace("'", "''") + "'"
+
+
+def windows_power_wrapper() -> str:
+    """qbot-power.ps1: the forced command of qBot's key. It runs only the four allowed commands."""
+    sleep_body = ("Add-Type -AssemblyName System.Windows.Forms; "
+                  "[void][System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)")
+    return "\n".join([
+        "# qBot power wrapper: the only commands qBot's SSH key may run on this computer.",
+        "$allowed = @{",
+        f"    {_ps_quote(WINDOWS_COMMANDS['off'])} = {{ shutdown.exe /s /t 0 }}",
+        f"    {_ps_quote(WINDOWS_COMMANDS['rb'])} = {{ shutdown.exe /r /t 0 }}",
+        f"    {_ps_quote(WINDOWS_COMMANDS['sl'])} = {{ {sleep_body} }}",
+        f"    {_ps_quote(WINDOWS_COMMANDS['test'])} = {{ whoami.exe }}",
+        "}",
+        "$cmd = [string]$env:SSH_ORIGINAL_COMMAND",
+        "if ($allowed.ContainsKey($cmd)) { & $allowed[$cmd]; exit 0 }",
+        'Write-Output "qBot: command not allowed"',
+        "exit 1",
+    ])
+
+
+def windows_setup_script(public_key: str, router_ip: str = "") -> str:
+    """Setup script to run once in an Administrator PowerShell on Windows 11.
+
+    The key is added with `restrict` and a forced command (qbot-power.ps1), and with `from=` the
+    router's address when known: even someone who copies the key from the router can only shut down,
+    restart or suspend the computer, or ask its user name — and only from the router.
+    """
+    source = f'from=`"{router_ip}`",' if router_ip else ""
     return f'''# qBot - one-time Windows 11 setup (run PowerShell as Administrator)
 # 1) OpenSSH Server
 Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
@@ -234,13 +275,26 @@ if (-not (Get-NetFirewallRule -Name "qBot-SSH-In" -ErrorAction SilentlyContinue)
     New-NetFirewallRule -Name "qBot-SSH-In" -DisplayName "qBot SSH (local network)" -Enabled True -Direction Inbound `
         -Protocol TCP -LocalPort 22 -Action Allow -Profile Any -RemoteAddress LocalSubnet | Out-Null
 }}
-# 3) qBot key (administrators_authorized_keys for administrator accounts)
+# 3) The only commands qBot may run here (forced command of its key)
+$dir = Join-Path $env:ProgramData "qBot"
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+$wrapper = @'
+{windows_power_wrapper()}
+'@
+$wrapperPath = Join-Path $dir "qbot-power.ps1"
+Set-Content -Path $wrapperPath -Value $wrapper -Encoding UTF8
+icacls.exe $dir /inheritance:r /grant "*S-1-5-32-544:(OI)(CI)F" /grant "*S-1-5-18:(OI)(CI)F" | Out-Null
+# 4) qBot key (administrators_authorized_keys for administrator accounts), restricted to the wrapper
 $key = "{public_key}"
+$body = ($key -split " ")[1]
+$line = "restrict,{source}command=`"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $wrapperPath`" $key"
 $f = "$env:ProgramData\\ssh\\administrators_authorized_keys"
 if (-not (Test-Path $f)) {{ New-Item -ItemType File -Path $f -Force | Out-Null }}
-if (-not (Select-String -Path $f -SimpleMatch $key -Quiet)) {{ Add-Content -Path $f -Value $key -Encoding ascii }}
+$lines = @(Get-Content -Path $f -ErrorAction SilentlyContinue | Where-Object {{ $_ -and ($_ -notlike "*$body*") }})
+$lines += $line
+Set-Content -Path $f -Value $lines -Encoding ascii
 icacls.exe $f /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F" | Out-Null
-# 4) Wake-on-LAN: Fast Startup / hibernation off, Magic Packet on for the network adapter
+# 5) Wake-on-LAN: Fast Startup / hibernation off, Magic Packet on for the network adapter
 powercfg /h off
 Get-NetAdapter -Physical | Where-Object {{ $_.MediaType -eq "802.3" }} | ForEach-Object {{
     Set-NetAdapterPowerManagement -Name $_.Name -WakeOnMagicPacket Enabled -ErrorAction SilentlyContinue

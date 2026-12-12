@@ -23,8 +23,13 @@ Thumbs.db
 state.json
 state.json.tmp
 
-# Automatic backups made before a restore (contain passwords/tokens)
+# Automatic backups made before a restore and last good copies of config/state (contain passwords/tokens)
 *.bak
+*.corrupt
+
+# Supervisor and crash-report markers
+.qbot_running
+.crash_report
 
 # Working files of the safe updater
 .qbot_ready

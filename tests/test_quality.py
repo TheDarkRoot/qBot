@@ -580,6 +580,11 @@ def _fixed_datetime(moment: datetime) -> type:
     return _DT
 
 
+import core.automation_parts.digest as AD  # noqa: E402
+import core.automation_parts.health as AH  # noqa: E402
+import core.automation_parts.tasks as AT  # noqa: E402
+
+
 class AutomationTests(unittest.TestCase):
     def service(self, qbt: Any = None, **cfg: Any):
         from core.automation import AutomationService
@@ -598,17 +603,15 @@ class AutomationTests(unittest.TestCase):
            "swap_used_mb": 900.0, "swap_total_mb": 1000.0}
 
     def test_oom_alert_cooldown_and_auto_restart(self) -> None:
-        import core.automation as A
-
         qbt = mock.Mock()
         qbt.get_app_version.return_value = "v5.0.2"
         auto = self.service(qbt, oom_cfg={"enabled": True, "ram_warn_mb": 400, "swap_warn_mb": 500,
                                           "auto_restart_qbt": True},
                             watchdog_restart_cmd="/opt/etc/init.d/S80qbittorrent restart")
         ok = mock.Mock(returncode=0, stdout="", stderr="")
-        with mock.patch.object(A, "read_live_memory_stats", return_value=self.MEM), \
-                mock.patch.object(A, "safe_command_argv", lambda cmd: cmd.split()), \
-                mock.patch.object(A.subprocess, "run", return_value=ok) as run, mock.patch.object(A.time, "sleep"):
+        with mock.patch.object(AH, "read_live_memory_stats", return_value=self.MEM), \
+                mock.patch.object(AH, "safe_command_argv", lambda cmd: cmd.split()), \
+                mock.patch.object(AH.subprocess, "run", return_value=ok) as run, mock.patch.object(AH.time, "sleep"):
             with self.assertLogs("qbot.automation", "WARNING"):
                 auto._check_oom_once()
             auto._last_oom_check = float("-inf")
@@ -618,37 +621,31 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(len(texts), 2)
         self.assertIn("qBittorrent RSS", texts[0])
         self.assertIn("v5.0.2", texts[1])
-        reasons = A.AutomationService._oom_reasons(self.MEM, auto.get_oom_config())
+        reasons = AH.HealthAlertsMixin._oom_reasons(self.MEM, auto.get_oom_config())
         self.assertEqual(len(reasons), 5)
 
     def test_oom_alert_right_after_a_router_boot(self) -> None:
         """The monotonic clock starts near 0 at boot: the first check and alert must not wait for it."""
-        import core.automation as A
-
         auto = self.service(oom_cfg={"enabled": True, "cooldown_min": 30})
-        with mock.patch.object(A, "read_live_memory_stats", return_value=self.MEM), \
-                mock.patch.object(A.time, "monotonic", return_value=42.0):
+        with mock.patch.object(AH, "read_live_memory_stats", return_value=self.MEM), \
+                mock.patch.object(AH.time, "monotonic", return_value=42.0):
             auto._check_oom_once()
         self.assertEqual(len(self.tg.sent), 1)
 
     def test_oom_restart_failure_is_reported(self) -> None:
-        import core.automation as A
-
         auto = self.service(oom_cfg={"enabled": True}, watchdog_restart_cmd="/opt/etc/init.d/S80qbittorrent restart")
         bad = mock.Mock(returncode=1, stdout="", stderr="no such service")
-        with mock.patch.object(A, "safe_command_argv", lambda cmd: cmd.split()), \
-                mock.patch.object(A.subprocess, "run", return_value=bad), self.assertLogs("qbot.automation", "WARNING"):
+        with mock.patch.object(AH, "safe_command_argv", lambda cmd: cmd.split()), \
+                mock.patch.object(AH.subprocess, "run", return_value=bad), self.assertLogs("qbot.automation", "WARNING"):
             auto._auto_restart_qbt("/opt/etc/init.d/S80qbittorrent restart")
-        with mock.patch.object(A, "safe_command_argv", lambda cmd: cmd.split()), \
-                mock.patch.object(A.subprocess, "run", side_effect=OSError("gone")), \
+        with mock.patch.object(AH, "safe_command_argv", lambda cmd: cmd.split()), \
+                mock.patch.object(AH.subprocess, "run", side_effect=OSError("gone")), \
                 self.assertLogs("qbot.automation", "WARNING"):
             auto._auto_restart_qbt("/opt/etc/init.d/S80qbittorrent restart")
         self.assertEqual(len(self.tg.sent), 2)
         self.assertIn("no such service", self.tg.sent[0]["text"])
 
     def test_digest_is_sent_once_per_day(self) -> None:
-        import core.automation as A
-
         qbt = mock.Mock()
         qbt.get_torrents.return_value = [{"state": "downloading", "downloaded": 10}, {"state": "stalledUP", "uploaded": 5},
                                          {"state": "stoppedDL"}, {"state": "missingFiles"}]
@@ -657,28 +654,26 @@ class AutomationTests(unittest.TestCase):
         snap = {"mem_total": 100, "mem_used": 50, "swap_total": 0, "disks": [{"exists": True, "free": 1, "total": 2,
                                                                             "used_pct": 50.0}],
                 "smart": [{"temp_c": 41}]}
-        with mock.patch.object(A, "collect_system_snapshot", return_value=snap), \
-                mock.patch.object(A, "datetime", _fixed_datetime(datetime(2026, 12, 12, 20, 0))):
+        with mock.patch.object(AD, "collect_system_snapshot", return_value=snap), \
+                mock.patch.object(AD, "datetime", _fixed_datetime(datetime(2026, 12, 12, 20, 0))):
             auto._check_digest_once()        # too early
         self.assertEqual(self.tg.sent, [])
-        with mock.patch.object(A, "collect_system_snapshot", return_value=snap), \
-                mock.patch.object(A, "datetime", _fixed_datetime(datetime(2026, 12, 12, 21, 5))):
+        with mock.patch.object(AD, "collect_system_snapshot", return_value=snap), \
+                mock.patch.object(AD, "datetime", _fixed_datetime(datetime(2026, 12, 12, 21, 5))):
             auto._check_digest_once()
             auto._check_digest_once()
         self.assertEqual(len(self.tg.sent), 1)
         self.assertIn("41°C", self.tg.sent[0]["text"])
         weekly = self.service(qbt, digest_cfg={"enabled": True, "frequency": "weekly", "weekday": 0, "time": "00:00"})
-        with mock.patch.object(A, "datetime", _fixed_datetime(datetime(2026, 12, 12, 21, 5))):   # a Saturday
+        with mock.patch.object(AD, "datetime", _fixed_datetime(datetime(2026, 12, 12, 21, 5))):   # a Saturday
             weekly._check_digest_once()
         self.assertEqual(len(self.tg.sent), 0)
 
     def test_auto_opkg_notice(self) -> None:
-        import core.automation as A
-
         auto = self.service(auto_tasks_cfg={"opkg_enabled": True, "opkg_frequency": "daily", "opkg_time": "04:00"})
         pkgs = [{"name": f"pkg{i}", "old": "1", "new": "2"} for i in range(23)]
-        with mock.patch.object(A, "check_opkg_updates", return_value={"supported": True, "ok": True, "packages": pkgs}), \
-                mock.patch.object(A, "datetime", _fixed_datetime(datetime(2026, 12, 12, 5, 0))):
+        with mock.patch.object(AT, "check_opkg_updates", return_value={"supported": True, "ok": True, "packages": pkgs}), \
+                mock.patch.object(AT, "datetime", _fixed_datetime(datetime(2026, 12, 12, 5, 0))):
             auto._check_auto_opkg_once()
             auto._check_auto_opkg_once()
         self.assertEqual(len(self.tg.sent), 1)
@@ -686,11 +681,9 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(auto._state.get("opkg_cache")["count"], 23)
 
     def test_new_version_is_announced_once(self) -> None:
-        import core.automation as A
-
         auto = self.service(auto_tasks_cfg={"qbot_update_enabled": True, "qbot_update_time": "12:00"})
-        with mock.patch.object(A, "fetch_latest_version", return_value=("v2.29.0", "")), \
-                mock.patch.object(A, "datetime", _fixed_datetime(datetime(2026, 12, 12, 13, 0))):
+        with mock.patch.object(AT, "fetch_latest_version", return_value=("v2.29.0", "")), \
+                mock.patch.object(AT, "datetime", _fixed_datetime(datetime(2026, 12, 12, 13, 0))):
             auto._check_qbot_update_once()
             auto._state.set("auto_upd_last_run", "")
             auto._check_qbot_update_once()
@@ -698,11 +691,9 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("v2.29.0", self.tg.sent[0]["text"])
 
     def test_wan_ip_change(self) -> None:
-        import core.automation as A
-
         auto = self.service(auto_tasks_cfg={"wan_ip_enabled": True})
         ips = iter([("1.1.1.1", "ipify"), ("2.2.2.2", "ipify"), (None, "")])
-        with mock.patch.object(A, "get_public_ip", lambda timeout=6: next(ips)):
+        with mock.patch.object(AH, "get_public_ip", lambda timeout=6: next(ips)):
             for _ in range(3):
                 auto._last_wan_check = float("-inf")
                 auto._check_wan_ip_once()
@@ -710,8 +701,6 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("2.2.2.2", self.tg.sent[0]["text"])
 
     def test_monthly_smart_test_runs_and_reports(self) -> None:
-        import core.automation as A
-
         auto = self.service(auto_tasks_cfg={"smart_enabled": True, "smart_day_of_month": 12, "smart_time": "05:00"})
         snap = {"smart": [{"smart_supported": True, "device": "/dev/sda"}, {"smart_supported": True, "device": "/dev/sdb"}]}
         final = {"ok": True, "in_progress": False, "health": "PASSED", "model": "WD", "serial": "S1", "test_type": "Short",
@@ -728,11 +717,11 @@ class AutomationTests(unittest.TestCase):
             def start(self) -> None:
                 return None
 
-        with mock.patch.object(A, "collect_system_snapshot", return_value=snap), \
-                mock.patch.object(A, "start_smart_short_test", lambda dev: starts[dev]), \
-                mock.patch.object(A, "get_smart_test_snapshot", lambda dev, use_sat=False: final), \
-                mock.patch.object(A, "datetime", _fixed_datetime(datetime(2026, 12, 12, 6, 0))), \
-                mock.patch.object(A.threading, "Thread", _T), \
+        with mock.patch.object(AT, "collect_system_snapshot", return_value=snap), \
+                mock.patch.object(AT, "start_smart_short_test", lambda dev: starts[dev]), \
+                mock.patch.object(AT, "get_smart_test_snapshot", lambda dev, use_sat=False: final), \
+                mock.patch.object(AT, "datetime", _fixed_datetime(datetime(2026, 12, 12, 6, 0))), \
+                mock.patch.object(AT.threading, "Thread", _T), \
                 mock.patch.object(self.stop, "wait", lambda t=None: False):
             auto._check_auto_smart_once()
             auto._check_auto_smart_once()      # already running / done this month
@@ -790,7 +779,7 @@ class SmartPanelTests(unittest.TestCase):
     def router(self):
         r = bare_router(lang="en")
         r._shutdown_event = _NoWaitEvent()
-        r._run_bg = lambda fn, *a: fn(*a)
+        r._run_bg = lambda fn, *a, **k: fn(*a)
         r._smart_running = {}
         return r
 

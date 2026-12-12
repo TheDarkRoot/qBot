@@ -9,6 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from core.fileio import atomic_write_text, backup_path, load_json_with_backup, refresh_backup
+
 _CONFIG_WRITE_LOCK = threading.RLock()
 
 
@@ -52,6 +54,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "admin_ids": [],
         "user_ids": [],
         "operator_ids": [],
+        "users_can_add": True,
+        "notify_adders": True,
         "poll_timeout": 30,
         "allow_groups": False,
     },
@@ -79,6 +83,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "log_level": "INFO",
         "log_to_file": False,
         "log_file": "logs/qbot.log",
+        "timezone": "",
+        "update_channel": "stable",
     },
     "scheduler": {
         "enabled": False,
@@ -192,6 +198,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "engines": ["qbt", "apibay", "torrentscsv", "yts", "nyaa", "knaben"],
         "max_results": 25,
     },
+    "watchlist": {
+        "enabled": False,
+        "interval_h": 6,
+        "items": [],
+    },
+    "media_server": {
+        "enabled": False,
+        "kind": "jellyfin",
+        "url": "",
+        "token": "",
+    },
     "menu": {
         "pinned": [],
     },
@@ -245,24 +262,16 @@ def update_config_values(
                 data[section] = sec_obj
             sec_obj[field] = value
 
-        tmp_path = cfg_path.with_name(cfg_path.name + ".tmp")
         payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
         try:
-            cfg_path.parent.mkdir(parents=True, exist_ok=True)
-            with tmp_path.open("w", encoding="utf-8") as fh:
-                fh.write(payload)
-                fh.flush()
-                os.fsync(fh.fileno())
-            if os.name == "posix":
-                os.chmod(tmp_path, 0o600)
-            os.replace(tmp_path, cfg_path)
+            refresh_backup(cfg_path)   # the last good version, used if a power cut damages the new one
+            atomic_write_text(cfg_path, payload)
         except OSError as exc:
-            try:
-                if tmp_path.exists():
-                    tmp_path.unlink()
-            except OSError:
-                pass
             raise ConfigError(f"Failed to save '{cfg_path}': {exc}") from exc
+
+
+# Start of the load_config() warning that tells main.py config.json had to be restored from its backup.
+CONFIG_RESTORED_WARNING = "[config restored]"
 
 
 def load_config(config_path: Path) -> tuple[dict[str, Any], list[str]]:
@@ -279,10 +288,17 @@ def load_config(config_path: Path) -> tuple[dict[str, Any], list[str]]:
                     f"(mode {oct(file_mode)}). Run: chmod 600 {config_path}"
                 )
         try:
-            with config_path.open("r", encoding="utf-8") as fh:
-                file_data = json.load(fh)
-        except json.JSONDecodeError as exc:
+            loaded, source = load_json_with_backup(config_path)
+        except ValueError as exc:
             raise ConfigError(f"Invalid JSON in '{config_path}': {exc}") from exc
+        file_data = loaded if isinstance(loaded, dict) else {}
+        if source == "backup":
+            try:
+                atomic_write_text(config_path, json.dumps(file_data, ensure_ascii=False, indent=2) + "\n")
+            except OSError:
+                pass
+            warnings.append(f"{CONFIG_RESTORED_WARNING} '{config_path}' was damaged and has been restored "
+                            f"from '{backup_path(config_path)}'; the damaged file is kept as *.corrupt.")
     elif not os.getenv("QBOT_BOT_TOKEN"):
         raise ConfigError(
             f"Config file '{config_path}' not found. Run 'python3 setup.py' to create it "
@@ -302,6 +318,7 @@ def load_config(config_path: Path) -> tuple[dict[str, Any], list[str]]:
         ("QBOT_QBT_VERIFY_SSL", ("qbittorrent", "verify_ssl"), _parse_bool),
         ("QBOT_DEFAULT_SAVE_PATH", ("qbittorrent", "default_save_path"), str),
         ("QBOT_LANGUAGE", ("bot", "language"), str),
+        ("QBOT_TIMEZONE", ("bot", "timezone"), str),
         ("QBOT_LOG_LEVEL", ("bot", "log_level"), str),
         ("QBOT_SEED_TARGET_HOURS", ("bot", "seed_target_hours"), int),
     ]

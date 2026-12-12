@@ -76,9 +76,12 @@ class PinTests(unittest.TestCase):
         self.assertTrue(g.is_unlocked(2))
 
     def test_format(self):
-        self.assertTrue(S.is_valid_pin_format("1234"))
-        self.assertFalse(S.is_valid_pin_format("12"))
-        self.assertFalse(S.is_valid_pin_format("12ab"))
+        self.assertTrue(S.is_valid_pin_format("123456"))
+        self.assertTrue(S.is_valid_pin_format("123456789012"))
+        self.assertFalse(S.is_valid_pin_format("1234"))          # new PINs: 6-12 digits
+        self.assertFalse(S.is_valid_pin_format("1234567890123"))
+        self.assertFalse(S.is_valid_pin_format("12ab56"))
+        self.assertTrue(S.verify_pin("1234", S.hash_pin("1234")))   # older 4-digit PINs still work
 
     def test_critical_callbacks(self):
         self.assertTrue(S.is_critical_callback(["up", "go"]))

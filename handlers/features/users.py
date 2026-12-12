@@ -23,7 +23,14 @@ class UsersMixin(FeatureBase):
             return ", ".join(f"<code>{i}</code>" for i in ids) or t("us_none")
 
         text = t("us_panel_msg", admins=fmt(admins), operators=fmt(operators), users=fmt(users))
+        tg_cfg = self._cfg_section("telegram")
+        can_add = bool(tg_cfg.get("users_can_add", True))
+        notify = bool(tg_cfg.get("notify_adders", True))
         rows: list[list[dict[str, str]]] = [[{"text": f"➕ {t('btn_us_add')}", "callback_data": "us:add"}]]
+        rows.append([{"text": f"{'📥' if can_add else '🚫'} {t('btn_us_can_add')}: {t('on_label' if can_add else 'off_label')}",
+                      "callback_data": "us:ca"}])
+        rows.append([{"text": f"{'🔔' if notify else '🔕'} {t('btn_us_notify_adders')}: {t('on_label' if notify else 'off_label')}",
+                      "callback_data": "us:na"}])
         for uid in operators[:8]:
             rows.append([{"text": f"⬇️ {t('btn_us_demote', uid=uid)}", "callback_data": f"us:op:{uid}"},
                          {"text": f"🗑 {uid}", "callback_data": f"us:rm:{uid}"}])
@@ -49,6 +56,12 @@ class UsersMixin(FeatureBase):
             text, markup = self.render_users_settings()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._ack(cb_id)
+        elif sub in ("ca", "na"):
+            field = "users_can_add" if sub == "ca" else "notify_adders"
+            self._save_cfg({("telegram", field): not bool(self._cfg_section("telegram").get(field, True))})
+            text, markup = self.render_users_settings()
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._ack(cb_id, self._tr.t("settings_saved"))
         elif sub == "add":
             self._set_pending(chat_id, user_id, "us:add", msg_id)
             mk = {"inline_keyboard": [[self._btn_cancel("us:m")]]}

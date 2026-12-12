@@ -252,7 +252,7 @@ class MainSplitTests(unittest.TestCase):
         self.assertEqual(M.collect_secrets(cfg), ["1:a", "", "pw2"])
         starts = [mock.patch.object(cls, "start", lambda self: None)
                   for cls in (M.SpeedScheduler, M.HealthWatcher, M.AutomationService, M.CompletionNotifier)]
-        with mock.patch.object(M, "_connect_qbt_with_retry", return_value="v5.0.0"), \
+        with mock.patch.object(M, "_connect_qbt_with_retry", return_value=("v5.0.0", "", "")), \
                 mock.patch.object(M, "_connect_tg_with_retry", return_value={"username": "b", "id": 1}):
             for p in starts:
                 p.start()
@@ -271,11 +271,11 @@ class MainSplitTests(unittest.TestCase):
         finally:
             svc.router.shutdown()
 
-    def test_build_services_stops_when_qbittorrent_unreachable(self) -> None:
+    def test_build_services_stops_when_a_stop_is_requested_while_waiting(self) -> None:
         import main as M
 
         cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-        with mock.patch.object(M, "_connect_qbt_with_retry", return_value=None):
+        with mock.patch.object(M, "_connect_qbt_with_retry", return_value=("", "stopped", "")):
             self.assertIsNone(M.build_services(cfg, tmpdir() / "c.json", M.logging.getLogger("t"), threading.Event(), [], tmpdir() / "l"))
 
 

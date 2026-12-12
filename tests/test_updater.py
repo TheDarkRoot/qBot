@@ -50,6 +50,7 @@ class UpdaterEndToEnd(unittest.TestCase):
         self.release("2.7.3")                                  # crashes at start-up
         (self.src / "CRASH").unlink()
         self.release("2.6.0")                                  # older version (downgrade test)
+        self.release("2.8.0-beta.1")                           # a test release (beta channel)
         self.git("push", "-q", "origin", "main", "--tags", cwd=self.src)
 
         self.dir = self.base / "install"
@@ -102,6 +103,10 @@ class UpdaterEndToEnd(unittest.TestCase):
         tag, res = self.run_updater("rollback", "-")
         self.assertEqual((tag, res.get("status")), ("v2.7.0", "manual_rollback"))
         self.assertEqual(json.loads((self.dir / "config.json").read_text()), {"secret": 1})
+        tag, res = self.run_updater("update", "v2.8.0-beta.1")
+        self.assertEqual((tag, res.get("status")), ("v2.8.0-beta.1", None), res)
+        tag, res = self.run_updater("update", "v2.7.1")       # 2.7.1 is older than the installed 2.8.0-beta.1
+        self.assertIn("Downgrade blocked", res.get("error", ""))
 
 
 

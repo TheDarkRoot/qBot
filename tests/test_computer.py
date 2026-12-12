@@ -106,7 +106,7 @@ class ComputerUITests(unittest.TestCase):
         from core.auth import AuthManager
         r._auth = AuthManager([7], [8])
         r._computer = C.ComputerManager(cfg or {}, d)
-        r._run_bg = lambda fn, *a: fn(*a)
+        r._run_bg = lambda fn, *a, **k: fn(*a)
         r._pc_thread = lambda fn, *a: fn(*a)
         import threading
         r._shutdown_event = threading.Event()

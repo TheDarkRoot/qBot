@@ -60,7 +60,7 @@ class TrafficMeter:
         self._last_flush = time.monotonic()
         self._dirty = False
 
-    # ---- durum ----
+    # ---- state ----
 
     @property
     def enabled(self) -> bool:
@@ -81,7 +81,7 @@ class TrafficMeter:
             self._dirty = True
         self.flush(force=True)
 
-    # ---- olcum ----
+    # ---- measuring ----
 
     def _add(self, day_key: str, month_key: str, values: tuple[int, int, int, int]) -> None:
         for bucket, key in (("days", day_key), ("months", month_key)):
@@ -142,7 +142,7 @@ class TrafficMeter:
             self._last_flush = time.monotonic()
         self._state.set(_STATE_KEY, snapshot)
 
-    # ---- ozet ----
+    # ---- summary ----
 
     def _sum_days(self, start: date, end: date) -> list[int]:
         total = [0, 0, 0, 0]

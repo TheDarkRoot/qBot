@@ -18,7 +18,7 @@ class LocaleTests(unittest.TestCase):
         from core.i18n import SUPPORTED_LANGUAGES
 
         codes = {code for code, _f, _n in SUPPORTED_LANGUAGES}
-        self.assertEqual(len(codes), 13)
+        self.assertEqual(len(codes), 17)
         self.assertEqual({Path(p).stem for p in self.files}, codes)
 
     def test_html_tags_balanced(self):

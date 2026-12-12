@@ -54,6 +54,12 @@ class CoreCallbacksMixin(RouterContext):
         elif parts[1] == "rbok":
             self._ack(cb_id, self._tr.t("update_starting"))
             self._run_bg(self._trigger_self_update, chat_id, msg_id, True)
+        elif parts[1] == "ch":
+            nxt = "stable" if self._update_channel() == "beta" else "beta"
+            self._settings.save({("bot", "update_channel"): nxt})
+            self._latest_tag = None
+            self._ack(cb_id, self._tr.t("upd_channel_changed", channel=self._tr.t(f"upd_channel_{nxt}")))
+            self._run_bg(self._send_update_check, chat_id, msg_id)
         else:
             self._ack(cb_id)
 
@@ -114,6 +120,9 @@ class CoreCallbacksMixin(RouterContext):
         self._handle_batch_callback(cb_id, chat_id, msg_id, parts)
 
     def _cb_pa(self, ctx: CallbackCtx) -> None:
+        if not self._may_add(ctx.role):
+            self._ack(ctx.cb_id, self._tr.t("users_cannot_add"), alert=True)
+            return
         cb_id, chat_id, msg_id, user_id, parts, role = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.user_id, ctx.parts, ctx.role
         self._handle_preadd_callback(cb_id, chat_id, msg_id, int(user_id), role, parts)
 

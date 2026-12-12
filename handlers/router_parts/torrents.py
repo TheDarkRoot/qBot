@@ -25,6 +25,7 @@ from core.formatters import (
     safe_tracker_host,
     truncate,
 )
+from core.magnet import short_magnet
 from handlers.router_parts.base import RouterContext
 from handlers.router_parts.common import (
     _FILES_PER_PAGE,
@@ -424,10 +425,18 @@ class TorrentViewMixin(RouterContext):
                     [{"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"}],
                 ]
             )
-        rows.append([
+        export_row: list[dict[str, Any]] = [
             {"text": f"🧲 {self._tr.t('btn_magnet')}", "callback_data": f"mx:{short_hash}"},
             {"text": f"📦 {self._tr.t('btn_torrent_file')}", "callback_data": f"tx:{short_hash}"},
-        ])
+        ]
+        try:  # one tap copies a short magnet (hash + name) without sending a message
+            copy_val = short_magnet(full_hash, str(torrent.get("name") or ""))
+            export_row.insert(0, {"text": f"📋 {self._tr.t('btn_copy_magnet')}", "copy_text": {"text": copy_val}})
+        except ValueError:
+            pass
+        rows.append(export_row)
+        if is_admin and progress > 0:
+            rows.append([self._sf_button(short_hash)])
         lb = {"text": f"⏹ {self._tr.t('btn_live_stop')}", "callback_data": f"lv:off:{short_hash}:{flt}:{page}"} if live_remaining is not None else {"text": f"📡 {self._tr.t('btn_live_start')}", "callback_data": f"lv:on:{short_hash}:{flt}:{page}"}
         rows.append([lb, {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"ac:dl:{short_hash}:{flt}:{page}"}] if is_admin else [lb])
         rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}])

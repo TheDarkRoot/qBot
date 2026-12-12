@@ -120,7 +120,7 @@ CUR="$(git -C "$DIR" rev-parse HEAD 2>/dev/null)" || fail "Cannot read current c
 
 case "$MODE" in
 update)
-    printf '%s' "$TARGET" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$' || fail "Invalid tag: $TARGET"
+    printf '%s' "$TARGET" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.?[0-9]+)?$' || fail "Invalid tag: $TARGET"
 
     REMOTE="$(git -C "$DIR" config --get remote.origin.url 2>/dev/null)"
     printf '%s' "$REMOTE" | grep -Eq '^https://github\.com/' || fail "Remote is not an https://github.com URL: $REMOTE"
@@ -151,8 +151,8 @@ update)
         esac
     fi
     # Downgrade protection (the bot has it too; this is the second line of defence)
-    CURVER="$(sed -n 's/^APP_VERSION = "\([0-9.]*\)".*/\1/p' "$DIR/main.py" | head -n 1)"
-    if [ -n "$CURVER" ] && ! "$PY" -c "import sys; p = lambda v: tuple(int(x) for x in v.lstrip('vV').split('.')); sys.exit(0 if p(sys.argv[1]) >= p(sys.argv[2]) else 1)" "$TARGET" "$CURVER"; then
+    CURVER="$(sed -n 's/^APP_VERSION = "\([0-9A-Za-z.-]*\)".*/\1/p' "$DIR/main.py" | head -n 1)"
+    if [ -n "$CURVER" ] && ! (cd "$DIR" && "$PY" -B -c "import sys; from core.release_check import version_key as k; sys.exit(0 if k(sys.argv[1]) >= k(sys.argv[2]) else 1)" "$TARGET" "$CURVER"); then
         fail "Downgrade blocked: $TARGET is older than installed v$CURVER"
     fi
     echo "Current: $CUR (v${CURVER:-?})"

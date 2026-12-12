@@ -11,20 +11,26 @@ from handlers.features.category_rules import CategoryRulesMixin
 from handlers.features.digest import DigestMixin
 from handlers.features.health_monitor import HealthMonitorMixin
 from handlers.features.heartbeat import HeartbeatMixin
+from handlers.features.media_server import MediaServerMixin
 from handlers.features.oom import OomMixin
 from handlers.features.opkg import OpkgMixin
 from handlers.features.peers import PeersMixin
 from handlers.features.pins import PinsMixin
 from handlers.features.profiles import ProfilesMixin
+from handlers.features.qbt_profile import QbtProfileMixin
 from handlers.features.quiet_hours import QuietHoursMixin
 from handlers.features.rss import RssMixin
 from handlers.features.search import SearchMixin
+from handlers.features.send_files import SendFilesMixin
 from handlers.features.services import ServicesMixin
 from handlers.features.smart import SmartMixin
 from handlers.features.smart_rules import SmartRulesMixin
 from handlers.features.speed_schedule import SpeedScheduleMixin
+from handlers.features.startup import StartupNoticesMixin
+from handlers.features.timezone import TimezoneMixin
 from handlers.features.torrent_manage import TorrentManageMixin
 from handlers.features.users import UsersMixin
+from handlers.features.watchlist import WatchlistMixin
 
 FEATURE_MIXINS = (
     TorrentManageMixin,
@@ -49,6 +55,12 @@ FEATURE_MIXINS = (
     HeartbeatMixin,
     AutoBackupMixin,
     CategoryRulesMixin,
+    StartupNoticesMixin,
+    TimezoneMixin,
+    WatchlistMixin,
+    MediaServerMixin,
+    QbtProfileMixin,
+    SendFilesMixin,
 )
 
 # kind -> (minimum number of parts, takes text input)
@@ -75,7 +87,13 @@ FEATURE_ROUTES = {
     "hk": (2, True),
     "ab": (2, True),
     "cg": (2, True),
+    "qs": (2, False),
+    "tz": (2, True),
+    "wl": (2, True),
+    "md": (2, True),
+    "qp": (2, False),
+    "sf": (3, False),
 }
 
 # Feature panels that operators may use as well (torrent control); every other feature is admin-only.
-OPERATOR_FEATURES = frozenset({"tm", "pr", "sr"})
+OPERATOR_FEATURES = frozenset({"tm", "pr", "sr", "sf"})

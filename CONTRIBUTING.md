@@ -23,7 +23,10 @@ Contributions, bug reports, and new locale translations are welcome.
 - `core/settings_store.py` — the **only** code that writes `config.json` at run time.
 - `core/dispatcher.py` — updates of one chat are handled in order on a worker, different chats in parallel; the poll loop never runs a handler.
 - `core/`, `monitor/`, `api/`, `telegram/` — services, system helpers, and stdlib HTTP clients.
-- `locales/*.json` — 13 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh).
+- `locales/*.json` — 17 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh, ja, ko, pl, vi).
+- `core/automation_parts/` — the background automations (disk, backup, health, digest, tasks, watchlist), mixed into `core/automation.AutomationService`.
+- `core/fileio.py` — crash-safe writes (mode-600 temporary file, fsync, rename, directory fsync) and the `.bak` fallback for `config.json` / `state.json`. `StateStore` batches writes (`set(..., durable=True)` for values that must be on disk at once).
+- `deploy/S99qbot` — the Entware service script and supervisor (restart with back-off, crash report in `.crash_report`, read by `core/crash.py` at the next start).
 
 ## Running the Tests and Checks
 
@@ -35,7 +38,7 @@ GitHub Actions runs, for every push, pull request and tag:
 
 | Check | What it catches | Config |
 |---|---|---|
-| **Tests** on Python 3.11 / 3.12 / 3.13 | behavior regressions | `tests/` |
+| **Tests** on Python 3.11 / 3.12 / 3.13 / 3.14 | behavior regressions | `tests/` |
 | **Coverage** (Python 3.13) | untested code; fails below `fail_under` | `[tool.coverage]` in `pyproject.toml` |
 | **Ruff** | bugs and security issues (pyflakes, bugbear, bandit, pylint errors), modern typing, import order and a complexity ceiling (`C901`, a ratchet: lower it, never raise it) | `[tool.ruff]` |
 | **Mypy** | type mismatches, `None` handling | `[tool.mypy]` |
@@ -72,12 +75,14 @@ gh auth refresh -h github.com -s admin:ssh_signing_key
 gh ssh-key add "$HOME\.ssh\qbot_release.pub" --type signing --title "qBot release signing"
 ```
 
-For every release: add the changes to `CHANGELOG.md`, then `git tag -s vX.Y.Z -m "qBot vX.Y.Z"`, check with `git tag -v vX.Y.Z`, then push. Keep a backup of the private key. **Key rotation:** add the new key to `deploy/allowed_signers`, release a version signed with the old key, then remove the old key in a later release. An offline **recovery key** (see [SECURITY.md](SECURITY.md)) avoids the lost-key case. **Lost key:** devices can be updated only after `touch <install dir>/.allow_unsigned_update` on the device (or by re-running the installer); then ship a release with the new key.
+For every release: add the changes to `CHANGELOG.md`, then `git tag -s vX.Y.Z -m "qBot vX.Y.Z"`, check with `git tag -v vX.Y.Z`, then push.
+
+**Test releases (beta channel):** tag them `vX.Y.Z-beta.N` (or `-rc.N`, `-alpha.N`), sign them the same way and publish them with `gh release create vX.Y.Z-beta.N --prerelease --verify-tag`. Only bots set to the beta channel (Update panel → Channel) offer them; `vX.Y.Z` is newer than every `vX.Y.Z-beta.N`, so beta users move on to the final release. Set `APP_VERSION` in `main.py` to the same string (without the `v`). Keep a backup of the private key. **Key rotation:** add the new key to `deploy/allowed_signers`, release a version signed with the old key, then remove the old key in a later release. An offline **recovery key** (see [SECURITY.md](SECURITY.md)) avoids the lost-key case. **Lost key:** devices can be updated only after `touch <install dir>/.allow_unsigned_update` on the device (or by re-running the installer); then ship a release with the new key.
 
 ## Adding a Feature Panel
 
 1. Create `handlers/features/<name>.py` with a mixin that inherits `FeatureBase`: a `render_<name>_panel()` method, a button handler `_cb_<kind>(self, ctx)` and, when the panel asks for text, `_input_<kind>(self, chat_id, field, panel_msg_id, val, meta, cancelled)`. Pending text inputs are named `"<kind>:<field>"`.
-2. Register the mixin in `FEATURE_MIXINS` and its route in `FEATURE_ROUTES` (`handlers/features/__init__.py`): `kind -> (minimum callback parts, takes text input)`. Feature routes are admin-only unless the kind is listed in `OPERATOR_FEATURES` (torrent control only).
+2. Register the mixin in `FEATURE_MIXINS` and its route in `FEATURE_ROUTES` (`handlers/features/__init__.py`): `kind -> (minimum callback parts, takes text input)`, and add the mixin to the base classes of `BotRouter` (`handlers/router.py`); `tests/test_structure.py` checks all three. Feature routes are admin-only unless the kind is listed in `OPERATOR_FEATURES` (torrent control only).
 3. Build the UI with the shared helpers: `self._ack()`, `self._deny()`, `self._btn_back()`, `self._btn_home()`, `self._btn_cancel()`, `self._btn_refresh()`; keep `callback_data` within 64 bytes.
 4. Add the entry screen to the seeds of `tests/test_panels.py`; the crawler then presses every reachable button and answers every text prompt.
 
@@ -89,7 +94,7 @@ Read a section with `self._cfg_section(name)` (defaults merged with the live val
 
 1. Add a `Command(...)` entry to `handlers/commands.py` (name, help group, `admin=`, `operator=` for torrent-control commands operators may use, and aliases).
 2. Add the `_cmd_<name>` method to `handlers/router_parts/command_handlers.py`.
-3. Add `cmd_<name>` (its one-line description) to all 13 `locales/*.json` files.
+3. Add `cmd_<name>` (its one-line description) to all 17 `locales/*.json` files.
 4. Add the command to the list in `README.md` — `tests/test_v226.py` checks that README and registry match.
 
 The Telegram `/` menu and `/help` are generated from the registry; nothing else needs to change.
@@ -104,5 +109,5 @@ Numbers, sizes, speeds and durations go through `core/formatters.py` (`format_si
 
 1. Copy `locales/en.json` to `locales/<lang_code>.json`.
 2. Translate all values while keeping `{placeholders}` and HTML tags intact.
-3. Register the language in `core/i18n.py` and run the tests.
+3. Register the language in `core/i18n.py` (`SUPPORTED_LANGUAGES`), optionally suggest its time zones in `core/clock.py` (`SUGGESTED_BY_LANGUAGE`), update the language count in `tests/test_locales.py` and `tests/test_v226.py`, and run the tests.
 4. Open a Pull Request describing your changes.

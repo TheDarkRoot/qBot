@@ -102,6 +102,7 @@ class FakeTG:
     def answer_callback_query(self, cb_id, text=None, show_alert=False): self.answers.append((text, show_alert)); return True
     def delete_message(self, chat_id, message_id): return True
     def send_document(self, chat_id, filename, content, caption=None, **kw): return self._msg(chat_id, caption or filename, kw.get("reply_markup"))
+    def send_document_file(self, chat_id, path, filename, caption=None, **kw): return self._msg(chat_id, caption or filename, None)
     def get_file(self, file_id): return {"file_path": "documents/x.torrent", "file_size": 200}
     def download_file(self, file_path, **kw):
         return bencode({"announce": "udp://t.example:80", "info": {"name": "Arch ISO", "piece length": 16384, "pieces": b"y" * 20,
@@ -169,6 +170,11 @@ class RouterCrawlTests(unittest.TestCase):
 
     def setUp(self) -> None:
         import handlers.router as R
+        media_log = logging.getLogger("qbot.media")     # the offline test rescan logs a warning on purpose
+        self.addCleanup(media_log.setLevel, media_log.level)
+        media_log.setLevel(logging.ERROR)
+        from core import clock
+        self.addCleanup(clock.apply, "")                # the time zone panel is crawled: restore the TZ
         self.d = tmpdir()
         save = self.d / "downloads"
         save.mkdir()
@@ -191,6 +197,7 @@ class RouterCrawlTests(unittest.TestCase):
             mock.patch("time.sleep", lambda s: None),
             # The search engines use a thread pool (threads do not start in the test): fake results
             mock.patch("handlers.features.search.search_torrents", _fake_search),
+            mock.patch("core.automation_parts.watchlist.search_torrents", _fake_search),
         ]
         for p in self.patches:
             p.start()
@@ -202,7 +209,7 @@ class RouterCrawlTests(unittest.TestCase):
         from core.security import AuditLog
         self.r._audit = AuditLog(self.d / "audit.log")  # must not write into the repository folder
 
-        def run_now(fn, *args):
+        def run_now(fn, *args, **_kw):
             try:
                 fn(*args)
             except Exception as exc:  # background errors count as crawl failures too
@@ -354,6 +361,8 @@ class FullServicesCrawlTests(RouterCrawlTests):
             "oom_guardian": {"enabled": True},
             "digest": {"enabled": True},
             "quiet_hours": {"enabled": True},
+            "watchlist": {"enabled": True, "interval_h": 3, "items": [{"q": "ubuntu", "min_seeders": 5}]},
+            "media_server": {"enabled": True, "kind": "plex", "url": "http://192.168.1.20:32400", "token": "plex-secret"},
             "computers": {"extra": [{"name": "Office", "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.20"}],
                           "schedules": [{"pc": 0, "action": "wake", "days": "weekdays", "time": "07:30"}]},
         }
@@ -369,11 +378,11 @@ class FullServicesCrawlTests(RouterCrawlTests):
                                  wan_monitor_cfg=cfg["wan_monitor"], disk_paths=[save], smart_devices=[],
                                  default_save_path=save, app_version="2.25.0", github_repo="TheDarkRoot/qBot",
                                  auto_backup_cfg=cfg["auto_backup"], disk_forecast_cfg=cfg["disk_forecast"],
-                                 config_path=cfg_path)
+                                 config_path=cfg_path, watchlist_cfg=cfg["watchlist"], search_cfg=cfg["search"])
         notifier = CompletionNotifier(qbt=self.qbt, tg=self.tg, translator=tr, notify_chat_ids=[ADMIN], stop_event=stop,
                                       state=self.state, watchdog_cfg=dict(cfg["watchdog"]), smart_rules_cfg=cfg["smart_rules"],
                                       quiet_check=auto.is_quiet_now, auto_recover_cfg=cfg["auto_recover"],
-                                      category_rules_cfg=cfg["category_rules"])
+                                      category_rules_cfg=cfg["category_rules"], media_server_cfg=cfg["media_server"])
         scheduler = SpeedScheduler(qbt=self.qbt, tg=self.tg, translator=tr, notify_chat_ids=[ADMIN], stop_event=stop,
                                    cfg=cfg["scheduler"])
         watcher = HealthWatcher(tg=self.tg, translator=tr, notify_chat_ids=[ADMIN], stop_event=stop, cfg=cfg["monitor"])
@@ -387,7 +396,7 @@ class FullServicesCrawlTests(RouterCrawlTests):
         from core.security import AuditLog
         self.r._audit = AuditLog(self.d / "audit.log")
 
-        def run_now(fn, *args):
+        def run_now(fn, *args, **_kw):
             try:
                 fn(*args)
             except Exception as exc:
@@ -411,12 +420,13 @@ class FullServicesCrawlTests(RouterCrawlTests):
                                      "message": {"message_id": mid, "chat": {"id": 100, "type": "private"}}})
             queue.extend(self._buttons(before))
         kinds = {d.split(":")[0] for d in seen}
-        for k in ("rc", "wn", "tf", "dk", "hk", "cg", "ab", "om", "dg", "qh", "ss", "ms", "at"):
+        for k in ("rc", "wn", "tf", "dk", "hk", "cg", "ab", "om", "dg", "qh", "ss", "ms", "at", "tz", "wl", "md", "qp"):
             self.assertIn(k, kinds)
         self.assertEqual(self.bg_errors, [])
         texts = "\n".join(m["text"] for m in self.tg.out)
         self.assertIn("hc-ping.com", texts)            # the heartbeat panel shows the monitor's host only
         self.assertNotIn("/abc", texts)
+        self.assertNotIn("plex-secret", texts)          # the media server token is never shown
 
     def test_operator_controls_torrents_but_nothing_else(self) -> None:
         cfg_before = (self.d / "config.json").read_bytes()

@@ -25,7 +25,7 @@ def _next_step(steps: tuple[int, ...] | list[int], current: int, fallback: int) 
 class TerminalMixin(RouterContext):
     """Terminal panel, PIN-gated sessions, running commands and closing when idle."""
 
-    def _term(self):
+    def _term(self) -> Any:
         return getattr(self, "_terminal", None)
 
     # ---- status panel line ----
@@ -41,7 +41,7 @@ class TerminalMixin(RouterContext):
         mins = max(1, term.remaining_sec(sessions[0]) // 60)
         return self._tr.t("sh_dash_open", minutes=mins)
 
-    # ---- paneller ----
+    # ---- panels ----
     def _sh_kb_session(self) -> dict[str, Any]:
         t = self._tr.t
         return {"inline_keyboard": [[
@@ -217,6 +217,7 @@ class TerminalMixin(RouterContext):
             self._update_msg(chat_id, panel_msg_id, f"{t('pin_wrong', left=num)}\n\n{t('sh_pin_prompt')}", reply_markup=cancel_mk)
             return True
         self._audit.record(user_id, "sh:open", "locked", f"min={num}")
+        self._alert_pin_lockout(user_id, num)
         mk = {"inline_keyboard": [[self._btn_home()]]}
         self._update_msg(chat_id, panel_msg_id, t("pin_locked", minutes=num), reply_markup=mk)
         return True

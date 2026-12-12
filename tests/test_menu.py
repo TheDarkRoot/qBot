@@ -66,7 +66,7 @@ class DashboardTests(unittest.TestCase):
         r = R.BotRouter(tg=tg, qbt=_Q(), auth=AuthManager([7], [8]), translator=tr, state=st, config_path=cfg, cfg={},
                         app_version="2.16.0", automation=auto, notifier=notifier, default_save_path=str(d),
                         watchdog_restart_cmd="/opt/etc/init.d/S89qbittorrent restart")
-        r._run_bg = lambda fn, *a: None
+        r._run_bg = lambda fn, *a, **k: None
         return r
 
     def test_admin_dashboard_sections(self):
@@ -118,7 +118,7 @@ class DashboardTests(unittest.TestCase):
         hour_ago = time.time() - 3600  # newer than the 6/12-hour interval: normally not checked
         r._state.set("update_cache", {"latest": "v2.16.0", "checked_at": hour_ago})
         r._state.set("opkg_cache", {"supported": True, "count": 0, "checked_at": hour_ago})
-        r._run_bg = lambda fn, *a: fn(*a)
+        r._run_bg = lambda fn, *a, **k: fn(*a)
         updates = []
         r._update_msg = lambda chat_id, msg_id, text, reply_markup=None: updates.append(text)
         r._tg.answer_callback_query = lambda *a, **k: True

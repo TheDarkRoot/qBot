@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from api.qbittorrent import QBittorrentAuthError, QBittorrentError
+from core import clock
 from core.config import ConfigError
 from core.i18n import get_language_label, is_supported_language
 from core.security import list_init_services, safe_command_argv
@@ -44,10 +45,13 @@ class SettingsMixin(RouterContext):
             prof = self.__dict__.get("_profiles", {}).get(user_id, {})
             name = " ".join(x for x in (prof.get("first_name"), prof.get("last_name")) if x) or "—"
             uname = f" (@{escape_html(prof['username'])})" if prof.get("username") else ""
-            role = t("role_admin") if user_id in self._auth.list_admins() else t("role_user")
+            level = self._auth.get_role(user_id).value
+            role = t(f"role_{level}")
             lines.append(t("settings_info_user", name=escape_html(name), username=uname, id=user_id, role=role))
-        lines.append(t("settings_info_access", admins=len(self._auth.list_admins()), users=len(self._auth.list_users())))
+        lines.append(t("settings_info_access", admins=len(self._auth.list_admins()),
+                       operators=len(self._auth.list_operators()), users=len(self._auth.list_users())))
         lines.append(t("settings_info_router", host=escape_html(socket.gethostname() or "—")))
+        lines.append(t("settings_info_clock", now=escape_html(clock.now_label())))
         wan_if = detect_default_route_interface()
         for iface in list_interfaces()[:4]:
             tag = " 🌍" if iface["name"] == wan_if else ""
@@ -126,7 +130,10 @@ class SettingsMixin(RouterContext):
                     {"text": f"⏰ {t('menu_btn_schedule')}", "callback_data": "sc:rf"},
                     {"text": f"⚙️ {t('settings_btn_sched')}", "callback_data": "ss:m"},
                 ],
-                [{"text": f"🛠 {t('settings_btn_general')}", "callback_data": "cf:gen"}],
+                [
+                    {"text": f"🛠 {t('settings_btn_general')}", "callback_data": "cf:gen"},
+                    {"text": f"🧰 {t('btn_qbt_profile')}", "callback_data": "qp:m"},
+                ],
                 [
                     self._btn_back("hb:tr"),
                     self._btn_home(),
@@ -151,6 +158,10 @@ class SettingsMixin(RouterContext):
                     {"text": f"🏷 {t('settings_btn_catrules')}", "callback_data": "cg:m"},
                     {"text": f"💓 {t('settings_btn_heartbeat')}", "callback_data": "hk:m"},
                 ],
+                [
+                    {"text": f"👁 {t('btn_watchlist')}", "callback_data": "wl:m"},
+                    {"text": f"🎬 {t('btn_media_server')}", "callback_data": "md:m"},
+                ],
                 nav,
             ]
             return t("settings_cat_aut_msg"), {"inline_keyboard": rows}
@@ -169,7 +180,10 @@ class SettingsMixin(RouterContext):
                     {"text": f"💾 {t('menu_btn_backup')}", "callback_data": "bk:m"},
                     {"text": f"📌 {t('settings_btn_pins')}", "callback_data": "mp:m"},
                 ],
-                [{"text": f"🌐 {t('menu_btn_lang')}", "callback_data": "ln:open"}],
+                [
+                    {"text": f"🌐 {t('menu_btn_lang')}", "callback_data": "ln:open"},
+                    {"text": f"🕒 {t('settings_btn_timezone')}", "callback_data": "tz:m"},
+                ],
                 nav,
             ]
             return t("settings_cat_mnt_msg"), {"inline_keyboard": rows}
@@ -357,7 +371,7 @@ class SettingsMixin(RouterContext):
         return True
 
     # Fields whose answer is a secret: the user's message is deleted from the chat right away.
-    _SENSITIVE_FIELDS = frozenset({"pin", "pinset", "sh_pin", "pass", "user", "url", "wd", "pf:add", "bk:pw", "bk:dec", "ab:pw", "hk:url"})
+    _SENSITIVE_FIELDS = frozenset({"pin", "pinset", "sh_pin", "pass", "user", "url", "wd", "pf:add", "bk:pw", "bk:dec", "ab:pw", "hk:url", "md:tok"})
     # Settings-panel text inputs: field -> handler(chat_id, user_id, value) returning the banner (or None).
     _SETTINGS_INPUTS: dict[str, str] = {
         "pass": "_input_qbt_password",

@@ -11,10 +11,12 @@ from datetime import datetime
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core import adders
 from core import notify_buttons as nb
 from core.formatters import fmt_num, format_hours_total, format_size, is_paused_state, safe_category
 from core.i18n import Translator
 from core.localize import per_recipient_language, recipients
+from core.media_server import MediaRefresher
 from core.state import StateStore
 from core.torrent_sync import TorrentSync
 from telegram.client import TelegramClient, TelegramError, escape_html
@@ -81,6 +83,9 @@ class _PollRun:
 class CompletionNotifier:
     """Background watcher for completion, seed-time target (Auto-Pause), smart Ratio/Stalled rules, and watchdog."""
 
+    # A torrent that stops being listed is forgotten only after this long (see _hashes_to_keep).
+    FORGET_AFTER_SEC = 1800.0
+
     def __init__(
         self,
         qbt: QBittorrentClient,
@@ -100,6 +105,8 @@ class CompletionNotifier:
         on_seed_target_reached: Callable[[dict], None] | None = None,
         auto_recover_cfg: dict[str, Any] | None = None,
         category_rules_cfg: dict[str, Any] | None = None,
+        notify_adders: bool = True,
+        media_server_cfg: dict[str, Any] | None = None,
     ) -> None:
         self._qbt = qbt
         self._sync = TorrentSync(qbt)  # incremental sync/maindata instead of the full list every poll
@@ -109,6 +116,8 @@ class CompletionNotifier:
         self._stop_event = stop_event
         self._interval = max(10, int(interval_sec))
         self._lock = threading.RLock()
+        self._notify_adders = bool(notify_adders)
+        self.media = MediaRefresher(media_server_cfg)
         self._notify_on_complete = bool(notify_on_complete)
         self._seed_target_hours = max(0.0, float(seed_target_hours or 0.0))
         self._seed_target_sec = int(round(self._seed_target_hours * 3600))
@@ -135,6 +144,7 @@ class CompletionNotifier:
         # Torrents that reach 100% through a recheck produce no notification.
         self._seen_downloading: set[str] = set()
         self._known_hashes: set[str] = set()
+        self._missing_since: dict[str, float] = {}   # hash -> when it stopped being listed (monotonic)
         self._started_at = time.time()
 
         self._category_rules: dict[str, Any] = {"enabled": False, "rules": []}
@@ -388,6 +398,33 @@ class CompletionNotifier:
         moved_to = self._apply_move_rule(item)
         if notify:
             self._send_completion_notification(item, moved_to=moved_to)
+        self._notify_adder(item, moved_to)
+        self.media.request_refresh(item)
+
+    def update_media_config(self, **kwargs: Any) -> dict[str, Any]:
+        return self.media.update_config(**kwargs)
+
+    def set_notify_adders(self, enabled: bool) -> None:
+        with self._lock:
+            self._notify_adders = bool(enabled)
+
+    def _notify_adder(self, item: dict[str, Any], moved_to: str = "") -> None:
+        """Tell the person who added the torrent through the bot (operators and users do not get the
+        admins' notifications), in that person's language."""
+        uid = adders.pop(self._state, str(item.get("hash") or ""))
+        with self._lock:
+            enabled = self._notify_adders
+        if uid is None or not enabled or uid in self._chat_ids:
+            return
+        with self._tr.for_user(uid):
+            text = self._tr.t("adder_done", name=escape_html(str(item.get("name") or "")),
+                              size=format_size(item.get("size", 0)))
+            if moved_to:
+                text += "\n" + self._tr.t("cg_moved", path=escape_html(moved_to))
+            try:
+                self._tg.send_message(uid, text)
+            except TelegramError as exc:
+                self._logger.warning("Could not tell user %s that a torrent finished: %s", uid, exc)
 
     def _take_seed_baseline(self, torrents: list[dict[str, Any]], target_sec: float, run: _PollRun) -> None:
         """Mark torrents that are already past the target as handled, once, without notifying."""
@@ -473,27 +510,44 @@ class CompletionNotifier:
         self._smart_notified.add(key)
         run.smart_dirty = True
 
+    def _hashes_to_keep(self, current_hashes: set[str]) -> set[str]:
+        """Current torrents plus those missing for less than FORGET_AFTER_SEC.
+
+        While qBittorrent restarts it can list no torrents, or only some, for a while. Forgetting them at
+        once would repeat their seed-target and rule notifications (and auto-pauses) when they come back.
+        """
+        now = time.monotonic()
+        missing = self._missing_since
+        for h in self._known_hashes - current_hashes:
+            missing.setdefault(h, now)
+        for h in current_hashes:
+            missing.pop(h, None)
+        for h in [h for h, since in missing.items() if now - since >= self.FORGET_AFTER_SEC]:
+            del missing[h]
+        return current_hashes | set(missing)
+
     def _finish_poll(self, torrents: list[dict[str, Any]], current_hashes: set[str], run: _PollRun) -> None:
-        """Forget removed torrents, run auto-recovery and persist what changed."""
-        self._notified.intersection_update(current_hashes)
-        self._seen_downloading.intersection_update(current_hashes)
-        self._known_hashes = current_hashes
+        """Forget removed torrents (after a grace period), run auto-recovery and persist what changed."""
+        keep = self._hashes_to_keep(current_hashes)
+        self._notified.intersection_update(keep)
+        self._seen_downloading.intersection_update(keep)
+        self._known_hashes = keep
         try:
             self._auto_recover(torrents)
         except QBittorrentError as exc:
             self._logger.warning("Auto-recover step failed: %s", exc)
         before_seed_len = len(self._seed_notified)
-        self._seed_notified.intersection_update(current_hashes)
+        self._seed_notified.intersection_update(keep)
 
         before_smart_len = len(self._smart_notified)
         self._smart_notified = {
             k for k in self._smart_notified
-            if (k.split(":", 1)[1] if ":" in k else k) in current_hashes
+            if (k.split(":", 1)[1] if ":" in k else k) in keep
         }
 
         ap_dirty = False
         with self._lock:
-            stale = [h for h in self._auto_pause_map if h not in current_hashes]
+            stale = [h for h in self._auto_pause_map if h not in keep]
             for h in stale:
                 del self._auto_pause_map[h]
                 ap_dirty = True

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import os
 import re
 import ssl
 import time
@@ -108,6 +109,58 @@ def truncate_html(text: str, limit: int = MESSAGE_LIMIT, suffix: str = "\n…") 
 def _close(body: str, stack: list[str], suffix: str) -> str:
     closers = "".join(f"</{name}>" for name in reversed(stack))
     return body.rstrip() + closers + suffix
+
+
+# Bots may upload files of up to 50 MB.
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+
+
+class _StreamingMultipart:
+    """A multipart/form-data body that reads the file part from disk while it is being sent."""
+
+    def __init__(self, fields: dict[str, str], field_name: str, filename: str, path: str) -> None:
+        boundary = f"----qbotTg{uuid.uuid4().hex}"
+        safe_name = filename.replace('"', "_").replace("\r", "").replace("\n", "")
+        ctype = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+        head = b"".join(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()
+        )
+        head += (f'--{boundary}\r\nContent-Disposition: form-data; name="{field_name}"; filename="{safe_name}"\r\n'
+                 f"Content-Type: {ctype}\r\n\r\n").encode()
+        self._head = head
+        self._tail = f"\r\n--{boundary}--\r\n".encode()
+        self._size = os.path.getsize(path)
+        self._fh = open(path, "rb")
+        self._stage = 0
+        self._pos = 0
+        self.content_type = f"multipart/form-data; boundary={boundary}"
+
+    def __len__(self) -> int:
+        return len(self._head) + self._size + len(self._tail)
+
+    def read(self, n: int = -1) -> bytes:
+        out = b""
+        want = n if n is not None and n >= 0 else len(self)
+        while len(out) < want and self._stage < 3:
+            if self._stage == 0:
+                chunk = self._head[self._pos:self._pos + want - len(out)]
+                self._pos += len(chunk)
+                if self._pos >= len(self._head):
+                    self._stage, self._pos = 1, 0
+            elif self._stage == 1:
+                chunk = self._fh.read(want - len(out))
+                if not chunk:
+                    self._stage = 2
+            else:
+                chunk = self._tail[self._pos:self._pos + want - len(out)]
+                self._pos += len(chunk)
+                if self._pos >= len(self._tail):
+                    self._stage = 3
+            out += chunk
+        return out
+
+    def close(self) -> None:
+        self._fh.close()
 
 
 def _encode_multipart(
@@ -372,6 +425,43 @@ class TelegramClient:
             method="POST",
         )
         return self._after_send(self._execute_with_retry("sendDocument", req, timeout=max(30, self._request_timeout)))
+
+    def send_document_file(
+        self,
+        chat_id: int,
+        path: str,
+        filename: str,
+        caption: str | None = None,
+        parse_mode: str | None = "HTML",
+    ) -> dict[str, Any]:
+        """Upload a file from disk without reading it into memory (Telegram allows bots 50 MB)."""
+        size = os.path.getsize(path)
+        if size > MAX_UPLOAD_BYTES:
+            raise TelegramError(f"File is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+        url = f"{self._API_BASE}/bot{self._token}/sendDocument"
+        fields: dict[str, str] = {"chat_id": str(chat_id)}
+        if caption:
+            fields["caption"] = truncate_html(caption, CAPTION_LIMIT) if parse_mode == "HTML" else caption[:CAPTION_LIMIT]
+            if parse_mode:
+                fields["parse_mode"] = parse_mode
+        for attempt in range(3):
+            body = _StreamingMultipart(fields, "document", filename, path)
+            req = urllib.request.Request(
+                url=url,
+                data=body,
+                headers={"Content-Type": body.content_type, "Content-Length": str(len(body)), "User-Agent": self._user_agent},
+                method="POST",
+            )
+            try:
+                return self._after_send(self._execute_request("sendDocument", req, timeout=max(300, self._request_timeout)))
+            except TelegramAPIError as exc:
+                if attempt < 2 and exc.retry_after is not None and 0 < exc.retry_after <= _MAX_RETRY_AFTER:
+                    time.sleep(exc.retry_after)
+                    continue
+                raise
+            finally:
+                body.close()
+        raise TelegramError("sendDocument failed")
 
     def edit_message_text(
         self,

@@ -374,7 +374,7 @@ class HeartbeatTests(unittest.TestCase):
         self.assertIn("http(s)", r.sent_msgs[-1][0])
         press(r, "hk:iv")
         self.assertEqual(hb.status()["interval_min"], 10)
-        r._run_bg = lambda fn, *a: fn(*a)
+        r._run_bg = lambda fn, *a, **k: fn(*a)
         press(r, "hk:ts")
         self.assertEqual(calls, ["https://hc-ping.com/uuid-1"])
         press(r, "hk:cl")
@@ -485,7 +485,7 @@ class WeeklyBackupTests(unittest.TestCase):
         cfg = tmpdir() / "config.json"
         cfg.write_text("{}")
         r = bare_router(cfg)
-        r._run_bg = lambda fn, *a: fn(*a)
+        r._run_bg = lambda fn, *a, **k: fn(*a)
         press(r, "ab:tg")
         self.assertTrue(any(c[0] == "answer" and c[2] for c in r._tg.calls), "needs a password first")
         press(r, "ab:pw")
@@ -591,7 +591,7 @@ class ComputersAndSchedulesTests(unittest.TestCase):
         r._computer = C.ComputerManager(r._cfg["computer"], d)
         from core.auth import AuthManager
         r._auth = AuthManager([7], [])
-        r._run_bg = lambda fn, *a: fn(*a)
+        r._run_bg = lambda fn, *a, **k: fn(*a)
         r._pc_thread = lambda fn, *a: fn(*a)
         r._shutdown_event = threading.Event()
         return r, cfg, consume

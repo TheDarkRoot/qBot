@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from core import clock
 from core.settings_store import SettingsStore
 from handlers.router_parts.base import RouterContext
 
@@ -36,6 +37,8 @@ _DELEGATED: dict[str, tuple[str, str]] = {
     "auto_backup": ("_automation", "update_auto_backup_config"),
     "disk_forecast": ("_automation", "update_disk_forecast_config"),
     "heartbeat": ("_heartbeat", "update_config"),
+    "watchlist": ("_automation", "update_watchlist_config"),
+    "media_server": ("_notifier", "update_media_config"),
 }
 
 # state.json keys that mirror an "enabled" flag (main.py prefers them over config.json at start-up)
@@ -63,6 +66,8 @@ class LiveSettingsMixin(RouterContext):
             "security": self._live_security,
             "watchdog": self._live_watchdog,
             "computers": self._live_computers,
+            "telegram": self._live_telegram,
+            "search": self._live_search,
         })
         return listeners
 
@@ -96,7 +101,21 @@ class LiveSettingsMixin(RouterContext):
             auto.traffic.set_enabled(bool(changes["enabled"]))
         return None
 
+    def _live_search(self, changes: Changes) -> Effective:
+        if "engines" in changes and self._automation is not None:
+            self._automation.set_search_engines(list(changes["engines"] or []))
+        return None
+
+    def _live_telegram(self, changes: Changes) -> Effective:
+        if "notify_adders" in changes and self._notifier is not None:
+            self._notifier.set_notify_adders(bool(changes["notify_adders"]))
+        return None
+
     def _live_bot(self, changes: Changes) -> Effective:
+        if "timezone" in changes:
+            clock.apply(str(changes["timezone"] or ""))
+        if "update_channel" in changes and self._automation is not None:
+            self._automation.set_update_channel(str(changes["update_channel"]))
         notifier = self._notifier
         if "auto_pause_on_seed_target" in changes and notifier is not None:
             notifier.set_global_auto_pause(bool(changes["auto_pause_on_seed_target"]))

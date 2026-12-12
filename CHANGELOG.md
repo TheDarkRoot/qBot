@@ -2,6 +2,39 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.29.0] — 2026-12
+
+### Added
+- **Time zone** (Settings → Backup & Interface → Time Zone, `bot.timezone`, `QBOT_TIMEZONE`): a zone name or a UTC offset, with suggestions for your language. Quiet hours, digests, backups, speed and computer schedules and every time the bot shows follow it. The dashboard warns while the router's clock runs on UTC and no zone is set.
+- **Watchlist** (Settings → Automations): up to ten saved searches checked every 1–24 hours, with an optional minimum number of seeders. New results arrive with an ➕ button that opens the add dialog.
+- **Send files:** finished files of up to 50 MB are sent to the chat from the torrent details (admins and operators), streamed from disk. Paths must stay inside the torrent's save folder.
+- **Finish notices for whoever added a torrent** through the bot, in their own language (Settings → Users, on by default), and a switch to stop read-only users from adding torrents.
+- **Media server rescan:** Jellyfin, Emby or Plex is asked to rescan its libraries when torrents finish (one rescan for torrents finishing close together). The token is sent in a header and masked in logs.
+- **Router profile** (Settings → Downloads & Speed): qBittorrent connection, queue and cache limits sized for the router's RAM, with the exact changes shown before applying and one-tap undo.
+- **24-hour speed chart** on the dashboard (download and upload, hourly averages with peaks).
+- **One-tap magnet copy** in the torrent details.
+- **Beta update channel:** the Update panel can also offer signed test releases (`vX.Y.Z-beta.N`, `-rc.N`). The updater and the downgrade check understand them.
+- **Four new languages:** 🇯🇵 日本語, 🇰🇷 한국어, 🇵🇱 Polski and 🇻🇳 Tiếng Việt (17 languages, 1,007 keys each).
+
+### Changed
+- **The bot starts even when qBittorrent cannot be used.** A rejected password, an IP ban or a qBittorrent that does not answer within 90 s no longer stops qBot: the admins get a message with **Try Again** and a link to the connection settings. After a rejected password qBot stops logging in for an hour (five minutes after a ban), so it never keeps qBittorrent's ban going.
+- **Supervisor on Entware:** `S99qbot` restarts qBot after a crash (10 s, 20 s, … later; it gives up after six quick failures in a row) and keeps `/tmp/qbot.log` under 512 KB. At the next start the admins learn why it stopped (exit code and the last log lines), or that the router rebooted. Uncaught exceptions of every thread go to `logs/crash.log`.
+- **Updates that piled up while qBot was offline** are not replayed: old button presses are ignored and commands sent more than a minute before start-up are not run (the sender is told once). Links and files still open the add dialog.
+- **Crash-safe settings:** `config.json` and `state.json` are written through a mode-600 temporary file, flushed and renamed, and the folder is synced. A `.bak` copy of the last good version is used automatically when a power cut damages a file, and the admins are told.
+- **Fewer writes to the USB stick:** `state.json` changes are batched (written at most every 5 s, compactly) except for values that must survive a power cut at once.
+- **PIN:** new PINs have 6–12 digits (older PINs keep working). Each further lock-out doubles the lock time up to 24 hours; lock-outs are kept across restarts and the other admins are told. Power schedules that shut down or suspend a PC need the PIN.
+- **Restricted Windows key:** the key qBot installs on a PC may only run qBot's four power commands, through `C:\ProgramData\qBot\qbot-power.ps1`, and only from the router. **Run the setup script again on each PC** (My Computer → Setup → SSH Key & Script).
+- **Background tasks report failures** in the message they were working on instead of leaving "please wait…" behind.
+- **Quieter logs:** a line repeated within five minutes is written once with a count, and only warnings go to the console when the log file is on.
+- **Missed weekly backups** (router off on the day) are sent at the next check instead of a week later.
+- The notifier remembers torrents that briefly disappear while qBittorrent restarts (30 minutes), so their notices and auto-pauses are not repeated.
+- Each automation step runs on its own: one failing check no longer skips the others in the same round.
+- `core/automation.py` split into `core/automation_parts/`. Stricter type checking (`disallow_untyped_defs`), CI also runs on Python 3.14, and public tracker lists and GitHub answers are read with a size limit.
+
+### Fixed
+- The Windows key message named `qbot_windows_kurulum.ps1` instead of `qbot_windows_setup.ps1` in every language.
+- Texts: the PIN panel now lists everything the PIN protects; settings paths in several messages; operator counts in Settings; `&` in Telegram HTML messages.
+
 ## [2.28.0] — 2026-12
 
 ### Added

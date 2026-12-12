@@ -38,6 +38,10 @@ class StructureTests(unittest.TestCase):
         self.assertEqual(mods, registered, "every handlers/features module must be listed in FEATURE_MIXINS")
         for name in mods:
             importlib.import_module(f"handlers.features.{name}")
+        for mixin in F.FEATURE_MIXINS:
+            self.assertTrue(issubclass(R.BotRouter, mixin), f"{mixin.__name__} must be a base class of BotRouter")
+        for kind in F.FEATURE_ROUTES:
+            self.assertTrue(callable(getattr(R.BotRouter, f"_cb_{kind}", None)), f"no _cb_{kind} for the route {kind!r}")
 
     def test_panels_still_reach_router_methods(self):
         for name in ("_send_panel", "_update_msg", "_render_settings_security", "_render_backup_panel" if hasattr(R.BotRouter, "_render_backup_panel") else "_render_menu",

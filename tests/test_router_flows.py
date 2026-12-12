@@ -47,16 +47,16 @@ class PinGateTests(unittest.TestCase):
         r.handle_update({"callback_query": callback("up:go", chat_type="supergroup")})
         self.assertEqual(r.stub.hits, ["up:go"])  # group chats are ignored
         r._handle_settings_callback("c", 100, 5, 7, ["cf", "pin", "set"])
-        say("12")
-        self.assertIn("4–8", r.updates[-1][1])
-        say("4321")
+        say("1234")                         # 4-digit PINs are no longer accepted for new PINs
+        self.assertIn("6–12", r.updates[-1][1])
+        say("432165")
         self.assertTrue(json.loads(cfg.read_text())["security"]["pin_hash"].startswith("pbkdf2"))
         r._pin._unlocked_until.clear()
         r.handle_update({"callback_query": callback("up:rbok")})
         self.assertEqual(r._pending_inputs[100]["field"], "pin")
-        say("0000")
+        say("000000")
         self.assertIn("Kalan deneme", r.updates[-1][1])
-        say("4321")
+        say("432165")
         self.assertEqual(r.stub.hits, ["up:go", "up:rbok"])  # the action runs again after the correct PIN
         r.handle_update({"callback_query": callback("sv:ac:restart:1")})
         self.assertEqual(r.stub.hits[-1], "sv:ac:restart:1")  # not asked again within the grace period
@@ -191,7 +191,7 @@ class PanelTests(unittest.TestCase):
         cfg.write_text(json.dumps({"telegram": {"bot_token": "111:SECRET_TOKEN", "admin_ids": [7]}, "qbittorrent": {"url": "http://x", "password": "PW_SECRET"}}))
         r = bare_router(cfg)
         r._app_version = "2.14.1"
-        r._run_bg = lambda fn, *a: fn(*a)
+        r._run_bg = lambda fn, *a, **k: fn(*a)
         v = r
         press(v, "bk:fe")
         consume(v, "bk:pw", "my-secret-pass", r._pending_inputs[100]["meta"])

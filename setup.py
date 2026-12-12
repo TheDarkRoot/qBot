@@ -40,6 +40,7 @@ if str(BASE_DIR) not in sys.path:
 
 from api.qbittorrent import QBittorrentAuthError, QBittorrentClient, QBittorrentError  # noqa: E402
 from core.config import DEFAULT_CONFIG, _deep_merge  # noqa: E402
+from core.fileio import atomic_write_text, refresh_backup  # noqa: E402
 from core.i18n import is_supported_language  # noqa: E402
 from telegram.client import TelegramClient, TelegramError  # noqa: E402
 
@@ -350,7 +351,7 @@ def patch_init_script(text: str, mount: str, max_wait: int = 120) -> str | None:
     if idx is None:
         return None
     block = (
-        "# qBot: indirme diskinin baglanmasini bekle (router acilisinda diskten once baslamasin)\n"
+        "# qBot: wait until the download disk is mounted (do not start before the disk at boot)\n"
         f'{WAIT_MARKER}="{mount}"\n'
         'case "$1" in start|restart)\n'
         "    i=0\n"
@@ -568,15 +569,9 @@ def load_config(cfg_path: Path) -> dict[str, Any]:
 
 
 def save_json_atomic(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        fh.flush()
-        os.fsync(fh.fileno())
-    if os.name == "posix":
-        os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    """Write with mode 600 from the start, keeping the previous good file as <name>.bak."""
+    refresh_backup(path)
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def write_state(state_path: Path, lang: str, report: dict[str, Any]) -> None:

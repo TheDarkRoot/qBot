@@ -14,7 +14,7 @@ from typing import Any
 
 from core import notify_buttons as nb
 from core.formatters import format_duration
-from core.release_check import TAG_RE, fetch_latest_version, parse_semver
+from core.release_check import CHANNELS, TAG_RE, fetch_latest_version, is_release_tag, parse_semver, version_key
 from core.release_verify import fingerprint, load_allowed_signers
 from handlers.router_parts.base import RouterContext
 from handlers.router_parts.common import (
@@ -125,19 +125,26 @@ class UpdateMixin(RouterContext):
         An old "Latest Release" (e.g. v2.6.0) cannot hide a newer tag (v2.7.x);
         only vX.Y.Z tags are considered.
         """
-        return fetch_latest_version(self._github_repo, self._app_version)
+        return fetch_latest_version(self._github_repo, self._app_version, channel=self._update_channel())
+
+    def _update_channel(self) -> str:
+        """"stable" or "beta" (Settings: the channel button on the update panel)."""
+        settings = getattr(self, "_settings", None)
+        channel = str(settings.section("bot").get("update_channel") or "stable") if settings is not None else "stable"
+        return channel if channel in CHANNELS else "stable"
 
     def _render_update_panel(self) -> tuple[str, dict[str, Any]]:
         latest_tag, err = self._fetch_latest_github_version()
         self._record_update_check(latest_tag, err)  # a manual check updates the main panel too
-        if latest_tag and _TAG_RE.match(latest_tag):
+        beta = self._update_channel() == "beta"
+        if latest_tag and is_release_tag(latest_tag, allow_pre=True):
             self._latest_tag = latest_tag
         cur_display = f"v{self._app_version}"
         has_entware = _ENTWARE_INIT_SCRIPT.exists()
         rows: list[list[dict[str, str]]] = []
         if latest_tag is None:
             text = self._tr.t("update_check_fail", current=cur_display, error=escape_html(err))
-        elif _parse_semver(latest_tag) > _parse_semver(self._app_version):
+        elif version_key(latest_tag) > version_key(self._app_version):
             text = self._tr.t("update_available", current=cur_display, latest=escape_html(latest_tag))
             if has_entware:
                 rows.append([{"text": f"⬆️ {self._tr.t('btn_update_now')}", "callback_data": "up:go"}])
@@ -147,8 +154,11 @@ class UpdateMixin(RouterContext):
                 rows.append([{"text": f"♻️ {self._tr.t('btn_update_reinstall')}", "callback_data": "up:go"}])
         if _git_update_supported():
             text += "\n\n" + self._signing_status_line()
+        text += "\n" + self._tr.t("upd_channel_line", channel=self._tr.t("upd_channel_beta" if beta else "upd_channel_stable"))
         if _git_update_supported() and _UPDATE_PREV_FILE.is_file():
             rows.append([{"text": f"↩️ {self._tr.t('btn_update_rollback')}", "callback_data": "up:rb"}])
+        rows.append([{"text": f"{'🧪' if beta else '🛡'} {self._tr.t('btn_upd_channel', channel=self._tr.t('upd_channel_beta' if beta else 'upd_channel_stable'))}",
+                      "callback_data": "up:ch"}])
         rows.append([self._btn_back("hb:sy"), self._btn_refresh("up:ck"), self._btn_home()])
         return text, {"inline_keyboard": rows}
 
@@ -218,9 +228,9 @@ class UpdateMixin(RouterContext):
             return
 
         tag = self._latest_tag
-        if git_mode and not rollback and not (tag and _TAG_RE.match(tag)):
+        if git_mode and not rollback and not is_release_tag(tag, allow_pre=True):
             tag, err = self._fetch_latest_github_version()
-            if not (tag and _TAG_RE.match(tag)):
+            if not is_release_tag(tag, allow_pre=True):
                 self._update_msg(
                     chat_id,
                     msg_id,
@@ -230,7 +240,7 @@ class UpdateMixin(RouterContext):
             self._latest_tag = tag
 
         # Downgrade protection: "Reinstall" never switches to an older version.
-        if git_mode and not rollback and _parse_semver(str(tag)) < _parse_semver(self._app_version):
+        if git_mode and not rollback and version_key(str(tag)) < version_key(self._app_version):
             self._update_msg(
                 chat_id,
                 msg_id,
@@ -251,6 +261,7 @@ class UpdateMixin(RouterContext):
                     "started_at": time.time(),
                     "started_str": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
                 },
+                durable=True,
             )
         self._update_msg(chat_id, msg_id, self._tr.t("update_rollback_running" if rollback else "update_running"))
 

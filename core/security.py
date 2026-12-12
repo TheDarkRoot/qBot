@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import math
 import os
 import re
 import secrets
@@ -21,6 +22,7 @@ import time
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # =============================================================================
 # 1) COMMAND POLICY
@@ -100,7 +102,7 @@ def safe_command_argv(cmd: str) -> list[str]:
 # 2) PIN
 # =============================================================================
 
-_PIN_RE = re.compile(r"^\d{4,8}$")
+_PIN_RE = re.compile(r"^\d{6,12}$")   # new PINs; PINs saved by older versions (4-8 digits) keep working
 _PBKDF2_ITER = 60_000
 
 
@@ -141,7 +143,15 @@ def verify_pin(pin: str, stored: str) -> bool:
 
 
 class PinGuard:
-    """PIN check, attempt limit and a short per-user unlock window."""
+    """PIN check, attempt limit and a short per-user unlock window.
+
+    After max_attempts wrong PINs the user is locked out; every further lock-out doubles the time (15,
+    30, 60 minutes … at most 24 hours) until a correct PIN resets it. Failed attempts and lock-outs are
+    kept in state.json (wall-clock time), so restarting the bot does not reset them.
+    """
+
+    MAX_LOCK_SEC = 24 * 3600.0
+    _STATE_KEY = "pin_locks"
 
     def __init__(
         self,
@@ -149,15 +159,36 @@ class PinGuard:
         grace_min: float = 5,
         max_attempts: int = 5,
         lock_min: float = 15,
+        state: Any = None,
     ) -> None:
         self._lock = threading.RLock()
         self._hash = str(pin_hash or "")
         self._grace = max(0.0, float(grace_min)) * 60.0
         self._max_attempts = max(1, int(max_attempts))
         self._lock_sec = max(1.0, float(lock_min)) * 60.0
+        self._state = state
         self._unlocked_until: dict[int, float] = {}
-        self._fails: dict[int, int] = {}
-        self._locked_until: dict[int, float] = {}
+        # uid -> {"fails": int, "until": epoch seconds, "level": number of lock-outs so far}
+        self._records: dict[int, dict[str, float]] = {}
+        self._load()
+
+    def _load(self) -> None:
+        raw = self._state.get(self._STATE_KEY) if self._state is not None else None
+        if not isinstance(raw, dict):
+            return
+        for key, rec in raw.items():
+            if str(key).lstrip("-").isdigit() and isinstance(rec, dict):
+                self._records[int(key)] = {
+                    "fails": float(rec.get("fails") or 0),
+                    "until": float(rec.get("until") or 0),
+                    "level": float(rec.get("level") or 0),
+                }
+
+    def _save_locked(self) -> None:
+        if self._state is None:
+            return
+        data = {str(uid): rec for uid, rec in self._records.items() if any(rec.values())}
+        self._state.set(self._STATE_KEY, data, durable=True)
 
     @property
     def enabled(self) -> bool:
@@ -176,7 +207,9 @@ class PinGuard:
         with self._lock:
             self._hash = str(pin_hash or "")
             self._unlocked_until.clear()
-            self._fails.clear()
+            for rec in self._records.values():
+                rec["fails"] = 0
+            self._save_locked()
 
     def is_unlocked(self, user_id: int) -> bool:
         with self._lock:
@@ -186,8 +219,8 @@ class PinGuard:
 
     def locked_remaining_min(self, user_id: int) -> int:
         with self._lock:
-            left = self._locked_until.get(int(user_id), 0.0) - time.monotonic()
-            return int(left // 60) + 1 if left > 0 else 0
+            left = self._records.get(int(user_id), {}).get("until", 0.0) - time.time()
+            return math.ceil(left / 60) if left > 0 else 0
 
     def check(self, user_id: int, pin: str) -> tuple[str, int]:
         """Result: ("ok", 0) | ("wrong", attempts_left) | ("locked", minutes)."""
@@ -196,17 +229,20 @@ class PinGuard:
             locked = self.locked_remaining_min(uid)
             if locked:
                 return "locked", locked
+            rec = self._records.setdefault(uid, {"fails": 0.0, "until": 0.0, "level": 0.0})
             if self._hash and verify_pin(pin, self._hash):
-                self._fails.pop(uid, None)
+                self._records.pop(uid, None)
                 self._unlocked_until[uid] = time.monotonic() + self._grace
+                self._save_locked()
                 return "ok", 0
-            fails = self._fails.get(uid, 0) + 1
-            if fails >= self._max_attempts:
-                self._fails.pop(uid, None)
-                self._locked_until[uid] = time.monotonic() + self._lock_sec
-                return "locked", self.lock_minutes
-            self._fails[uid] = fails
-            return "wrong", self._max_attempts - fails
+            rec["fails"] += 1
+            if rec["fails"] >= self._max_attempts:
+                seconds = min(self.MAX_LOCK_SEC, self._lock_sec * (2 ** int(rec["level"])))
+                rec.update({"fails": 0.0, "until": time.time() + seconds, "level": rec["level"] + 1})
+                self._save_locked()
+                return "locked", int(round(seconds / 60.0))
+            self._save_locked()
+            return "wrong", self._max_attempts - int(rec["fails"])
 
 
 # Critical actions: callback_data prefixes (kind, sub[, field])
@@ -234,6 +270,9 @@ CRITICAL_CALLBACKS: tuple[tuple[str, ...], ...] = (
     ("cg", "dl"),
     ("us", "op"),
     ("pc", "del"),
+    ("pc", "sb", "off"),   # new shutdown / sleep schedules need the PIN like the buttons do
+    ("pc", "sb", "sl"),
+    ("pc", "st"),
     ("cf", "in", "pass"),
     ("cf", "in", "user"),
     ("cf", "in", "url"),

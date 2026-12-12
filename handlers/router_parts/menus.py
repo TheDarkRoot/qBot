@@ -10,7 +10,9 @@ from datetime import datetime
 from typing import Any
 
 from api.qbittorrent import QBittorrentError
+from core import clock
 from core.formatters import fmt_num, format_size, format_speed, is_paused_state, truncate
+from core.speed_history import sparkline
 from handlers.router_parts.base import RouterContext
 from handlers.router_parts.common import _SORT_MODES
 from monitor.entware_ops import check_opkg_updates
@@ -156,6 +158,7 @@ class MenuMixin(RouterContext):
                 ul=format_speed(tr_info.get("up_info_speed", 0)),
             )
         )
+        lines.extend(self._dash_speed_chart())
         lines.append(
             self._tr.t(
                 "dash_torrents",
@@ -167,6 +170,17 @@ class MenuMixin(RouterContext):
             )
         )
         return lines, torrents
+
+    def _dash_speed_chart(self) -> list[str]:
+        """Mini chart of the last 24 hours (hourly averages), once there are at least two hours of data."""
+        hist = getattr(self._automation, "speed_history", None) if self._automation is not None else None
+        if hist is None or not hist.has_data():
+            return []
+        dl, ul, peak_dl, peak_ul = hist.series()
+        return [
+            self._tr.t("dash_chart_dl", chart=sparkline(dl), peak=format_speed(peak_dl)),
+            self._tr.t("dash_chart_ul", chart=sparkline(ul), peak=format_speed(peak_ul)),
+        ]
 
     def _dash_disk_line(self) -> str | None:
         path = ""
@@ -338,8 +352,10 @@ class MenuMixin(RouterContext):
         parts.extend(self._dash_updates_section())
         parts.append("")
         parts.extend(self._dash_automation_section(torrents))
+        if clock.supported() and clock.system_clock_is_utc():
+            parts.extend(["", self._tr.t("dash_tz_warning")])
         if self._status_caches_stale():
-            self._run_bg(self._refresh_status_caches)
+            self._run_bg(self._refresh_status_caches, quiet=True)
         return "\n".join(parts)
 
     def _render_menu(self, is_admin: bool) -> tuple[str, dict[str, Any]]:

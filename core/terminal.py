@@ -132,7 +132,7 @@ class TerminalManager:
                 self.timeout = min(600, max(5, int(changes["command_timeout"] or 60)))
             return {"enabled": self.enabled, "idle_minutes": self.idle_sec // 60, "command_timeout": self.timeout}
 
-    # ---- oturumlar ----
+    # ---- sessions ----
     def open(self, chat_id: int, user_id: int) -> Session:
         now = time.monotonic()
         with self._lock:

@@ -7,6 +7,7 @@ from datetime import date, datetime
 from unittest import mock
 
 import core.automation as A
+import core.automation_parts.disk as ADK
 import core.notifier as N
 import core.traffic as T
 import core.wan_monitor as W
@@ -150,7 +151,7 @@ class DiskGuardTests(unittest.TestCase):
                 s.resumed.append(sorted(hs)); [s.t.__setitem__(h, "downloading") for h in hs]
 
         tg = FakeTG(); q = Q()
-        with mock.patch.object(A.shutil, "disk_usage", lambda p: Usage()):
+        with mock.patch.object(ADK.shutil, "disk_usage", lambda p: Usage()):
             a = A.AutomationService(q, tg, translator(), [1], threading.Event(), state=StateStore(d / "s.json"),
                                     disk_guard_cfg={"enabled": True}, default_save_path=str(dl))
             tick = lambda: (setattr(a, "_last_disk_check", float("-inf")), a._check_disk_guard_once())

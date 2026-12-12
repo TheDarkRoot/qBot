@@ -83,6 +83,9 @@ class CommandHandlersMixin(RouterContext):
         self._run_find_command(chat_id, arg)
 
     def _cmd_add(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
+        if not self._may_add(self._auth.get_role(user_id)):
+            self._send_msg(chat_id, self._tr.t("users_cannot_add"))
+            return
         if not arg:
             self._send_msg(chat_id, self._tr.t("add_usage"))
             return

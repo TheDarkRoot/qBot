@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import core.automation as A
+import core.automation_parts.tasks as AT
 from core.release_check import is_newer, parse_semver
 from core.state import StateStore
 from tests.helpers import FakeTG, bare_router, consume, press, tmpdir, translator
@@ -38,10 +39,10 @@ class DailyUpdateCheckTests(unittest.TestCase):
     def _run(self, svc, latest, err=""):
         calls = []
 
-        def fake(repo, ver, timeout=10):
+        def fake(repo, ver, timeout=10, channel="stable"):
             calls.append((repo, ver))
             return latest, err
-        with mock.patch.object(A, "fetch_latest_version", fake):
+        with mock.patch.object(AT, "fetch_latest_version", fake):
             svc._check_qbot_update_once()
         return calls
 
@@ -80,13 +81,13 @@ class DailyUpdateCheckTests(unittest.TestCase):
         svc, tg, _ = self._service(enabled=False)
         self.assertEqual(self._run(svc, "v9.0.0"), [])
         svc, tg, _ = self._service(at="23:59")
-        real = A.datetime
+        real = AT.datetime
 
         class Noon(real):
             @classmethod
             def now(cls, tz=None):
                 return real(2026, 1, 1, 12, 0)
-        with mock.patch.object(A, "datetime", Noon):
+        with mock.patch.object(AT, "datetime", Noon):
             self.assertEqual(self._run(svc, "v9.0.0"), [])
         svc, tg, _ = self._service(version="")
         self.assertEqual(self._run(svc, "v9.0.0"), [])

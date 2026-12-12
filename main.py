@@ -12,17 +12,19 @@ from typing import Any
 
 from api.qbittorrent import (
     QBittorrentAuthError,
+    QBittorrentBannedError,
     QBittorrentClient,
     QBittorrentError,
 )
+from core import clock, crash
 from core.auth import AuthManager
 from core.automation import AutomationService
-from core.config import ConfigError, load_config
+from core.config import CONFIG_RESTORED_WARNING, ConfigError, load_config
 from core.dispatcher import ChatDispatcher, update_chat_key
 from core.formatters import set_translator
 from core.heartbeat import Heartbeat
 from core.i18n import SUPPORTED_LANGUAGES, Translator, is_supported_language
-from core.logger import setup_logger
+from core.logger import RedactingFormatter, setup_logger
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
 from core.security import configure_command_policy, safe_command_argv
@@ -38,7 +40,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.28.0"
+APP_VERSION = "2.29.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -64,29 +66,45 @@ def register_command_menus(
         state.set("command_menu_sig", sig)
 
 
+# How long start-up waits for an unreachable qBittorrent before the bot goes online without it.
+QBT_START_WAIT_SEC = 90.0
+
+
 def _connect_qbt_with_retry(
     qbt: QBittorrentClient,
     stop_event: threading.Event,
     logger: logging.Logger,
-) -> str | None:
+    max_wait: float = QBT_START_WAIT_SEC,
+) -> tuple[str, str, str]:
+    """Log in to qBittorrent: (version, problem, error).
+
+    problem is "" when connected, "wrong_password", "banned" or "down" when the bot has to start without
+    qBittorrent (the admins are told and can fix it from Telegram), or "stopped" when a stop was requested.
+    """
     delay = 5
+    deadline = time.monotonic() + max_wait
     while not stop_event.is_set():
         try:
             qbt.login()
-            return qbt.get_app_version()
+            return qbt.get_app_version(), "", ""
+        except QBittorrentBannedError as exc:
+            logger.error("qBittorrent refused the login (IP banned): %s", exc)
+            return "", "banned", str(exc)
         except QBittorrentAuthError as exc:
             logger.error("qBittorrent authentication failed: %s", exc)
-            return None
+            return "", "wrong_password", str(exc)
         except QBittorrentError as exc:
+            if time.monotonic() >= deadline:
+                logger.error("qBittorrent is still not reachable (%s); starting without it.", exc)
+                return "", "down", str(exc)
             logger.warning("qBittorrent not ready yet (%s); retrying in %ss...", exc, delay)
             stop_event.wait(delay)
             delay = min(30, delay + 5)
-    return None
+    return "", "stopped", ""
 
 
 def _connect_tg_with_retry(
     tg: TelegramClient,
-    tr: Translator,
     stop_event: threading.Event,
     logger: logging.Logger,
 ) -> dict[str, Any] | None:
@@ -142,6 +160,11 @@ class Services:
     router: BotRouter
     heartbeat: Heartbeat | None = None
     liveness: Liveness = field(default_factory=Liveness)
+    qbt_problem: str = ""   # "" | "wrong_password" | "banned" | "down" — started without qBittorrent
+    qbt_error: str = ""
+    previous_exit: dict[str, Any] | None = None   # how the last run ended when it was not clean (core/crash.py)
+    restored_files: list[str] = field(default_factory=list)   # damaged files restored from their .bak
+    redact: Any = None                            # masks secrets in text sent to Telegram
 
     @property
     def admin_ids(self) -> list[int]:
@@ -152,6 +175,9 @@ class Services:
 def collect_secrets(cfg: dict[str, Any]) -> list[str]:
     """Values that must never appear in logs (bot token and every qBittorrent password)."""
     secrets = [cfg["telegram"]["bot_token"], cfg["qbittorrent"]["password"]]
+    media_token = str((cfg.get("media_server") or {}).get("token") or "")
+    if media_token:
+        secrets.append(media_token)
     for prof in (cfg.get("servers") or {}).get("profiles") or []:
         if isinstance(prof, dict) and prof.get("password"):
             secrets.append(str(prof["password"]))
@@ -223,13 +249,14 @@ def build_services(
         verify_ssl=qbt_cfg["verify_ssl"],
         timeout=qbt_cfg["timeout"],
     )
-    qbt_ver = _connect_qbt_with_retry(qbt, stop_event, logger)
-    if qbt_ver is None:
+    qbt_ver, qbt_problem, qbt_error = _connect_qbt_with_retry(qbt, stop_event, logger)
+    if qbt_problem == "stopped":
         return None
-    logger.info("Connected to qBittorrent %s (v5 mode: %s)", qbt_ver, qbt.is_v5)
+    if not qbt_problem:
+        logger.info("Connected to qBittorrent %s (v5 mode: %s)", qbt_ver, qbt.is_v5)
 
     tg = TelegramClient(bot_token=cfg["telegram"]["bot_token"], user_agent=f"qBot/{APP_VERSION}")
-    me = _connect_tg_with_retry(tg, tr, stop_event, logger)
+    me = _connect_tg_with_retry(tg, stop_event, logger)
     if me is None:
         return None
     logger.info("Connected to Telegram as @%s (id=%s)", me.get("username", "qbot"), me.get("id"))
@@ -267,6 +294,8 @@ def build_services(
         auto_backup_cfg=cfg.get("auto_backup", {}),
         disk_forecast_cfg=cfg.get("disk_forecast", {}),
         config_path=config_path,
+        watchlist_cfg=cfg.get("watchlist", {}),
+        search_cfg=cfg.get("search", {}),
     )
 
     seed_target_hours = float(bot_cfg.get("seed_target_hours", 150))
@@ -288,6 +317,8 @@ def build_services(
         on_seed_target_reached=lambda _item: automation.record_seed_target_hit(),
         auto_recover_cfg=cfg.get("auto_recover", {}),
         category_rules_cfg=cfg.get("category_rules", {}),
+        notify_adders=bool(cfg["telegram"].get("notify_adders", True)),
+        media_server_cfg=cfg.get("media_server", {}),
     )
 
     liveness = Liveness()
@@ -330,12 +361,14 @@ def build_services(
 
     scheduler.start()
     watcher.start()
+    automation.set_update_channel(str(cfg["bot"].get("update_channel") or "stable"))
     automation.start()
     notifier.start()
     heartbeat.start()
     threading.Thread(target=router.run_power_schedules, args=(stop_event,), name="qbot-power", daemon=True).start()
     return Services(cfg, config_path, logger, stop_event, state, tr, qbt, qbt_ver, tg,
-                    scheduler, watcher, automation, notifier, router, heartbeat, liveness)
+                    scheduler, watcher, automation, notifier, router, heartbeat, liveness,
+                    qbt_problem=qbt_problem, qbt_error=qbt_error)
 
 
 def announce_startup(svc: Services) -> None:
@@ -358,12 +391,25 @@ def announce_startup(svc: Services) -> None:
     else:
         svc.router.send_setup_report(svc.admin_ids)
 
+    if svc.previous_exit:
+        svc.router.notify_previous_exit(svc.admin_ids, svc.previous_exit, svc.redact)
+    if svc.state.restored_from_backup:
+        svc.restored_files.append("state.json")
+    if svc.restored_files:
+        svc.router.notify_restored_files(svc.admin_ids, svc.restored_files)
+
+    if svc.qbt_problem:
+        svc.router.notify_qbt_problem(svc.admin_ids, svc.qbt_problem, svc.qbt_error)
+        threading.Thread(target=svc.router.watch_qbt_connection, args=(svc.stop_event, svc.admin_ids),
+                         name="qbot-qbt-watch", daemon=True).start()
+
     svc.logger.info(
         svc.tr.t(
             "bot_started",
             version=APP_VERSION,
             lang=svc.tr.language,
             admins=len(svc.admin_ids),
+            operators=len(svc.cfg["telegram"].get("operator_ids") or []),
             users=len(svc.cfg["telegram"]["user_ids"]),
         )
     )
@@ -379,22 +425,69 @@ def handle_update_safely(svc: Services, update: dict[str, Any]) -> None:
         svc.logger.exception("Unexpected error handling update %s: %s", update.get("update_id"), exc)
 
 
+# Commands older than this (relative to start-up) were sent while qBot was offline and are not run.
+STALE_COMMAND_SEC = 60
+
+
+def is_stale_update(update: dict[str, Any], started_at: float, backlog: bool) -> bool:
+    """Updates that piled up while qBot was offline (Telegram keeps them for up to 24 hours).
+
+    Button presses from that backlog are never run (they could repeat an old delete or pause), and
+    neither are commands sent more than a minute before start-up. Links, files and plain text still
+    are: they only open a dialog that asks before doing anything.
+    """
+    if "callback_query" in update:
+        return backlog
+    msg = update.get("message")
+    if not isinstance(msg, dict):
+        return False
+    text = str(msg.get("text") or "")
+    return text.startswith("/") and float(msg.get("date") or 0) < started_at - STALE_COMMAND_SEC
+
+
+def answer_stale_update(svc: Services, update: dict[str, Any], notified: set[int]) -> None:
+    """Tell the sender that the old button press / command was not run (once per chat for commands)."""
+    tr = svc.tr
+    try:
+        cb = update.get("callback_query")
+        if isinstance(cb, dict):
+            uid = int((cb.get("from") or {}).get("id") or 0)
+            with tr.for_user(uid):
+                svc.tg.answer_callback_query(str(cb.get("id") or ""), tr.t("stale_callback"), show_alert=False)
+            return
+        msg = update.get("message") or {}
+        uid = int((msg.get("from") or {}).get("id") or 0)
+        chat_id = int((msg.get("chat") or {}).get("id") or 0)
+        if not chat_id or chat_id in notified or svc.router._auth.get_role(uid).value == "unauthorized":
+            return
+        notified.add(chat_id)
+        sent = time.strftime("%H:%M", time.localtime(float(msg.get("date") or 0)))
+        with tr.for_user(uid):
+            svc.tg.send_message(chat_id, tr.t("stale_command", time=sent))
+    except (TelegramError, ValueError, TypeError) as exc:
+        svc.logger.debug("Could not answer an update from before start-up: %s", exc)
+
+
 def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None) -> None:
     """Long-poll Telegram until a stop is requested and hand every update to the per-chat dispatcher.
 
     The poll loop itself never runs a handler: updates of one chat are handled in order on a worker,
-    different chats in parallel (core/dispatcher.py).
+    different chats in parallel (core/dispatcher.py). The backlog that piled up while qBot was offline
+    is fetched first without waiting and filtered (is_stale_update).
     """
     logger, tg, stop_event = svc.logger, svc.tg, svc.stop_event
     own = dispatcher is None
     disp = dispatcher or ChatDispatcher(lambda upd: handle_update_safely(svc, upd))
     offset: int | None = None
     poll_timeout = int(svc.cfg["telegram"]["poll_timeout"])
+    started_at = time.time()
+    backlog = True
+    notified: set[int] = set()
 
     while not stop_event.is_set():
         svc.liveness.beat()
         try:
-            updates = tg.get_updates(offset=offset, timeout=poll_timeout)
+            updates = tg.get_updates(offset=offset, timeout=0 if backlog else poll_timeout)
         except TelegramAPIError as exc:
             if exc.error_code == 409:
                 logger.error("Conflict (409): Another qbot instance is already running.")
@@ -414,8 +507,13 @@ def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None) -> Non
             stop_event.set()
             break
 
+        if backlog and not updates:
+            backlog = False
         for update in updates:
             offset = int(update["update_id"]) + 1
+            if is_stale_update(update, started_at, backlog):
+                answer_stale_update(svc, update, notified)
+                continue
             disp.submit(update_chat_key(update), update)
     if own:
         disp.shutdown(timeout=10.0)
@@ -429,6 +527,7 @@ def shutdown(svc: Services) -> None:
     svc.scheduler.join(timeout=5.0)
     if svc.heartbeat is not None:
         svc.heartbeat.join(timeout=2.0)
+    svc.state.flush()
     svc.logger.info("qbot stopped cleanly.")
 
 
@@ -450,17 +549,36 @@ def main() -> int:
     )
     for warning in warnings:
         logger.warning(warning)
+    tz_setting = str(cfg["bot"].get("timezone") or "")
+    if tz_setting and not clock.apply(tz_setting):
+        logger.warning("Time zone %r cannot be used here; using the system time zone.", tz_setting)
 
     stop_event = threading.Event()
     _install_signal_handlers(stop_event, logger)
+    crash.install_excepthooks(BASE_DIR, logger)
+    previous = crash.previous_exit(BASE_DIR)
+    crash.mark_running(BASE_DIR)
 
     svc = build_services(cfg, config_path, logger, stop_event, secrets, log_file)
     if svc is None:
-        return 0 if stop_event.is_set() else 1
+        if stop_event.is_set():
+            crash.mark_stopped(BASE_DIR)
+            return 0
+        return 1
+    svc.previous_exit = previous
+    if any(w.startswith(CONFIG_RESTORED_WARNING) for w in warnings):
+        svc.restored_files.append(config_path.name)
+    svc.redact = _redactor(secrets)
     announce_startup(svc)
     poll_updates(svc)
     shutdown(svc)
+    crash.mark_stopped(BASE_DIR)
     return 0
+
+
+def _redactor(secrets: list[str]) -> Any:
+    """The log formatter's masking (bot token and passwords), for text sent to Telegram."""
+    return RedactingFormatter("%(message)s", "%H:%M", secrets).redact
 
 
 if __name__ == "__main__":

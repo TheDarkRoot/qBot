@@ -69,7 +69,7 @@ def _router():
     r._cfg.update(json.loads(cfg_path.read_text()))
     r._auth = AuthManager([7], [8])
     r._qbt = FakeQbt()
-    r._run_bg = lambda fn, *a: fn(*a)
+    r._run_bg = lambda fn, *a, **k: fn(*a)
     r._find_by_short_hash = lambda sh: dict(TORRENT)
     r._default_save_path = "/mnt/d"
     r._secrets = []

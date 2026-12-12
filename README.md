@@ -1,9 +1,9 @@
 <p align="center"><a href="https://github.com/TheDarkRoot"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.28.0</b></h2>
+<h2 align="center"><b>qBot v2.29.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
-  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue" alt="python">
+  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue" alt="python">
   <img src="https://img.shields.io/badge/dependencies-0-brightgreen" alt="zero dependencies">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/TheDarkRoot/qBot" alt="license"></a>
 </p>
@@ -21,8 +21,8 @@
 # Description
 
 - Lightweight, zero-dependency Telegram control bot for **qBittorrent** (WebUI API v2) and **Entware**, built for 24/7 operation on memory-constrained devices such as **Keenetic (Entware)**, **OpenWrt** and **Raspberry Pi**, as well as standard **Linux / Windows** hosts.
-- Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **13 languages** (**915 synchronized keys per language**).
-- Beyond torrents it can **wake, shut down, sleep and restart your Windows PCs** (also on a schedule), open a **PIN-protected shell on the router**, guard and forecast your disk, watch your internet connection and send you **weekly encrypted backups**. It also reports to an external **heartbeat monitor** and updates itself safely from GitHub, with automatic rollback.
+- Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **17 languages** (**1,007 synchronized keys per language**).
+- Beyond torrents it can **wake, shut down, sleep and restart your Windows PCs** (also on a schedule), open a **PIN-protected shell on the router**, guard and forecast your disk, watch your internet connection, **send you finished files**, **watch for new releases** of your saved searches, tell **Jellyfin / Emby / Plex** to rescan and send you **weekly encrypted backups**. It also reports to an external **heartbeat monitor**, survives power cuts and crashes, and updates itself safely from GitHub, with automatic rollback.
 - Developer of this software: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Official social media accounts: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
 
@@ -31,18 +31,21 @@
 # Features
 
 - [x] Runs on **Entware (Keenetic / MIPS / ARM)**, **OpenWrt**, **Linux (systemd)** and **Windows**; works with **qBittorrent v4.x and v5.x** (the WebAPI version is detected automatically).
-- [x] **13 built-in languages** in native script, detected during setup and switchable live with `/lang`. **Everyone picks their own language**, and messages, notifications, numbers, units and the Telegram `/` menu follow it:
-  `🇹🇷 Türkçe` &bull; `🇬🇧 English` &bull; `🇩🇪 Deutsch` &bull; `🇫🇷 Français` &bull; `🇮🇹 Italiano` &bull; `🇪🇸 Español` &bull; `🇵🇹 Português` &bull; `🇮🇩 Bahasa Indonesia` &bull; `🇷🇺 Русский` &bull; `🇺🇦 Українська` &bull; `🇮🇷 فارسی` &bull; `🇸🇦 العربية` &bull; `🇨🇳 简体中文`
-- [x] **Three roles:** admins (everything), **operators** (full torrent control, no settings or system access) and read-only users.
+- [x] **17 built-in languages** in native script, detected during setup and switchable live with `/lang`. **Everyone picks their own language**, and messages, notifications, numbers, units and the Telegram `/` menu follow it:
+  `🇹🇷 Türkçe` &bull; `🇬🇧 English` &bull; `🇩🇪 Deutsch` &bull; `🇫🇷 Français` &bull; `🇮🇹 Italiano` &bull; `🇪🇸 Español` &bull; `🇵🇹 Português` &bull; `🇮🇩 Bahasa Indonesia` &bull; `🇷🇺 Русский` &bull; `🇺🇦 Українська` &bull; `🇮🇷 فارسی` &bull; `🇸🇦 العربية` &bull; `🇨🇳 简体中文` &bull; `🇯🇵 日本語` &bull; `🇰🇷 한국어` &bull; `🇵🇱 Polski` &bull; `🇻🇳 Tiếng Việt`
+- [x] **Three roles:** admins (everything), **operators** (full torrent control, no settings or system access) and read-only users (who may add torrents unless you switch that off). Whoever adds a torrent through the bot is told when it finishes.
+- [x] **Your time zone** for every schedule and time the bot shows, even when the router's clock runs on UTC.
 
 ### 📥 Torrents
 
 | Feature | What it does |
 |---|---|
-| **Live dashboard** (`/menu`) | qBittorrent connection, speeds, torrent counts, disk space, computers and terminal status, qBot/Entware updates, plus only the protections that are on. |
+| **Live dashboard** (`/menu`) | qBittorrent connection, speeds with a **24-hour speed chart**, torrent counts, disk space, computers and terminal status, qBot/Entware updates, plus only the protections that are on. |
 | **Torrents hub** | Every torrent in your chosen sort order, with filters (all / downloading / seeding / done / paused / error), batch actions, search, categories and RSS. |
 | **Add wizard** | Magnet links and `.torrent` files: category, sequential download, start paused, file & folder picker, "video only" / "skip sample & NFO" filters, free-space check, duplicate warning. |
-| **Deep management** | Per-torrent seed-target auto-pause, move, rename, category & tags, queue priority, public tracker injection, live peers with 1-tap IP ban, 🧲 magnet copy, 📦 `.torrent` export. |
+| **Deep management** | Per-torrent seed-target auto-pause, move, rename, category & tags, queue priority, public tracker injection, live peers with 1-tap IP ban, 📋 one-tap magnet copy, 📦 `.torrent` export. |
+| **📤 Send files** | Finished files of up to 50 MB (subtitles, e-books, small videos) are sent straight to your chat, streamed from disk. |
+| **👁 Watchlist** | Up to ten saved searches checked every 1–24 hours. New results arrive with an ➕ **Add** button; an optional minimum number of seeders filters out fakes. |
 | **Search** (`/search`) | qBittorrent plugins + APIBay + Torrents-CSV + YTS + Nyaa + Knaben in parallel, de-duplicated by info hash and sorted by seeders. |
 | **Category rules** | Move a torrent to a folder when it completes. When it reaches the seeding target, the bot can offer to delete it (with or without its files). Nothing is deleted without your tap. |
 | **Speed** | Global limits, turtle mode and a day/night scheduler. Changes apply immediately. |
@@ -56,6 +59,8 @@
 | **Watchdog & OOM Guardian** | Alerts you (and optionally restarts qBittorrent) when it stops responding or uses too much RAM / swap. |
 | **Smart rules** | Seed ratio and stalled-torrent rules: notify or pause. |
 | **Heartbeat** | Pings healthchecks.io / Uptime Kuma while everything is healthy, so a power cut or a hung router alerts you from outside. |
+| **🎬 Media server** | When torrents finish, Jellyfin, Emby or Plex is asked to rescan its libraries (once for torrents finishing close together). |
+| **🧰 Router profile** | qBittorrent connection, queue and cache limits sized for the router's RAM (low / medium / high), applied in one tap and undoable. |
 | **Weekly encrypted backup** | A full, password-encrypted backup lands in your chat every week. Only a derived key is kept on the router, never the password itself. |
 | **Reports** | Daily/weekly digest, quiet hours (critical alerts still ring), a daily "new qBot version" alert, scheduled `opkg` check, monthly S.M.A.R.T. test, WAN IP watcher. |
 | **Network** | WAN traffic meter (`/traffic`) with 32-bit wrap and PPPoE-reset handling, and an internet outage monitor (`/outages`) with history. |
@@ -73,10 +78,11 @@
 
 | Feature | What it does |
 |---|---|
-| **Signed updates** (`/update`) | Release tags are Ed25519-signed and verified against the key trusted by the **installed** version. The update runs a pre-flight test and rolls back automatically if the new version fails; downgrades are blocked. |
-| **PIN & audit log** | A PIN guards critical actions, with lockout after repeated wrong entries. The audit log (`/audit`) records them. Private chats only by default. |
+| **Signed updates** (`/update`) | Release tags are Ed25519-signed and verified against the key trusted by the **installed** version. The update runs a pre-flight test and rolls back automatically if the new version fails; downgrades are blocked. A **beta channel** offers test releases. |
+| **PIN & audit log** | A 6–12 digit PIN guards critical actions. Five wrong entries lock the user out for 15 minutes, doubling each time (kept across restarts), and the other admins are told. The audit log (`/audit`) records every critical action. Private chats only by default. |
+| **Survives power cuts and crashes** | On Entware a supervisor restarts qBot after a crash and the next start tells you why (with the last log lines) or that the router rebooted. `config.json` and `state.json` are written atomically and keep a `.bak` copy that is used automatically if a power cut damages them. If qBittorrent rejects the password or is down, qBot still starts so you can fix it from Telegram. Buttons pressed and commands sent while it was offline are not replayed. |
 | **Responsive** | Chats are handled in parallel (in order within each chat), so a slow action never blocks the others. Buttons answer at once, and the notifier reads qBittorrent's incremental `sync/maindata`. |
-| **Quality gate** | 280 automated tests on Python 3.11 / 3.12 / 3.13. A crawler sends every command in all 13 languages, presses 1,300+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
+| **Quality gate** | 330 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,300+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
 
 # Commands
 
@@ -122,7 +128,7 @@ Most features are reachable from the buttons of `/menu`; the commands below are 
 /profiles     — Multi-server qBittorrent profiles                           [/servers]
 /pins         — Pin up to 6 shortcuts to the main menu
 /settings     — In-bot configuration hub                                    [/ayarlar]
-/lang         — Choose your own language (13 languages)                     [/language]
+/lang         — Choose your own language (17 languages)                     [/language]
 /audit        — Audit log of critical actions                               [/denetim]
 /update       — Check GitHub, update safely or roll back
 ```
@@ -130,7 +136,7 @@ Read-only users get the viewing commands. **Operators** additionally get `/searc
 
 # Requirements
 
-- **Python 3.11+** (tested on 3.11, 3.12 and 3.13). On Entware the installer installs `python3-light` and the few stdlib modules it needs.
+- **Python 3.11+** (tested on 3.11, 3.12, 3.13 and 3.14). On Entware the installer installs `python3-light` and the few stdlib modules it needs.
 - A running **qBittorrent** (v4.x or v5.x) with **WebUI enabled**.
 - A Telegram **bot token** from [@BotFather](https://t.me/BotFather).
 - Optional: `git` (installed automatically on Entware/OpenWrt) for one-click `/update`; `openssh-client` for My Computer power control; `smartmontools` for S.M.A.R.T. data.
@@ -169,15 +175,16 @@ On systemd hosts a ready unit file is included: copy `deploy/qbot.service` to `/
 /opt/etc/init.d/S99qbot restart
 /opt/etc/init.d/S99qbot status
 ```
-The service log is written to `/tmp/qbot.log`.
+The service log is written to `/tmp/qbot.log` (kept under 512 KB). `S99qbot` supervises the bot: after a crash it is started again (10 s, 20 s, … later) and stops trying only after six quick failures in a row. A clean stop is never restarted.
 
 # First Steps
 
 1. Send `/menu` to your bot and check the dashboard: qBittorrent should show **🟢 Connected**.
-2. **Set a PIN:** Settings → Security & Access → PIN. It protects critical actions (updates, backups, services, deletions, credentials, operator changes, My Computer power actions) and the Terminal.
-3. Review **Settings → Automations** and turn on what you need; everything new is OFF by default. Recommended: **Heartbeat** and the **Weekly Encrypted Backup** (Settings → Backup & Interface → Backup & Restore).
-4. Give family or friends access: Settings → Security & Access → Users. Add their Telegram ID, then use ⬆️ to make them an **operator** if they should control torrents.
-5. Optionally pin your favorite panels to the main menu: Settings → Backup & Interface → Menu Shortcuts (or `/pins`).
+2. **Set your time zone:** Settings → Backup & Interface → Time Zone. Many routers run on UTC; the dashboard reminds you while the clock is on UTC and no zone is set.
+3. **Set a PIN** (6–12 digits): Settings → Security & Access → PIN. It protects critical actions (updates, backups, services, deletions, credentials, operator changes, My Computer power actions) and the Terminal.
+4. Review **Settings → Automations** and turn on what you need; everything new is OFF by default. Recommended: **Heartbeat** and the **Weekly Encrypted Backup** (Settings → Backup & Interface → Backup & Restore).
+5. Give family or friends access: Settings → Security & Access → Users. Add their Telegram ID, then use ⬆️ to make them an **operator** if they should control torrents.
+6. Optionally pin your favorite panels to the main menu: Settings → Backup & Interface → Menu Shortcuts (or `/pins`).
 
 # Updating & Rollback
 
@@ -186,6 +193,7 @@ The service log is written to `/tmp/qbot.log`.
 - **From the router shell:** run the installation command again; your settings are kept.
 - The dashboard shows whether qBot and Entware are up to date; press **🔄 Refresh** to check immediately.
 - **New version alert:** Settings → Automations → Auto Tasks (`/autotasks`) → **qBot Update** checks GitHub once a day and sends one notification per new release.
+- **Beta channel:** in the Update panel, **Channel: Beta** also offers test releases (`vX.Y.Z-beta.N`, signed like every release). Switch back to **Stable** at any time; you then stay on the beta until the next stable release is newer.
 - What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 # Optional Features
@@ -198,8 +206,10 @@ The service log is written to `/tmp/qbot.log`.
 3. **SSH Key & Script**: download the `qbot_windows_setup.ps1` file the bot sends and run it once in **Terminal (Admin)**. The script:
    - installs the OpenSSH Server;
    - adds a firewall rule limited to the local network;
-   - authorizes the bot's key;
+   - authorizes the bot's key **restricted** to qBot's four power commands and to the router's address (`restrict,from=…,command=…`), so even a copied key can do nothing else;
    - turns off Fast Startup and enables Wake-on-Magic-Packet.
+
+   PCs set up with qBot 2.28 or older: download the script again and run it once more to restrict the key.
 
    Enter the user name it prints in green under **SSH User**, then run **Connection Test**.
 4. In the BIOS/UEFI enable *Power On By PCI-E* / *Resume By PCI-E* / *Wake on LAN* and **disable ErP / EuP / Deep Sleep**. In Device Manager, open the network adapter and enable *Wake on Magic Packet* and *Shutdown Wake-On-LAN*. On Realtek cards, turning off *Energy-Efficient / Green Ethernet* also helps.
@@ -207,7 +217,7 @@ The service log is written to `/tmp/qbot.log`.
 6. **More computers:** ➕ *Add Computer* (up to six in total; all use the same key, so run the script on each). Switch between them with the buttons at the top.
 7. **Schedules:** 🗓 *Schedules* → *Add for …*. Pick wake / shut down / sleep, then every day / weekdays / weekends, then a time. Each schedule runs at most once a day, and you get a short report.
 
-Only four fixed commands can ever be sent to a PC (shutdown, restart, sleep, `whoami`); text from Telegram is never passed to the shell.
+Only four fixed commands can ever be sent to a PC (shutdown, restart, sleep, `whoami`); text from Telegram is never passed to the shell. On the PC, `C:\ProgramData\qBot\qbot-power.ps1` refuses anything else.
 </details>
 
 <details>
@@ -247,16 +257,37 @@ Settings → Automations → **Category Rules** → *Add a Rule* and pick a qBit
 </details>
 
 <details>
+<summary><b>👁 Watchlist — be told about new releases</b></summary>
+
+Settings → Automations → **Watchlist** → *Add a Search*. Send a search term, optionally with a minimum number of seeders after `|` (for example `ubuntu 24.04 | 20`). The first check only notes what already exists; after that every new result is sent to the admins with an ➕ button that opens the normal add dialog. The interval is 1, 3, 6, 12 or 24 hours, and the same engines as `/search` are used.
+</details>
+
+<details>
+<summary><b>🎬 Media server — Jellyfin, Emby or Plex rescan</b></summary>
+
+Settings → Automations → **Media Server**: pick the server type, set its address as the router reaches it (for example `http://192.168.1.20:8096`) and the token (Jellyfin/Emby: Dashboard → API Keys; Plex: your `X-Plex-Token`). The token message is deleted, never shown again and masked in logs. *Rescan Now* tests it.
+</details>
+
+<details>
+<summary><b>🧰 Router profile — qBittorrent limits for small routers</b></summary>
+
+Settings → Downloads & Speed → **Router Profile** shows the router's RAM, a recommended profile (⭐) and exactly which qBittorrent settings would change. *Apply* sends only the values that differ; *Undo the Last Change* restores the previous ones.
+</details>
+
+<details>
 <summary><b>👥 Roles — admins, operators and read-only users</b></summary>
 
 | | Admin | Operator | Read-only user |
 |---|:-:|:-:|:-:|
 | Dashboard, torrent lists, details, files, trackers, magnet / .torrent export | ✅ | ✅ | ✅ |
-| Add torrents (links, files, add wizard) | ✅ | ✅ | ✅ |
+| Add torrents (links, files, add wizard) | ✅ | ✅ | ✅ ¹ |
+| Send finished files to the chat | ✅ | ✅ | — |
 | Pause / resume / delete, priorities, limits, management, batch & global actions, search, speed | ✅ | ✅ | — |
 | Settings, automations, system pages, terminal, computers, backups, updates, users | ✅ | — | — |
 
 Admins are listed in `config.json` (`telegram.admin_ids`). Operators and users are managed in Settings → Security & Access → Users.
+
+¹ Unless *Users may add torrents* is switched off in the same panel. *Tell people when their torrents finish* (on by default) notifies whoever added a torrent through the bot.
 </details>
 
 # Troubleshooting
@@ -272,9 +303,23 @@ Admins are listed in `config.json` (`telegram.admin_ids`). Operators and users a
 <details>
 <summary><b>qBittorrent: "Forbidden" / 403 or "connection refused"</b></summary>
 
-- **403 Forbidden** right after a wrong password usually means qBittorrent **banned the bot's IP** after too many failed logins. Restart qBittorrent (or wait for the ban to expire), fix the password in Settings → Security & Access → Security & Connection → Change Password (checked with a live login), and consider raising *Ban client after consecutive failures* in qBittorrent's WebUI options.
+- **403 Forbidden** right after a wrong password usually means qBittorrent **banned the bot's IP** after too many failed logins. qBot does not prolong the ban: after a rejected password it stops logging in for an hour, after a ban for five minutes, and tells the admins at start-up with a **Try Again** button. Restart qBittorrent (or wait for the ban to expire), fix the password in Settings → Security & Access → Security & Connection → Change Password (checked with a live login), and consider raising *Ban client after consecutive failures* in qBittorrent's WebUI options.
 - On the router itself you can enable *Bypass authentication for clients on localhost* in qBittorrent's WebUI options.
 - *Connection refused* means the WebUI is off or on another port: check `WebUI\Port` in `qBittorrent.conf` and the URL in the same settings page.
+</details>
+
+<details>
+<summary><b>"qBot stopped unexpectedly and was started again"</b></summary>
+
+- The supervisor restarted the bot after a crash. The message includes the last log lines; the full traceback is in `logs/crash.log` in the qBot folder, and the service log in `/tmp/qbot.log`.
+- "No error was recorded" usually means the system stopped qBot when memory ran out: check the OOM Guardian and consider a lower **Router Profile**.
+- After six quick failures in a row the supervisor gives up (`S99qbot status` says so); fix the cause, then `/opt/etc/init.d/S99qbot restart`.
+</details>
+
+<details>
+<summary><b>Times and schedules are off by a few hours</b></summary>
+
+The router's clock probably runs on UTC. Set your zone in Settings → Backup & Interface → **Time Zone** (or `bot.timezone` in `config.json`, e.g. `Europe/Istanbul` or `+03:00`). Quiet hours, digests, backups, speed and computer schedules follow it. On Windows qBot uses the Windows time zone.
 </details>
 
 <details>
@@ -301,9 +346,11 @@ The backup was made on a device with more free RAM (stronger scrypt setting) tha
 
 # Security
 
-- `config.json` (bot token, qBittorrent password, PIN hash, backup key, heartbeat URL) and `state.json` are created with `chmod 600` and are **never** committed; keep them private.
+- `config.json` (bot token, qBittorrent password, PIN hash, backup key, heartbeat URL, media server token) and `state.json` are created with `chmod 600` (their temporary files too) and are **never** committed; keep them private.
 - Access is limited to the Telegram IDs in `admin_ids` (full access), `operator_ids` (torrent control) and `user_ids` (read-only). Everyone else is refused and logged. Group chats are ignored unless `telegram.allow_groups` is enabled.
-- Messages that contain passwords, PINs, backup passwords or the heartbeat URL are deleted right after they are read. Tokens and passwords are masked in logs.
+- Messages that contain passwords, PINs, backup passwords, the heartbeat URL or the media server token are deleted right after they are read. Tokens and passwords are masked in logs and in crash reports.
+- PINs have 6–12 digits. Five wrong entries lock the user out for 15 minutes, doubling with each further lock-out up to 24 hours; the lock-out survives restarts and the other admins are told.
+- The SSH key qBot uses for your PCs is restricted on the PC to four power commands and to the router's address.
 - Watchdog / OOM restart commands are allow-listed; custom commands are possible only by editing `config.json` on the device.
 - Safe Full Backups contain no secrets. Encrypted backups use format v2:
   - **scrypt** (N=2¹⁷, r=8, p=1 — 128 MiB — sized down to the free RAM along the OWASP parameter sets) or PBKDF2-HMAC-SHA512 (600,000 iterations);
@@ -326,7 +373,7 @@ This stops the bot, removes the service, restores any qBittorrent init script pa
 ```sh
 python3 -m unittest discover -s tests -t . -v
 ```
-GitHub Actions runs the tests on Python 3.11 / 3.12 / 3.13 for every push, pull request and tag. The same run produces a coverage report and runs **ruff** (bug, security and complexity rules) and **mypy** (type checking). A release is published only when all of them pass. [CONTRIBUTING.md](CONTRIBUTING.md) describes the project layout, the design rules and how to run the checks locally.
+GitHub Actions runs the tests on Python 3.11 / 3.12 / 3.13 / 3.14 for every push, pull request and tag. The same run produces a coverage report and runs **ruff** (bug, security and complexity rules) and **mypy** (type checking). A release is published only when all of them pass. [CONTRIBUTING.md](CONTRIBUTING.md) describes the project layout, the design rules and how to run the checks locally.
 
 ```
 main.py            entry point          setup.py      autonomous setup wizard     install.sh   one-command installer
@@ -335,7 +382,7 @@ handlers/          router (router.py), routing table (routing.py), command regis
 core/              config & settings store, security, backup crypto, automations, notifier, dispatcher, heartbeat, i18n …
 monitor/           system info, network, Entware operations, backups, health watcher
 api/, telegram/    stdlib HTTP clients for qBittorrent WebUI API v2 and the Telegram Bot API
-locales/           13 language files      deploy/   S99qbot, systemd unit, safe updater      tests/   automated tests
+locales/           17 language files      deploy/   S99qbot, systemd unit, safe updater      tests/   automated tests
 ```
 
 # License

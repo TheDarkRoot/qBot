@@ -70,7 +70,7 @@ class CommandRegistryTests(unittest.TestCase):
         plan = C.plan_menu_registration(tr, LANGS, [7], {7: "de", 8: "fr", 9: "es"})
         scopes = [opts for opts, _cmds in plan]
         self.assertEqual(scopes[0], {})
-        self.assertEqual(sum(1 for s in scopes if "language_code" in s), 13)
+        self.assertEqual(sum(1 for s in scopes if "language_code" in s), 17)
         admin = next(cmds for opts, cmds in plan if opts.get("scope", {}).get("chat_id") == 7)
         user = next(cmds for opts, cmds in plan if opts.get("scope", {}).get("chat_id") == 8)
         self.assertIn("settings", {c["command"] for c in admin})
