@@ -121,7 +121,7 @@ class TorrentSyncTests(unittest.TestCase):
         qbt = mock.Mock()
         qbt.sync_maindata.side_effect = lambda rid: (rids.append(rid), answers.pop(0))[1]
         sync = TorrentSync(qbt)
-        self.assertTrue(sync.incremental)
+        self.assertTrue(sync._incremental)
         first = {t["hash"]: t for t in sync.torrents()}
         self.assertEqual(first["a"]["progress"], 0.5)
         second = {t["hash"]: t for t in sync.torrents()}
@@ -138,7 +138,7 @@ class TorrentSyncTests(unittest.TestCase):
         class Plain:
             def get_torrents(self): return [{"hash": "x"}]
 
-        self.assertFalse(TorrentSync(Plain()).incremental)
+        self.assertFalse(TorrentSync(Plain())._incremental)
         self.assertEqual(TorrentSync(Plain()).torrents(), [{"hash": "x"}])
         qbt = mock.Mock()
         qbt.get_torrents.return_value = [{"hash": "y"}]
@@ -330,7 +330,7 @@ class HeartbeatTests(unittest.TestCase):
         self.assertTrue(hb.tick())
         state["ok"] = False
         self.assertFalse(hb.tick())
-        hb2, calls2 = self._hb(healthy=lambda: 1 / 0)
+        hb2, _calls2 = self._hb(healthy=lambda: 1 / 0)
         self.assertFalse(hb2.tick(), "a crashing health probe counts as unhealthy")
         hb.update_config(enabled=False)
         state["ok"] = True
@@ -542,7 +542,7 @@ class CategoryRuleTests(unittest.TestCase):
     def test_rules_off_or_other_category_do_nothing(self) -> None:
         base = {"hash": "b" * 40, "name": "X", "category": "tv", "save_path": "/dl", "size": 100, "added_on": 1}
         torrents = [dict(base, state="downloading", progress=0.5, amount_left=50, seeding_time=0)]
-        n, tg, qbt = self._notifier(torrents, [{"category": "movies", "move_to": "/m"}])
+        n, _tg, qbt = self._notifier(torrents, [{"category": "movies", "move_to": "/m"}])
         n._poll_once()
         torrents[0] = dict(base, state="uploading", progress=1.0, amount_left=0, seeding_time=0)
         n._poll_once()
@@ -597,7 +597,7 @@ class ComputersAndSchedulesTests(unittest.TestCase):
         return r, cfg, consume
 
     def test_add_select_edit_remove(self) -> None:
-        r, cfg, consume = self._router()
+        r, cfg, _consume = self._router()
         with mock.patch("core.computer.ComputerManager.is_online", return_value=False):
             press(r, "pc:new")
             self.assertEqual(r._pc_sel(), 1)
@@ -632,7 +632,7 @@ class ComputersAndSchedulesTests(unittest.TestCase):
 
         from handlers.router_parts.computer import clean_schedules, schedule_matches_day
 
-        r, cfg, consume = self._router()
+        r, cfg, _consume = self._router()
         press(r, "pc:sch")
         press(r, "pc:sa")
         press(r, "pc:sb:wake")
@@ -656,7 +656,7 @@ class ComputersAndSchedulesTests(unittest.TestCase):
         self.assertEqual(json.loads(cfg.read_text())["computers"]["schedules"], [])
 
     def test_wake_command(self) -> None:
-        r, cfg, consume = self._router()
+        r, _cfg, _consume = self._router()
         r._settings.save({("computers", "extra"): [{"name": "Office PC", "mac": "AA:BB:CC:DD:EE:02", "ip": ""}]})
         with mock.patch("core.computer.ComputerManager.wake", return_value=1) as wake:
             r._dispatch_command(100, 7, __import__("core.auth", fromlist=["Role"]).Role.ADMIN, "/wake", "office")

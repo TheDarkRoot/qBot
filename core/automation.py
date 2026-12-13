@@ -4,13 +4,14 @@ import logging
 import math
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core import notify_buttons as nb
+from core import push
 from core.automation_parts.backup import AutoBackupMixin
 from core.automation_parts.digest import DigestMixin
 from core.automation_parts.disk import DiskMixin
@@ -29,6 +30,9 @@ from core.wan_monitor import WanMonitor
 from telegram.client import TelegramClient, TelegramError
 
 __all__ = ["AutomationService", "_fmt_elapsed", "fetch_public_trackers", "read_live_memory_stats"]
+
+_CAP_TURTLE_KEY = "traffic_cap_turtle"   # the period in which qBot switched turtle mode on (v2.31)
+
 
 class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMixin, AutoTasksMixin, WatchlistMixin):
     """Single lightweight background thread for OOM Guardian, Digest, Quiet Hours, Auto opkg/SMART & WAN IP."""
@@ -70,6 +74,7 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
         self._state = state
         self._lock = threading.RLock()
         self._logger = logging.getLogger("qbot.automation")
+        self._periodic: list[list[Any]] = []   # [callable, every_sec, next_due] (v2.31: router jobs)
 
         oc = oom_cfg or {}
         self._oom: dict[str, Any] = {
@@ -144,7 +149,9 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
         self.forecaster = DiskForecaster(state)
 
         self.traffic = TrafficMeter(state, qbt, enabled=bool((traffic_cfg or {}).get("enabled", False)),
-                                    cap_gb=(traffic_cfg or {}).get("monthly_cap_gb", 0))
+                                    cap_gb=(traffic_cfg or {}).get("monthly_cap_gb", 0),
+                                    reset_day=(traffic_cfg or {}).get("cap_reset_day", 1))
+        self._cap_action = str((traffic_cfg or {}).get("cap_action") or "none")
         self.speed_history = SpeedHistory(state)
         self._update_channel = "stable"
         self._init_watchlist(watchlist_cfg, search_cfg)
@@ -311,6 +318,7 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
         critical: bool = False,
     ) -> None:
         silent = False if critical else self.is_quiet_now()
+        push.CHANNEL.mirror(text, critical)
         for cid in recipients(self):
             try:
                 self._tg.send_message(
@@ -325,20 +333,59 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
     def set_update_channel(self, channel: str) -> None:
         self._update_channel = "beta" if channel == "beta" else "stable"
 
+    def set_cap_action(self, action: str) -> None:
+        with self._lock:
+            self._cap_action = "turtle" if action == "turtle" else "none"
+
     def _check_traffic_cap_once(self) -> None:
-        """Monthly traffic limit: tell the admins at 80 % and at 100 % (once each per month)."""
+        """Traffic limit: tell the admins at 80 % and at 100 % (once each per period); at 100 % switch on
+        turtle mode when asked to, and off again when the next period starts (only if qBot did it)."""
         if not self.traffic.enabled:
             return
-        level = self.traffic.take_cap_alert()
         status = self.traffic.cap_status()
-        if level is not None and status is not None:
-            self._send_traffic_cap_alert(level, status)
+        self._release_cap_turtle(status)
+        level = self.traffic.take_cap_alert()
+        if level is None or status is None:
+            return
+        turtled = False
+        with self._lock:
+            action = self._cap_action
+        if level >= 100 and action == "turtle" and self._state is not None:
+            try:
+                if not self._qbt.get_speed_limits_mode():   # already on by hand: left alone, not reported
+                    self._qbt.toggle_speed_limits_mode()
+                    self._state.set(_CAP_TURTLE_KEY, status["period"], durable=True)
+                    turtled = True
+            except QBittorrentError as exc:
+                self._logger.warning("Could not switch on turtle mode at the traffic limit: %s", exc)
+        self._send_traffic_cap_alert(level, status, turtled)
+
+    def _release_cap_turtle(self, status: dict[str, Any] | None) -> None:
+        """A new period (or no limit any more): turn off the turtle mode qBot switched on."""
+        if self._state is None:
+            return
+        period = self._state.get(_CAP_TURTLE_KEY)
+        if not period or (status is not None and status["period"] == period):
+            return
+        self._state.delete(_CAP_TURTLE_KEY, durable=True)
+        try:
+            if self._qbt.get_speed_limits_mode():
+                self._qbt.toggle_speed_limits_mode()
+                self._send_cap_turtle_off()
+        except QBittorrentError as exc:
+            self._logger.warning("Could not switch off turtle mode for the new traffic period: %s", exc)
 
     @per_recipient_language
-    def _send_traffic_cap_alert(self, level: int, status: dict[str, Any]) -> None:
+    def _send_traffic_cap_alert(self, level: int, status: dict[str, Any], turtled: bool = False) -> None:
         text = self._tr.t("tf_cap_reached" if level >= 100 else "tf_cap_alert", pct=int(status["pct"]),
                           used=format_size(int(status["used"])), cap=format_size(int(status["cap"])), month=status["month"])
+        if turtled:
+            text += "\n\n" + self._tr.t("tf_cap_turtle_on")
         self._broadcast(text, reply_markup=nb.with_nav(self._tr, [nb.TRAFFIC]), critical=level >= 100)
+
+    @per_recipient_language
+    def _send_cap_turtle_off(self) -> None:
+        self._broadcast(self._tr.t("tf_cap_turtle_off"), reply_markup=nb.with_nav(self._tr, [nb.TRAFFIC]))
 
     def _sample_speed(self) -> None:
         """About once a minute: current speeds into the 24-hour history (dashboard mini chart)."""
@@ -348,6 +395,23 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
         self._last_speed_sample = now
         info = self._qbt.get_transfer_info()
         self.speed_history.add(float(info.get("dl_info_speed") or 0), float(info.get("up_info_speed") or 0))
+
+    def add_periodic(self, fn: Callable[[], Any], every_sec: float, first_after: float = 60.0) -> None:
+        """Run fn from this service's loop about every `every_sec` seconds (other parts' upkeep)."""
+        with self._lock:
+            self._periodic.append([fn, max(20.0, float(every_sec)), time.monotonic() + max(0.0, first_after)])
+
+    def _run_periodic(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            due = [job for job in self._periodic if now >= job[2]]
+            for job in due:
+                job[2] = now + job[1]
+        for fn, _every, _next in due:
+            try:
+                fn()
+            except Exception as exc:  # one job's failure must not skip the others
+                self._logger.exception("Periodic job %s failed: %s", getattr(fn, "__name__", "?"), exc)
 
     def _run(self) -> None:
         self._logger.info("Automation service started (OOM, Digest, Quiet Hours, Auto Tasks).")
@@ -366,6 +430,7 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
             self._check_wan_monitor_once,
             self._sample_speed,
             self._check_watchlist_once,
+            self._run_periodic,
         )
         while not self._stop_event.is_set():
             # Each step on its own: qBittorrent being down must not stop backups, reports or WAN checks.

@@ -8,6 +8,8 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from core import plural
+
 SUPPORTED_LANGUAGES: tuple[tuple[str, str, str], ...] = (
     ("tr", "🇹🇷", "Türkçe"),
     ("en", "🇬🇧", "English"),
@@ -58,6 +60,7 @@ class Translator:
         self._lock = threading.RLock()
         self._logger = logging.getLogger("qbot.i18n")
         self._cache: dict[str, dict[str, str]] = {}
+        self._plurals: dict[str, dict[str, dict[str, str]]] = {}   # language -> key -> category -> text
         self._fallback: dict[str, str] = self._load_file("en")
         self._cache["en"] = self._fallback
         self._language: str = "en"
@@ -77,6 +80,26 @@ class Translator:
         except (OSError, json.JSONDecodeError) as exc:
             self._logger.warning("Failed to load locale '%s': %s", path, exc)
         return {}
+
+    def _load_plural_file(self, code: str) -> dict[str, dict[str, str]]:
+        path = self._dir / "plural" / f"{code}.json"
+        if not path.exists():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            self._logger.warning("Failed to load plural forms '%s': %s", path, exc)
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {str(k): {str(c): str(t) for c, t in v.items()} for k, v in raw.items() if isinstance(v, dict)}
+
+    def _plurals_for(self, code: str) -> dict[str, dict[str, str]]:
+        with self._lock:
+            cached = self._plurals.get(code)
+            if cached is None:
+                cached = self._plurals[code] = self._load_plural_file(code)
+            return cached
 
     def _messages_for(self, code: str) -> dict[str, str]:
         with self._lock:
@@ -182,6 +205,8 @@ class Translator:
             unused = [code for code in self._cache if code not in wanted]
             for code in unused:
                 del self._cache[code]
+            for code in [c for c in self._plurals if c not in wanted]:
+                del self._plurals[code]
             return len(unused)
 
     @contextmanager
@@ -210,6 +235,12 @@ class Translator:
         template = messages.get(key)
         if template is None:
             template = self._fallback.get(key, key)
+        elif "count" in kwargs:
+            # a text with a number: the plural form of the language, when the language has one for it
+            lang = str(code) if code else self.default_language
+            forms = self._plurals_for(lang).get(key)
+            if forms:
+                template = forms.get(plural.category(lang, kwargs["count"]), template)
 
         if not kwargs:
             return template

@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from core import notify_buttons as nb
+from core import push
 from core.formatters import fmt_num, format_size, truncate
 from core.i18n import Translator
 from core.localize import per_recipient_language, recipients
@@ -106,6 +107,7 @@ class HealthWatcher:
 
     def _broadcast(self, text: str, items: Any = None) -> None:
         markup = nb.with_nav(self._tr, items or [nb.DISKS, nb.SYSINFO])
+        push.CHANNEL.mirror(text, True)   # disk, temperature and SMART alerts all count as important
         for chat_id in recipients(self):
             try:
                 self._tg.send_message(chat_id, text, reply_markup=markup)

@@ -212,6 +212,27 @@ def check_opkg_updates() -> dict[str, Any]:
     }
 
 
+def install_opkg_packages(packages: list[str]) -> dict[str, Any]:
+    """'opkg install <packages>' (after 'opkg update' when the first try fails). Names are checked
+    against a strict pattern, and they are passed as separate arguments (no shell)."""
+    names = [p for p in packages if re.fullmatch(r"[a-z0-9][a-z0-9+._-]*", str(p))]
+    if not names:
+        return {"ok": False, "error": "no valid package names"}
+    opkg_bin = _find_binary(_OPKG_CANDIDATES, "opkg")
+    if not opkg_bin:
+        return {"ok": False, "error": "opkg binary not found"}
+    try:
+        res = subprocess.run([opkg_bin, "install", *names], capture_output=True, text=True, timeout=300, check=False)
+        if res.returncode != 0:
+            subprocess.run([opkg_bin, "update"], capture_output=True, text=True, timeout=120, check=False)
+            res = subprocess.run([opkg_bin, "install", *names], capture_output=True, text=True, timeout=300, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "error": str(exc)[:200]}
+    if res.returncode != 0:
+        return {"ok": False, "error": (res.stderr or res.stdout or f"exit {res.returncode}").strip()[-240:]}
+    return {"ok": True, "error": ""}
+
+
 def run_opkg_upgrade(expected_packages: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """Run 'opkg upgrade' and report upgraded packages with old -> new versions."""
     opkg_bin = _find_binary(_OPKG_CANDIDATES, "opkg")

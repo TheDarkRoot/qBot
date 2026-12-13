@@ -23,7 +23,7 @@ from api.qbittorrent import QBittorrentError
 from monitor.network_info import _read_proc_net_dev, detect_default_route_interface
 
 _STATE_KEY = "traffic_stats"
-_CAP_ALERTS_KEY = "traffic_cap_alerts"   # {"month": "2026-12", "levels": [80, 100]}
+_CAP_ALERTS_KEY = "traffic_cap_alerts"   # {"month": period key ("2026-12" or "2026-12-15"), "levels": [80, 100]}
 CAP_LEVELS = (80, 100)
 MAX_CAP_GB = 100_000.0
 _WRAP_32 = 2 ** 32
@@ -48,6 +48,26 @@ def counter_delta(prev: int, cur: int, allow_wrap: bool) -> int:
     return cur
 
 
+def clamp_reset_day(value: Any) -> int:
+    """Day of the month the internet plan's allowance starts again (1–28; 1 = calendar month)."""
+    try:
+        day = int(value or 1)
+    except (TypeError, ValueError):
+        return 1
+    return min(28, max(1, day))
+
+
+def billing_period(today: date, reset_day: int) -> tuple[date, date]:
+    """First and last day of the plan period that contains `today`."""
+    if today.day >= reset_day:
+        start = today.replace(day=reset_day)
+    else:
+        prev = today.replace(day=1) - timedelta(days=1)
+        start = prev.replace(day=reset_day)
+    nxt = (start.replace(day=1) + timedelta(days=32)).replace(day=reset_day)
+    return start, nxt - timedelta(days=1)
+
+
 def clamp_cap(value: Any) -> float:
     try:
         gb = float(value or 0)
@@ -57,13 +77,14 @@ def clamp_cap(value: Any) -> float:
 
 
 class TrafficMeter:
-    def __init__(self, state: Any, qbt: Any, enabled: bool = False, cap_gb: Any = 0) -> None:
+    def __init__(self, state: Any, qbt: Any, enabled: bool = False, cap_gb: Any = 0, reset_day: Any = 1) -> None:
         self._state = state
         self._qbt = qbt
         self._lock = threading.RLock()
         self._logger = logging.getLogger("qbot.traffic")
         self._enabled = bool(enabled)
         self._cap_gb = clamp_cap(cap_gb)
+        self._reset_day = clamp_reset_day(reset_day)
         raw = state.get(_STATE_KEY) if state is not None else None
         self._data: dict[str, Any] = copy.deepcopy(raw) if isinstance(raw, dict) else {}
         self._data.setdefault("days", {})
@@ -100,23 +121,46 @@ class TrafficMeter:
         if self._state is not None:
             self._state.delete(_CAP_ALERTS_KEY)   # a new limit is warned about again
 
+    @property
+    def reset_day(self) -> int:
+        with self._lock:
+            return self._reset_day
+
+    def set_reset_day(self, day: Any) -> None:
+        with self._lock:
+            self._reset_day = clamp_reset_day(day)
+        if self._state is not None:
+            self._state.delete(_CAP_ALERTS_KEY)
+
     def cap_status(self, today: date | None = None) -> dict[str, Any] | None:
-        """This month's WAN traffic (download + upload) against the limit; None while no limit is set."""
+        """WAN traffic (download + upload) of the current plan period against the limit; None while no
+        limit is set. The period is the calendar month, or starts on the plan's reset day (v2.31)."""
         d = today or date.today()
         with self._lock:
             if self._cap_gb <= 0:
                 return None
-            vals = self._data["months"].get(d.strftime("%Y-%m")) or [0, 0, 0, 0]
             cap = int(self._cap_gb * 1024 ** 3)
-        used = int(vals[0]) + int(vals[1])
-        return {"used": used, "cap": cap, "pct": int(used * 100 // cap) if cap else 0, "month": d.strftime("%m.%Y")}
+            if self._reset_day == 1:
+                vals = self._data["months"].get(d.strftime("%Y-%m")) or [0, 0, 0, 0]
+                used = int(vals[0]) + int(vals[1])
+                period, label = d.strftime("%Y-%m"), d.strftime("%m.%Y")
+            else:
+                start, end = billing_period(d, self._reset_day)
+                used = 0
+                day = start
+                while day <= d:
+                    vals = self._data["days"].get(day.strftime("%Y-%m-%d")) or [0, 0, 0, 0]
+                    used += int(vals[0]) + int(vals[1])
+                    day += timedelta(days=1)
+                period, label = start.isoformat(), f"{start:%d.%m}–{end:%d.%m.%Y}"
+        return {"used": used, "cap": cap, "pct": int(used * 100 // cap) if cap else 0, "month": label, "period": period}
 
     def take_cap_alert(self, today: date | None = None) -> int | None:
-        """The highest limit level (80 or 100 %) crossed this month and not yet reported, marked as reported."""
+        """The highest limit level (80 or 100 %) crossed this period and not yet reported, marked as reported."""
         st = self.cap_status(today)
         if st is None or self._state is None:
             return None
-        month = (today or date.today()).strftime("%Y-%m")
+        month = st["period"]
         raw = self._state.get(_CAP_ALERTS_KEY)
         done = [int(x) for x in raw.get("levels") or []] if isinstance(raw, dict) and raw.get("month") == month else []
         crossed = [lvl for lvl in CAP_LEVELS if st["pct"] >= lvl]

@@ -125,15 +125,47 @@ def changelog_highlights(markdown: str, tag: str, max_items: int = 6, limit: int
     return items
 
 
-def fetch_whats_new(repo: str, tag: str, app_version: str, timeout: int = 8, max_items: int = 6) -> list[str]:
-    """Highlights of `tag` from its own CHANGELOG.md on GitHub; an empty list when it cannot be read."""
-    if not is_release_tag(tag, allow_pre=True) or not re.fullmatch(r"[\w.-]+/[\w.-]+", str(repo or "")):
+def changelog_highlights_since(markdown: str, current: str, latest: str, max_items: int = 8,
+                               per_version: int = 4) -> list[tuple[str, list[str]]]:
+    """Highlights of every release after `current` up to `latest`, newest first: [(version, items)].
+    One version gets up to max_items bullets; several share them (at most per_version each)."""
+    lo, hi = version_key(current), version_key(latest)
+    versions: list[str] = []
+    for raw in markdown.splitlines():
+        m = re.match(r"##\s+\[?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\]?(\s|$)", raw.strip())
+        if m and lo < version_key(m.group(1)) <= hi and m.group(1) not in versions:
+            versions.append(m.group(1))
+    if not versions:
         return []
+    each = max_items if len(versions) == 1 else per_version
+    out: list[tuple[str, list[str]]] = []
+    left = max_items
+    for ver in versions:
+        if left <= 0:
+            break
+        items = changelog_highlights(markdown, ver, max_items=min(each, left))
+        if items:
+            out.append((ver, items))
+            left -= len(items)
+    return out
+
+
+def fetch_changelog(repo: str, tag: str, app_version: str, timeout: int = 8) -> str | None:
+    """CHANGELOG.md of `tag` from GitHub (None when it cannot be read)."""
+    if not is_release_tag(tag, allow_pre=True) or not re.fullmatch(r"[\w.-]+/[\w.-]+", str(repo or "")):
+        return None
     url = f"https://raw.githubusercontent.com/{repo}/{tag}/CHANGELOG.md"
     req = urllib.request.Request(url=url, headers={"User-Agent": f"qbot/{app_version}"})
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as resp:
             raw = resp.read(MAX_CHANGELOG_BYTES)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return []
-    return changelog_highlights(raw.decode("utf-8", errors="replace"), tag, max_items=max_items)
+        return None
+    return raw.decode("utf-8", errors="replace")
+
+
+def fetch_whats_new(repo: str, tag: str, app_version: str, timeout: int = 8,
+                    max_items: int = 8) -> list[tuple[str, list[str]]]:
+    """What changed between the running version and `tag` ([] when the changelog cannot be read)."""
+    text = fetch_changelog(repo, tag, app_version, timeout)
+    return changelog_highlights_since(text, app_version, tag, max_items=max_items) if text else []

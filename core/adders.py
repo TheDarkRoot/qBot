@@ -1,9 +1,10 @@
 """Who added which torrent through the bot: finish notices, "My torrents" and per-user limits.
 
 Kept in state.json under "torrent_adders":
-    {info hash (lower-case hex): {"uid": int, "at": epoch, "notified": bool}}
-An entry stays while the torrent exists in qBittorrent (prune() drops the others), so a user can
-still see "their" torrents after the finish notice was sent.
+    {info hash (lower-case hex): {"uid": int, "at": epoch, "notified": bool, "gone_at": epoch}}
+An entry stays while the torrent exists in qBittorrent, so a user can still see "their" torrents after
+the finish notice was sent. prune() forgets a torrent only after it has been missing for a day
+("gone_at"), so a list that is incomplete while qBittorrent starts up loses nothing.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ STATE_KEY = "torrent_adders"
 COUNTS_KEY = "add_counts"
 MAX_ENTRIES = 2000
 PRUNE_GRACE_SEC = 24 * 3600.0     # a just-added torrent may not be listed by qBittorrent yet
+GONE_GRACE_SEC = 24 * 3600.0      # forget a torrent only after it has been missing this long
 DAILY_LIMITS = (0, 3, 5, 10, 20)  # Settings → Users cycles through these (0 = no limit)
 
 _BTIH_RE = re.compile(r"xt=urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})(?=$|&)")
@@ -103,18 +105,47 @@ def take_notice(state: Any, info_hash: str) -> int | None:
 
 
 def prune(state: Any, present: Iterable[str], now: float | None = None) -> int:
-    """Forget torrents that are no longer in qBittorrent (after a grace period); returns how many."""
+    """Forget torrents that have been missing from qBittorrent for a day; returns how many.
+
+    A torrent is first marked as missing ("gone_at") and dropped only when it is still missing
+    GONE_GRACE_SEC later, so a partial list (qBittorrent starting up) does not lose anyone's torrents.
+    """
     if state is None:
         return 0
     now = time.time() if now is None else now
     keep = {normalize_hash(h) for h in present}
     data = _load(state)
-    gone = [h for h, v in data.items() if h not in keep and now - float(v.get("at") or 0) > PRUNE_GRACE_SEC]
+    gone: list[str] = []
+    changed = False
+    for h, v in data.items():
+        if h in keep:
+            if "gone_at" in v:
+                del v["gone_at"]
+                changed = True
+            continue
+        if now - float(v.get("at") or 0) <= PRUNE_GRACE_SEC:
+            continue
+        since = float(v.get("gone_at") or 0)
+        if not since:
+            v["gone_at"] = now
+            changed = True
+        elif now - since > GONE_GRACE_SEC:
+            gone.append(h)
     for h in gone:
         del data[h]
-    if gone:
+    if gone or changed:
         state.set(STATE_KEY, data)
     return len(gone)
+
+
+def added_since(state: Any, user_id: int, since: float) -> list[str]:
+    """Hashes this person added through the bot at or after `since` (epoch)."""
+    return [h for h, v in _load(state).items() if _uid(v) == int(user_id) and float(v.get("at") or 0) >= since]
+
+
+def start_of_today(now: float | None = None) -> float:
+    dt = datetime.fromtimestamp(time.time() if now is None else now)
+    return dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
 # ---- daily limit -----------------------------------------------------------------------------------

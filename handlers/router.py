@@ -11,12 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
-from core import adders
 from core.auth import AuthManager, Role
 from core.automation import AutomationService
 from core.computer import ComputerManager
 from core.formatters import set_translator
-from core.i18n import Translator, is_supported_language
+from core.i18n import Translator
 from core.notifier import CompletionNotifier
 from core.scheduler import SpeedScheduler
 from core.security import AuditLog, PinGuard, is_critical_callback
@@ -33,11 +32,13 @@ from handlers.features import (
     HeartbeatMixin,
     IndexerMixin,
     MediaServerMixin,
+    MeMixin,
     OomMixin,
     OpkgMixin,
     PeersMixin,
     PinsMixin,
     ProfilesMixin,
+    PushPanelMixin,
     QbtProfileMixin,
     QuietHoursMixin,
     RequestsMixin,
@@ -54,6 +55,7 @@ from handlers.features import (
     UsersMixin,
     WatchlistMixin,
 )
+from handlers.router_parts.access import AccessMixin
 from handlers.router_parts.command_handlers import CommandHandlersMixin
 from handlers.router_parts.common import (
     _BASE_DIR,
@@ -95,6 +97,9 @@ def _report_target(args: tuple[Any, ...]) -> tuple[int, int | None] | None:
 
 
 class BotRouter(
+    PushPanelMixin,
+    MeMixin,
+    AccessMixin,
     IndexerMixin,
     RequestsMixin,
     LiveSettingsMixin,
@@ -189,12 +194,14 @@ class BotRouter(
         self._app_version = str(app_version or "2.6.0").lstrip("vV")
         self._github_repo = github_repo if _REPO_RE.match(github_repo or "") else "TheDarkRoot/qBot"
         self._latest_tag: str | None = None
-        self._whats_new_cache: dict[str, list[str]] = {}
+        self._whats_new_cache: dict[str, Any] = {}
         self._on_language_change = on_language_change
         self._config_path = config_path
         self._notifier = notifier
         self._cfg = cfg if isinstance(cfg, dict) else {}
         self._automation = automation
+        if automation is not None:
+            automation.add_periodic(self.expire_requests, 3600)   # week-old requests: tell the person
         self._heartbeat = heartbeat
         self._viewer = threading.local()   # who the current update is from (lists filter by it)
         self._init_settings()
@@ -289,7 +296,6 @@ class BotRouter(
                 self._report_bg_failure(target, exc)
             except Exception as exc:
                 self._logger.exception("Unexpected error in %s: %s", fn.__name__, exc)
-                self._report_bg_failure(target, exc)
                 self._report_bg_failure(target, exc)
 
         self._executor.submit(self._lang_bound(_wrapped))
@@ -437,16 +443,6 @@ class BotRouter(
                 return t if self._may_see(h) else None
         return None
 
-    def _language_for(self, from_user: Any) -> str:
-        """The person's chosen language; a user (not an admin) who has not chosen gets their Telegram language."""
-        if not isinstance(from_user, dict) or not isinstance(from_user.get("id"), int):
-            return self._tr.default_language
-        uid = int(from_user["id"])
-        fallback = ""
-        if self._auth.get_role(uid) is not Role.ADMIN:
-            fallback = str(from_user.get("language_code") or "").split("-")[0].lower()
-        return self._tr.user_language(uid, fallback)
-
     def handle_update(self, update: dict[str, Any]) -> None:
         src = update.get("message") or update.get("callback_query") or {}
         from_user = src.get("from") if isinstance(src, dict) else None
@@ -457,44 +453,6 @@ class BotRouter(
                 self._handle_update(update)
         finally:
             self._viewer.uid = 0
-
-    def _adopt_telegram_language(self, from_user: Any) -> None:
-        """First contact of an operator or user: keep their Telegram app language as their choice, so
-        finish notices and other messages sent later use it too. /lang changes it at any time.
-        Admins are left alone: their language is the bot's language chosen at set-up."""
-        if not isinstance(from_user, dict) or not isinstance(from_user.get("id"), int):
-            return
-        uid = int(from_user["id"])
-        if self._auth.get_role(uid) not in (Role.USER, Role.OPERATOR) or self._tr.has_user_language(uid):
-            return
-        code = str(from_user.get("language_code") or "").split("-")[0].lower()
-        if not is_supported_language(code):
-            return
-        self._tr.set_user_language(uid, code)
-        if self._state is not None:
-            self._state.set("user_languages", self._tr.export_user_languages())
-        if self._on_language_change is not None:
-            self._run_bg(self._on_language_change, quiet=True)
-
-    # ---- who is looking: "My torrents" and users who see only their own torrents ----
-
-    def _viewer_uid(self) -> int:
-        return int(getattr(self._viewer, "uid", 0) or 0)
-
-    def _own_only(self) -> bool:
-        """A read-only user who may see only the torrents they added (Settings → Users)."""
-        uid = self._viewer_uid()
-        return (bool(uid) and self._auth.get_role(uid) is Role.USER
-                and bool(self._cfg_section("telegram").get("users_see_own_only", False)))
-
-    def _visible(self, torrents: list[dict[str, Any]], mine: bool = False) -> list[dict[str, Any]]:
-        if not (mine or self._own_only()):
-            return torrents
-        owned = adders.owned_by(self._state, self._viewer_uid())
-        return [t for t in torrents if str(t.get("hash", "")).lower() in owned]
-
-    def _may_see(self, info_hash: str) -> bool:
-        return not self._own_only() or adders.owner(self._state, info_hash) == self._viewer_uid()
 
     def _handle_update(self, update: dict[str, Any]) -> None:
         if "message" in update:
@@ -568,28 +526,6 @@ class BotRouter(
             if not self._gate_add(chat_id, int(user_id), role, self._extract_magnet_name(links[0]), links=links):
                 return
             self._open_preadd_for_links(chat_id, int(user_id), links)
-
-    def _may_add(self, role: Role) -> bool:
-        """Admins and operators always; read-only users unless Settings → Users turned it off."""
-        if role.can_control:
-            return True
-        return role is Role.USER and bool(self._cfg_section("telegram").get("users_can_add", True))
-
-    def _gate_add(self, chat_id: int, user_id: int, role: Role, label: str,
-                  links: list[str] | None = None, document: dict[str, Any] | None = None) -> bool:
-        """May this person add a torrent now? If not, say why, or pass a request on to the admins."""
-        tg_cfg = self._cfg_section("telegram")
-        if not self._may_add(role):
-            if role is Role.USER and bool(tg_cfg.get("user_requests", True)):
-                self.submit_add_request(chat_id, user_id, label, links=links, document=document)
-            else:
-                self._send_msg(chat_id, self._tr.t("users_cannot_add"))
-            return False
-        limit = int(tg_cfg.get("user_daily_limit", 0) or 0)
-        if limit > 0 and role is not Role.ADMIN and adders.added_today(self._state, user_id) >= limit:
-            self._send_msg(chat_id, self._tr.t("quota_reached", limit=limit))
-            return False
-        return True
 
     # =========================================================================
     # CALLBACK ROUTING

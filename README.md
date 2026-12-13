@@ -1,5 +1,5 @@
 <p align="center"><a href="https://github.com/TheDarkRoot"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.30.0</b></h2>
+<h2 align="center"><b>qBot v2.31.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -21,8 +21,8 @@
 # Description
 
 - Lightweight, zero-dependency Telegram control bot for **qBittorrent** (WebUI API v2) and **Entware**, built for 24/7 operation on memory-constrained devices such as **Keenetic (Entware)**, **OpenWrt** and **Raspberry Pi**, as well as standard **Linux / Windows** hosts.
-- Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **17 languages** (**1,056 synchronized keys per language**).
-- Beyond torrents it can **wake, shut down, sleep and restart your Windows PCs** (also on a schedule), open a **PIN-protected shell on the router**, guard and forecast your disk, watch your internet connection, **send you finished files**, **watch for new releases** of your saved searches, search your own **Prowlarr / Jackett**, tell **Jellyfin / Emby / Plex** to rescan and send you **weekly encrypted backups**. It also reports to an external **heartbeat monitor**, survives power cuts and crashes, and updates itself safely from GitHub, with automatic rollback.
+- Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **17 languages** (**1,125 synchronized keys per language**, with real plural forms where the language has them).
+- Beyond torrents it can **wake, shut down, sleep and restart your Windows PCs** (also on a schedule), open a **PIN-protected shell on the router**, guard and forecast your disk, watch your internet connection, **send you finished files**, **watch for new releases** of your saved searches, search your own **Prowlarr / Jackett**, tell **Jellyfin / Emby / Plex** to rescan, copy important alerts to **ntfy / Gotify** and send you **weekly encrypted backups**. It also reports to an external **heartbeat monitor**, survives power cuts and crashes, and updates itself safely from GitHub, with automatic rollback.
 - Developer of this software: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Official social media accounts: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
 
@@ -33,7 +33,7 @@
 - [x] Runs on **Entware (Keenetic / MIPS / ARM)**, **OpenWrt**, **Linux (systemd)** and **Windows**; works with **qBittorrent v4.x and v5.x** (the WebAPI version is detected automatically).
 - [x] **17 built-in languages** in native script, detected during setup and switchable live with `/lang`. **Everyone picks their own language**, and messages, notifications, numbers, units and the Telegram `/` menu follow it:
   `🇹🇷 Türkçe` &bull; `🇬🇧 English` &bull; `🇩🇪 Deutsch` &bull; `🇫🇷 Français` &bull; `🇮🇹 Italiano` &bull; `🇪🇸 Español` &bull; `🇵🇹 Português` &bull; `🇮🇩 Bahasa Indonesia` &bull; `🇷🇺 Русский` &bull; `🇺🇦 Українська` &bull; `🇮🇷 فارسی` &bull; `🇸🇦 العربية` &bull; `🇨🇳 简体中文` &bull; `🇯🇵 日本語` &bull; `🇰🇷 한국어` &bull; `🇵🇱 Polski` &bull; `🇻🇳 Tiếng Việt`
-- [x] **Three roles:** admins (everything), **operators** (full torrent control, no settings or system access) and read-only users. Users add torrents directly or **ask the admins for approval**, can be limited to a **daily number** and to **seeing only their own torrents**. Whoever adds a torrent through the bot is told when it finishes, and new users get the bot in their **Telegram app language**.
+- [x] **Three roles:** admins (everything), **operators** (full torrent control, no settings or system access) and read-only users. Users add torrents directly or **ask the admins for approval**, can be limited to a **daily number of torrents or gigabytes** (for everyone or **per person**), can be given **their own category and folder** and can be limited to **seeing only their own torrents**. Whoever adds a torrent through the bot is told when it finishes (switchable in `/me`), and new users get the bot in their **Telegram app language**.
 - [x] **Your time zone** for every schedule and time the bot shows, even when the router's clock runs on UTC.
 
 ### 📥 Torrents
@@ -46,8 +46,9 @@
 | **Deep management** | Per-torrent seed-target auto-pause, move, rename, category & tags, queue priority, public tracker injection, live peers with 1-tap IP ban, 📋 one-tap magnet copy, 📦 `.torrent` export. |
 | **📤 Send files** | Finished files of up to 50 MB (subtitles, e-books, small videos) are sent straight to your chat, streamed from disk. |
 | **👁 Watchlist** | Up to ten saved searches checked every 1–24 hours. New results arrive with an ➕ **Add** button; an optional minimum number of seeders filters out fakes. |
-| **Search** (`/search`) | qBittorrent plugins + APIBay + Torrents-CSV + YTS + Nyaa + Knaben in parallel, plus your own **🔌 Prowlarr / Jackett** (private trackers too), de-duplicated by info hash and sorted by seeders. |
-| **📨 Requests** | When read-only users may not add torrents themselves, their links and files go to the admins with **Approve / Reject** buttons; the person is told the decision and, later, when the torrent finishes. |
+| **Search** (`/search`) | qBittorrent plugins + APIBay + Torrents-CSV + YTS + Nyaa + Knaben in parallel, plus your own **🔌 Prowlarr / Jackett** (private trackers too, limited to the **categories** you pick), de-duplicated by info hash and sorted by seeders. |
+| **📨 Requests** (`/requests`) | When read-only users may not add torrents themselves, their links and files go to the admins with **Approve / Reject** buttons. Once one admin decides, every admin's copy shows the outcome; `/requests` lists what is waiting. The person hears "approved" only once the torrent was really added, can withdraw a request in `/me`, and is told if nobody answered within a week. |
+| **👤 My settings** (`/me`) | Everyone sees their role, language, today's additions against their limits, the category an admin assigned to them and their waiting requests, and can switch their finish notices on or off. |
 | **Category rules** | Move a torrent to a folder when it completes. When it reaches the seeding target, the bot can offer to delete it (with or without its files). Nothing is deleted without your tap. |
 | **Speed** | Global limits, turtle mode and a day/night scheduler with **per-weekday modes** (for example the weekend on night limits all day). Changes apply immediately. |
 
@@ -64,7 +65,8 @@
 | **🧰 Router profile** | qBittorrent connection, queue and cache limits sized for the router's RAM (low / medium / high), applied in one tap and undoable. |
 | **Weekly encrypted backup** | A full, password-encrypted backup lands in your chat every week. Only a derived key is kept on the router, never the password itself. |
 | **Reports** | Daily/weekly digest, quiet hours (critical alerts still ring), a daily "new qBot version" alert, scheduled `opkg` check, monthly S.M.A.R.T. test, WAN IP watcher. |
-| **Network** | WAN traffic meter (`/traffic`) with 32-bit wrap and PPPoE-reset handling and a **monthly limit** alert at 80 % and 100 %, and an internet outage monitor (`/outages`) with history. |
+| **Network** | WAN traffic meter (`/traffic`) with 32-bit wrap and PPPoE-reset handling and a **plan limit** alert at 80 % and 100 % (calendar month or your plan's **reset day**, optional **turtle mode at 100 %**), and an internet outage monitor (`/outages`) with history. |
+| **📣 Second channel** | Important alerts (watchdog, RAM, disk, health, traffic limit) are also sent to **ntfy** or **Gotify**, so they reach you when Telegram cannot. |
 
 ### 🖥️ System & devices
 
@@ -79,11 +81,11 @@
 
 | Feature | What it does |
 |---|---|
-| **Signed updates** (`/update`) | Release tags are Ed25519-signed and verified against the key trusted by the **installed** version. The update runs a pre-flight test and rolls back automatically if the new version fails; downgrades are blocked. The panel shows **what's new** in the next release, and a **beta channel** offers test releases. Missing Entware packages are installed during the update. |
+| **Signed updates** (`/update`) | Release tags are Ed25519-signed and verified against the key trusted by the **installed** version. The update runs a pre-flight test and rolls back automatically if the new version fails; downgrades are blocked. The panel shows **what's new** in the next release, and a **beta channel** offers test releases. Missing Entware packages are installed during the update, or with one tap from the start-up notice. |
 | **PIN & audit log** | A 6–12 digit PIN guards critical actions. Five wrong entries lock the user out for 15 minutes, doubling each time (kept across restarts), and the other admins are told. The audit log (`/audit`) records every critical action. Private chats only by default. |
 | **Survives power cuts and crashes** | On Entware a supervisor restarts qBot after a crash and the next start tells you why (with the last log lines) or that the router rebooted. `config.json` and `state.json` are written atomically and keep a `.bak` copy that is used automatically if a power cut damages them. If qBittorrent rejects the password or is down, qBot still starts so you can fix it from Telegram. Buttons pressed and commands sent while it was offline are not replayed. |
 | **Responsive** | Chats are handled in parallel (in order within each chat), so a slow action never blocks the others. Buttons answer at once, and the notifier reads qBittorrent's incremental `sync/maindata`. |
-| **Quality gate** | 367 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,300+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
+| **Quality gate** | 419 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,300+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
 
 # Commands
 
@@ -91,6 +93,7 @@ Most features are reachable from the buttons of `/menu`; the commands below are 
 
 ```
 /start        — Bot info, your role and Telegram ID
+/me           — My settings: language, today's limits, requests, finish notices
 /menu         — Live dashboard & main menu
 /status       — Same as /menu
 /help         — Command reference
@@ -101,7 +104,7 @@ Most features are reachable from the buttons of `/menu`; the commands below are 
 /paused       — Paused / stopped torrents                                     [/stopped]
 /errored      — Torrents with errors                                          [/errors]
 /find <word>  — Search your torrents by name, category or tag
-/search <q>   — Multi-engine torrent search (6 engines)
+/search <q>   — Multi-engine torrent search (6 engines + Prowlarr / Jackett)
 /add <link>   — Add a magnet link or .torrent URL (or just paste / send it)
 /categories   — Create, edit or delete qBittorrent categories                 [/cats]
 /speed        — Global speed limits & turtle mode, e.g. /speed dl 2.5
@@ -129,11 +132,12 @@ Most features are reachable from the buttons of `/menu`; the commands below are 
 /profiles     — Multi-server qBittorrent profiles                           [/servers]
 /pins         — Pin up to 6 shortcuts to the main menu
 /settings     — In-bot configuration hub                                    [/ayarlar]
+/requests     — Torrent requests waiting for approval                       [/istekler]
 /lang         — Choose your own language (17 languages)                     [/language]
 /audit        — Audit log of critical actions                               [/denetim]
 /update       — Check GitHub, update safely or roll back
 ```
-Read-only users get the viewing commands. **Operators** additionally get `/search`, `/speed`, `/turtle`, `/pauseall`, `/resumeall` and every torrent control button. Each person's Telegram `/` menu shows only what they can use. ⌨️ **Terminal** is opened from the main menu; inside a session, send `/exit` to close it.
+Read-only users get the viewing commands and `/me`. **Operators** additionally get `/search`, `/speed`, `/turtle`, `/pauseall`, `/resumeall` and every torrent control button. Each person's Telegram `/` menu shows only what they can use. ⌨️ **Terminal** is opened from the main menu; inside a session, send `/exit` to close it.
 
 # Requirements
 
@@ -194,8 +198,8 @@ The service log is written to `/tmp/qbot.log` (kept under 512 KB). `S99qbot` sup
 - **From the router shell:** run the installation command again; your settings are kept.
 - The dashboard shows whether qBot and Entware are up to date; press **🔄 Refresh** to check immediately.
 - **New version alert:** Settings → Automations → Auto Tasks (`/autotasks`) → **qBot Update** checks GitHub once a day and sends one notification per new release.
-- **What's new:** when an update is available, the Update panel lists the highlights of that release (from its `CHANGELOG.md`) with a link to all changes.
-- **New packages:** if a release needs another Entware package (2.30 added `python3-xml`), the updater installs it before switching. Set `QBOT_SKIP_OPKG=1` to manage packages yourself.
+- **What's new:** when an update is available, the Update panel lists the highlights of every release since yours (from the new release's `CHANGELOG.md`) with a link to all changes.
+- **New packages:** if a release needs another Entware package (2.30 added `python3-xml`), the updater installs it before switching. Set `QBOT_SKIP_OPKG=1` to manage packages yourself. The package step belongs to the new updater, so the update **from 2.29 to 2.30** ran the old one and did not install `python3-xml`; updating on to 2.31 with `/update` installs it. qBot also names a missing package at start-up, and since 2.31 the notice has an **📦 Install Now** button (PIN-protected); or run `opkg install python3-xml`.
 - **Beta channel:** in the Update panel, **Channel: Beta** also offers test releases (`vX.Y.Z-beta.N`, signed like every release). Switch back to **Stable** at any time; you then stay on the beta until the next stable release is newer.
 - What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
@@ -268,13 +272,16 @@ Settings → Automations → **Watchlist** → *Add a Search*. Send a search ter
 <details>
 <summary><b>🔌 Prowlarr / Jackett — search your own indexers</b></summary>
 
-`/search` → ⚙️ Engines → **🔌 Prowlarr / Jackett** (admins). Pick the server type, send its address as the router reaches it (for example `http://192.168.1.20:9696` for Prowlarr or `http://192.168.1.20:9117` for Jackett) and its API key (Prowlarr: Settings → General → API Key; Jackett: at the top of the dashboard). The key message is deleted, never shown again and masked in logs. Once both are set the engine is switched on; *Test Search* checks it. Results also feed the watchlist. Results without a magnet link are added through the indexer's download link, which is never displayed because it contains the key.
+`/search` → ⚙️ Engines → **🔌 Prowlarr / Jackett** (admins). Pick the server type, send its address as the router reaches it (for example `http://192.168.1.20:9696` for Prowlarr or `http://192.168.1.20:9117` for Jackett) and its API key (Prowlarr: Settings → General → API Key; Jackett: at the top of the dashboard). The key message is deleted, never shown again and masked in logs. Once both are set the engine is switched on; *Test Search* checks it. **🗂 Categories** limits the search to movies, TV, music, books, PC software, consoles or other (all when none is picked); only torrent indexers are asked. Results also feed the watchlist. Results without a magnet link are added through the indexer's download link, which is never displayed because it contains the key. Jackett accepts the key only in the address, so it is masked in every log line.
 </details>
 
 <details>
-<summary><b>📶 Monthly traffic limit</b></summary>
+<summary><b>📶 Traffic limit of your internet plan</b></summary>
 
-`/traffic` → **📏 Monthly Limit**: send the limit of your internet plan in GB (download + upload, all WAN traffic), `0` turns it off. Traffic metering must be on. The panel shows how much of the limit is used, and the admins are told once at 80 % and once at 100 % each month.
+`/traffic` → **📏 Monthly Limit**: send the limit of your internet plan in GB (download + upload, all WAN traffic), `0` turns it off. Traffic metering must be on. The panel shows how much of the limit is used, and the admins are told once at 80 % and once at 100 % each period.
+
+- **📅 Resets on day …:** if your plan starts again on, say, the 15th, send `15` (1–28; 1 = calendar month). The period is shown in the panel.
+- **🐢 Turtle Mode at 100%:** qBittorrent's alternative speed limits are switched on when the limit is reached and off again when the next period starts (only if qBot switched them on).
 </details>
 
 <details>
@@ -287,6 +294,12 @@ Settings → Downloads & Speed → Scheduler → **📅 Days**. Each weekday cyc
 <summary><b>🧹 Disk Guard cleanup offers</b></summary>
 
 When Disk Guard pauses downloads, it also suggests finished torrents on the same disk whose deletion would free enough space (ratio ≥ 1 or three days of seeding first, oldest first, at most eight). The message lists them with size and ratio; **Delete These … with Files** needs the PIN and is written to the audit log, **Keep Them** dismisses the offer. An offer is valid for 24 hours and at most one is sent every 12 hours. Switch it off with **🧹 Cleanup Suggestion** in the Disk Guard panel.
+</details>
+
+<details>
+<summary><b>📣 Second notification channel — ntfy or Gotify</b></summary>
+
+Settings → Notifications → **📣 Second Channel**. Pick **ntfy** and send your topic address (for example `https://ntfy.sh/a-long-secret-topic`; on the public server anyone who knows the topic can read it, so make it long and unguessable, or use an access token), or pick **Gotify** and send your server address and an application token. Messages with the address or token are deleted at once and both are masked in logs; only the host name is shown afterwards. By default only important alerts (watchdog, RAM, health, disk, traffic limit at 100 %) are copied; switch to *All alerts* if you like. *Test* sends a test message.
 </details>
 
 <details>
@@ -314,7 +327,9 @@ Settings → Downloads & Speed → **Router Profile** shows the router's RAM, a 
 
 Admins are listed in `config.json` (`telegram.admin_ids`). Operators and users are managed in Settings → Security & Access → Users.
 
-¹ Unless *Users may add torrents* is switched off in the same panel: their links and files then go to the admins as requests (*Users may request torrents*, on by default). A **daily limit** (3, 5, 10 or 20) can cap how many torrents a user adds, and *Users see only their own torrents* hides everyone else's. *Tell people when their torrents finish* (on by default) notifies whoever added a torrent through the bot. The 👤 **Mine** filter shows what you added through the bot.
+¹ Unless *Users may add torrents* is switched off in the same panel: their links and files then go to the admins as requests (*Users may request torrents*, on by default; `/requests` lists them). A **daily limit** (3, 5, 10 or 20 torrents, and 5–100 GB) can cap what a user adds; every link counts, and the limit is checked again when the add dialog is confirmed. *Users see only their own torrents* hides everyone else's, the dashboard counts included. *Tell people when their torrents finish* (on by default) notifies whoever added a torrent through the bot; each person can switch it off in `/me`. The 👤 **Mine** filter shows what you added through the bot.
+
+**Per person** (⚙️ next to a person in the Users panel): a **category** — everything they add goes to that qBittorrent category and its folder, and they cannot change it in the add dialog — and their own daily limits in torrents and GB, which replace the global ones.
 </details>
 
 # Troubleshooting

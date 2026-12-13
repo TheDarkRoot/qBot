@@ -49,6 +49,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("help", "general", admin=False),
     Command("start", "general", admin=False),
     Command("lang", "general", admin=False, aliases=("language",)),
+    Command("me", "general", admin=False),
     # Torrentler
     Command("list", "torrents", admin=False, aliases=("all",)),
     Command("downloading", "torrents", admin=False, aliases=("dl",)),
@@ -90,6 +91,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("profiles", "settings", aliases=("servers",)),
     Command("pins", "settings"),
     Command("audit", "settings", aliases=("denetim",)),
+    Command("requests", "settings", aliases=("istekler",)),
 )
 
 _BY_NAME: dict[str, Command] = {}
@@ -108,9 +110,6 @@ def resolve(text_cmd: str) -> Command | None:
     """'/List@qbot_bot' -> Command('list'); an unknown command -> None."""
     name = str(text_cmd or "").strip().lstrip("/").split("@")[0].lower()
     return _BY_NAME.get(name)
-
-
-Access = bool | str  # True/"admin", "operator", False/"user"
 
 
 def access_level(access: Any) -> str:

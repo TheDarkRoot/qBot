@@ -280,7 +280,7 @@ class UpdateTests(unittest.TestCase):
         r = bare_router(lang="en")
         r._github_repo = "TheDarkRoot/qBot"
         r._app_version = "2.29.0"
-        fetch = mock.Mock(return_value=["One & two", "Three"])
+        fetch = mock.Mock(return_value=[("2.30.0", ["One & two", "Three"])])
         with mock.patch.object(U, "fetch_whats_new", fetch):
             block = r._whats_new_block("v2.30.0")
             r._whats_new_block("v2.30.0")
@@ -288,7 +288,7 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("• One &amp; two", block)
         self.assertIn("https://github.com/TheDarkRoot/qBot/releases/tag/v2.30.0", block)
         with mock.patch.object(U, "fetch_whats_new", return_value=[]):
-            self.assertEqual(r._whats_new_block("v2.31.0"), "", "nothing shown (and nothing cached) when unreadable")
+            self.assertEqual(r._whats_new_block("v2.31.0"), "", "nothing shown when unreadable")
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -334,14 +334,14 @@ class IndexerTests(unittest.TestCase):
         res = indexers.parse_answer("jackett", raw)
         self.assertTrue(res[0]["magnet"].startswith(f"magnet:?xt=urn:btih:{self.H}"))
         self.assertEqual(res[0]["link"], "", "a magnet link is preferred")
-        self.assertEqual(res[0]["leechers"], 4)
+        self.assertEqual(res[0]["leechers"], 1, "v2.31: Jackett's Peers include the seeders")
 
     def test_requests_urls_and_errors(self) -> None:
         from core import indexers
         req = indexers.build_request("prowlarr", "http://h:9696/", "KEY", "a b", 20)
-        self.assertEqual(req.full_url, "http://h:9696/api/v1/search?query=a+b&type=search&limit=20")
+        self.assertEqual(req.full_url, "http://h:9696/api/v1/search?query=a+b&type=search&limit=20&indexerIds=-2")
         self.assertEqual(req.get_header("X-api-key"), "KEY")
-        self.assertIn("/api/v2.0/indexers/all/results?Query=a+b", indexers.build_request("jackett", "https://h", "K", "a b").full_url)
+        self.assertIn("/api/v2.0/indexers/all/results?apikey=K&Query=a+b", indexers.build_request("jackett", "https://h", "K", "a b").full_url)
         for bad in ("ftp://h", "h:9696", "http://h/?x=1", ""):
             with self.assertRaises(ValueError):
                 indexers.validate_url(bad)
@@ -494,7 +494,7 @@ class RouterV230Tests(_RC.FullServicesCrawlTests):
         rid = next(d for d in self._data(before) if d.startswith("rq:ok:")).split(":")[2]
         before = len(self.tg.out)
         self._press(f"rq:ok:{rid}")
-        self.assertTrue(any(m["chat_id"] == 8 for m in self.tg.out[before:]), "the user is told")
+        self.assertFalse(any(m["chat_id"] == 8 for m in self.tg.out[before:]), "v2.31: told only once it was added")
         self.assertTrue(any(d.startswith("pa:") for d in self._data(before)), "the admin gets the add dialog")
         before = len(self.tg.out)
         self._press(f"rq:no:{rid}")
@@ -631,7 +631,7 @@ class RouterV230Tests(_RC.FullServicesCrawlTests):
     def test_update_panel_shows_whats_new(self) -> None:
         import handlers.router_parts.updates as U
         with mock.patch.object(U, "fetch_latest_version", return_value=("v2.30.0", "")), \
-             mock.patch.object(U, "fetch_whats_new", return_value=["Requests"]):
+             mock.patch.object(U, "fetch_whats_new", return_value=[("2.30.0", ["Requests"])]):
             text, _mk = self.r._render_update_panel()
         self.assertIn("• Requests", text)
 

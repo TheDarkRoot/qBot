@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.auth import Role
-from handlers.features import FEATURE_ROUTES, OPERATOR_FEATURES
+from handlers.features import FEATURE_ROUTES, OPERATOR_FEATURES, PUBLIC_FEATURES
 
 
 @dataclass(frozen=True)
@@ -110,7 +110,7 @@ ROUTES: dict[str, Route] = dict(CORE_ROUTES)
 for _kind, (_min_parts, _takes_input) in FEATURE_ROUTES.items():
     if _kind in ROUTES:
         raise ValueError(f"duplicate callback kind: {_kind}")
-    ROUTES[_kind] = Route(admin=True, min_parts=_min_parts, operator=_kind in OPERATOR_FEATURES)
+    ROUTES[_kind] = Route(admin=_kind not in PUBLIC_FEATURES, min_parts=_min_parts, operator=_kind in OPERATOR_FEATURES)
 
 # Pending text inputs named "<kind>:<field>" -> self._input_<kind>(...)
 INPUT_KINDS = frozenset(k for k, (_m, takes_input) in FEATURE_ROUTES.items() if takes_input)

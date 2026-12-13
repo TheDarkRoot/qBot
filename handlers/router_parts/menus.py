@@ -12,6 +12,7 @@ from typing import Any
 from api.qbittorrent import QBittorrentError
 from core import clock
 from core.formatters import fmt_num, format_size, format_speed, is_paused_state, truncate
+from core.release_check import version_key
 from core.speed_history import sparkline
 from handlers.router_parts.base import RouterContext
 from handlers.router_parts.common import _SORT_MODES
@@ -27,16 +28,6 @@ _UP_STATES = ("uploading", "forcedUP", "stalledUP", "queuedUP")
 _ERR_STATES = ("error", "missingFiles")
 _cache_lock = threading.Lock()
 _cache_refreshing = {"flag": False}
-
-
-def _semver(ver: str) -> tuple[int, ...]:
-    nums: list[int] = []
-    for part in str(ver or "").strip().lstrip("vV").split("."):
-        digits = "".join(ch for ch in part if ch.isdigit())
-        if not digits:
-            break
-        nums.append(int(digits))
-    return tuple(nums) or (0,)
 
 
 class MenuMixin(RouterContext):
@@ -144,7 +135,7 @@ class MenuMixin(RouterContext):
         try:
             ver = self._qbt.get_app_version()
             tr_info = self._qbt.get_transfer_info() or {}
-            torrents = self._qbt.get_torrents()
+            torrents = self._visible(self._qbt.get_torrents())   # own torrents only, when set so
         except QBittorrentError as exc:
             lines.append(self._tr.t("dash_qbt_down", error=escape_html(str(exc)[:120])))
             return lines, torrents
@@ -209,7 +200,7 @@ class MenuMixin(RouterContext):
         checked = self._checked_label(upd.get("checked_at"))
         if not latest:
             lines.append(self._tr.t("dash_qbot_unknown", ver=cur))
-        elif _semver(latest) > _semver(self._app_version):
+        elif version_key(latest) > version_key(self._app_version):
             lines.append(self._tr.t("dash_qbot_new", ver=cur, latest=escape_html(latest), checked=checked))
         else:
             lines.append(self._tr.t("dash_qbot_latest", ver=cur, checked=checked))

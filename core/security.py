@@ -249,6 +249,7 @@ CRITICAL_CALLBACKS: tuple[tuple[str, ...], ...] = (
     ("bk", "ib"),
     ("sv", "ac"),
     ("op", "up"),
+    ("qs", "pk"),          # install missing Entware packages (v2.31)
     ("cl", "ok"),
     ("dc", "f"),
     ("wd", "rs"),

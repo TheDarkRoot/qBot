@@ -31,10 +31,6 @@ class TorrentSync:
         self._incremental = callable(getattr(qbt, "sync_maindata", None))
         self._logger = logging.getLogger("qbot.sync")
 
-    @property
-    def incremental(self) -> bool:
-        return self._incremental
-
     def reset(self) -> None:
         with self._lock:
             self._rid = 0

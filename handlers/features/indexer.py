@@ -30,18 +30,38 @@ class IndexerMixin(FeatureBase):
                  url=escape_html(cfg["indexer_url"]) if cfg["indexer_url"] else "—",
                  api_key=t("md_token_set") if cfg["indexer_key"] else "—",
                  status=t("on_label" if ready and in_use else "off_label"))
+        cats = indexers.normalize_categories(self._cfg_section("search").get("indexer_categories"))
+        text += "\n" + t("ix_cats_line", categories=", ".join(t(f"ix_cat_{c}") for c in cats) if cats else t("ix_cats_all"))
         if banner:
             text = f"{banner}\n\n{text}"
         rows: list[list[dict[str, str]]] = [
             [{"text": f"🔁 {indexers.LABELS[cfg['indexer_kind']]}", "callback_data": "ix:kd"},
              {"text": f"🔗 {t('btn_md_url')}", "callback_data": "ix:url"}],
-            [{"text": f"🔑 {t('btn_ix_key')}", "callback_data": "ix:key"}],
+            [{"text": f"🔑 {t('btn_ix_key')}", "callback_data": "ix:key"},
+             {"text": f"🗂 {t('btn_ix_cats')}", "callback_data": "ix:cg"}],
         ]
         if ready:
             rows.append([{"text": f"🧪 {t('btn_ix_test')}", "callback_data": "ix:ts"},
                          {"text": f"🗑 {t('btn_hk_clear')}", "callback_data": "ix:cl"}])
         rows.append([self._btn_back("sr:eg"), self._btn_home()])
         return text, {"inline_keyboard": rows}
+
+    def render_indexer_categories(self) -> tuple[str, dict[str, Any]]:
+        """Which kinds of releases Prowlarr / Jackett search (none chosen = all)."""
+        t = self._tr.t
+        chosen = indexers.normalize_categories(self._cfg_section("search").get("indexer_categories"))
+        rows: list[list[dict[str, str]]] = []
+        row: list[dict[str, str]] = []
+        for cat in indexers.CATEGORIES:
+            row.append({"text": f"{'✅' if cat in chosen else '⬜'} {t(f'ix_cat_{cat}')}", "callback_data": f"ix:ct:{cat}"})
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        rows.append([{"text": f"{'✅' if not chosen else '⬜'} {t('ix_cats_all')}", "callback_data": "ix:ct:0"}])
+        rows.append([self._btn_back("ix:m"), self._btn_home()])
+        return t("ix_cats_msg"), {"inline_keyboard": rows}
 
     def _ix_redraw(self, chat_id: int, msg_id: int, banner: str = "") -> None:
         text, markup = self.render_indexer_panel(banner)
@@ -69,6 +89,21 @@ class IndexerMixin(FeatureBase):
         elif sub == "cl":
             engines = [e for e in self._cfg_section("search").get("engines") or [] if e != "indexer"]
             self._save_cfg({("search", "indexer_url"): "", ("search", "indexer_key"): "", ("search", "engines"): engines})
+        elif sub in ("cg", "ct"):
+            if sub == "ct" and len(ctx.parts) >= 3 and ctx.parts[2].isdigit():
+                cat = int(ctx.parts[2])
+                chosen = indexers.normalize_categories(self._cfg_section("search").get("indexer_categories"))
+                if cat == 0:
+                    chosen = []
+                elif cat in chosen:
+                    chosen.remove(cat)
+                elif cat in indexers.CATEGORIES:
+                    chosen.append(cat)
+                self._save_cfg({("search", "indexer_categories"): sorted(chosen)})
+            text, markup = self.render_indexer_categories()
+            self._update_msg(ctx.chat_id, ctx.msg_id, text, reply_markup=markup)
+            self._ack(ctx.cb_id, self._tr.t("settings_saved") if sub == "ct" else None)
+            return
         elif sub == "ts":
             self._ack(ctx.cb_id, t("ix_testing"))
             self._run_bg(self._ix_test_bg, ctx.chat_id, ctx.msg_id)

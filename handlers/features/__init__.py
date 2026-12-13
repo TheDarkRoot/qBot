@@ -12,12 +12,14 @@ from handlers.features.digest import DigestMixin
 from handlers.features.health_monitor import HealthMonitorMixin
 from handlers.features.heartbeat import HeartbeatMixin
 from handlers.features.indexer import IndexerMixin
+from handlers.features.me import MeMixin
 from handlers.features.media_server import MediaServerMixin
 from handlers.features.oom import OomMixin
 from handlers.features.opkg import OpkgMixin
 from handlers.features.peers import PeersMixin
 from handlers.features.pins import PinsMixin
 from handlers.features.profiles import ProfilesMixin
+from handlers.features.push_panel import PushPanelMixin
 from handlers.features.qbt_profile import QbtProfileMixin
 from handlers.features.quiet_hours import QuietHoursMixin
 from handlers.features.requests import RequestsMixin
@@ -35,6 +37,8 @@ from handlers.features.users import UsersMixin
 from handlers.features.watchlist import WatchlistMixin
 
 FEATURE_MIXINS = (
+    PushPanelMixin,
+    MeMixin,
     IndexerMixin,
     RequestsMixin,
     TorrentManageMixin,
@@ -69,8 +73,10 @@ FEATURE_MIXINS = (
 
 # kind -> (minimum number of parts, takes text input)
 FEATURE_ROUTES = {
+    "nt": (2, True),
+    "me": (2, False),
     "ix": (2, True),
-    "rq": (3, False),
+    "rq": (2, False),
     "tm": (2, True),
     "rs": (2, True),
     "sv": (2, False),
@@ -103,3 +109,5 @@ FEATURE_ROUTES = {
 
 # Feature panels that operators may use as well (torrent control); every other feature is admin-only.
 OPERATOR_FEATURES = frozenset({"tm", "pr", "sr", "sf"})
+# Open to everyone the bot knows (the handler checks per action): the person's own /me page.
+PUBLIC_FEATURES = frozenset({"me"})

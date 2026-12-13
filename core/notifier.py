@@ -1,22 +1,21 @@
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
-import urllib.parse
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
-from core import adders
-from core import notify_buttons as nb
+from core import adders, push, user_prefs
 from core.formatters import fmt_num, format_hours_total, format_size, is_paused_state, safe_category
 from core.i18n import Translator
 from core.localize import per_recipient_language, recipients
 from core.media_server import MediaRefresher
+from core.notifier_parts.recovery import RecoveryMixin
+from core.notifier_parts.watchdog import WatchdogMixin
 from core.state import StateStore
 from core.torrent_sync import TorrentSync
 from telegram.client import TelegramClient, TelegramError, escape_html
@@ -80,7 +79,7 @@ class _PollRun:
         self.sent += 1
 
 
-class CompletionNotifier:
+class CompletionNotifier(RecoveryMixin, WatchdogMixin):
     """Background watcher for completion, seed-time target (Auto-Pause), smart Ratio/Stalled rules, and watchdog."""
 
     # A torrent that stops being listed is forgotten only after this long (see _hashes_to_keep).
@@ -342,6 +341,7 @@ class CompletionNotifier:
         critical: bool = False,
     ) -> None:
         silent = False if critical else self._is_quiet()
+        push.CHANNEL.mirror(text, critical)
         for chat_id in recipients(self):
             try:
                 self._tg.send_message(
@@ -415,7 +415,7 @@ class CompletionNotifier:
         uid = adders.take_notice(self._state, str(item.get("hash") or ""))
         with self._lock:
             enabled = self._notify_adders
-        if uid is None or not enabled or uid in self._chat_ids:
+        if uid is None or not enabled or uid in self._chat_ids or not user_prefs.notify_done(self._state, uid):
             return
         with self._tr.for_user(uid):
             text = self._tr.t("adder_done", name=escape_html(str(item.get("name") or "")),
@@ -568,119 +568,6 @@ class CompletionNotifier:
         self._initialized = True
 
     _ACTIVE_DL_STATES = ("downloading", "forcedDL", "stalledDL", "metaDL", "forcedMetaDL")
-    _ERROR_STATES = ("missingFiles", "error")
-
-    # ---- Auto recovery (torrents in error after a restart) ----
-
-    @property
-    def recover_enabled(self) -> bool:
-        with self._lock:
-            return self._recover_enabled
-
-    def set_recover_enabled(self, value: bool) -> None:
-        with self._lock:
-            self._recover_enabled = bool(value)
-            if not value:
-                self._recover.clear()
-
-    def qbt_is_local(self) -> bool:
-        try:
-            host = urllib.parse.urlparse(str(self._qbt.get_connection_info().get("url") or "")).hostname or ""
-        except Exception:
-            return False
-        return host in ("127.0.0.1", "localhost", "::1") or host.startswith("127.")
-
-    @staticmethod
-    def _torrent_path(item: dict) -> str:
-        return str(item.get("content_path") or item.get("save_path") or "").strip()
-
-    def recover_now(self) -> int:
-        """Try to resume errored torrents right away (those whose files are in place)."""
-        if not self.qbt_is_local():
-            return 0
-        torrents = self._qbt.get_torrents()
-        targets = [
-            str(t["hash"]) for t in torrents
-            if str(t.get("state", "")) in self._ERROR_STATES and os.path.exists(self._torrent_path(t))
-        ]
-        if targets:
-            self._qbt.resume_torrents(targets)
-            now = time.monotonic()
-            with self._lock:
-                for h in targets:
-                    self._recover[h] = {"step": 1, "ts": now, "name": "", "missing_since": None, "missing_sent": False}
-        return len(targets)
-
-    def _auto_recover(self, torrents: list) -> None:
-        if not self.recover_enabled or not self.qbt_is_local():
-            return
-        now = time.monotonic()
-        errored = {str(t["hash"]): t for t in torrents if t.get("hash") and str(t.get("state", "")) in self._ERROR_STATES}
-        recovered: list = []
-        to_resume: list = []
-        to_recheck: list = []
-        failed: list = []
-        missing: list = []
-        with self._lock:
-            for h in list(self._recover):
-                if h not in errored:
-                    if self._recover[h]["step"] >= 1:
-                        recovered.append(self._recover[h]["name"] or h[:10])
-                    del self._recover[h]
-            for h, t in errored.items():
-                name = str(t.get("name") or h[:10])
-                e = self._recover.setdefault(h, {"step": 0, "ts": now, "name": name, "missing_since": None, "missing_sent": False})
-                e["name"] = name
-                if not os.path.exists(self._torrent_path(t)):
-                    # The disk may not be mounted yet: NEVER recheck while the files are missing
-                    # (a recheck would drop the torrent to 0% and download it again).
-                    e["missing_since"] = e["missing_since"] or now
-                    if not e["missing_sent"] and now - e["missing_since"] >= 600:
-                        e["missing_sent"] = True
-                        missing.append(name)
-                    continue
-                e["missing_since"] = None
-                if e["step"] == 0:
-                    to_resume.append(h)
-                    e.update(step=1, ts=now)
-                elif e["step"] == 1 and now - e["ts"] >= self._recover_wait:
-                    to_recheck.append(h)
-                    e.update(step=2, ts=now)
-                elif e["step"] == 2 and now - e["ts"] >= 1800:
-                    e["step"] = 3
-                    failed.append(name)
-        if to_resume:
-            self._logger.info("Auto-recover: resuming %d errored torrent(s)", len(to_resume))
-            self._qbt.resume_torrents(to_resume)
-        if to_recheck:
-            self._logger.info("Auto-recover: rechecking %d torrent(s)", len(to_recheck))
-            self._qbt.recheck_torrents(to_recheck)
-
-        self._send_recover_report(recovered, failed, missing)
-
-    @per_recipient_language
-    def _send_recover_report(self, recovered: list, failed: list, missing: list) -> None:
-        def _names(items: list) -> str:
-            shown = "\n".join(f"• {escape_html(n[:60])}" for n in items[:10])
-            return shown + (f"\n<i>… +{len(items) - 10}</i>" if len(items) > 10 else "")
-
-        if recovered:
-            self._broadcast(
-                self._tr.t("rc_recovered_msg", count=len(recovered), names=_names(recovered)),
-                reply_markup=nb.with_nav(self._tr, [nb.LIST_ALL, nb.RECOVER]),
-            )
-        if failed:
-            self._broadcast(
-                self._tr.t("rc_failed_msg", count=len(failed), names=_names(failed)),
-                reply_markup=nb.with_nav(self._tr, [nb.LIST_ERR, nb.LOGS_QBT]),
-                critical=True,
-            )
-        if missing:
-            self._broadcast(
-                self._tr.t("rc_missing_msg", count=len(missing), names=_names(missing)),
-                reply_markup=nb.with_nav(self._tr, [nb.LIST_ERR, nb.DISKS]),
-                critical=True,
-            )
 
     @per_recipient_language
     def _send_completion_notification(self, torrent: dict, moved_to: str = "") -> None:
@@ -790,64 +677,6 @@ class CompletionNotifier:
             ]
         }
         self._broadcast(text, reply_markup=markup, critical=False)
-
-    def _handle_poll_error(self, exc: Exception) -> None:
-        self._wd_fail_count += 1
-        self._logger.debug(
-            "Notifier poll failed (%s/%s): %s",
-            self._wd_fail_count,
-            self._wd_threshold,
-            exc,
-        )
-        if not self._wd_enabled or self._wd_fail_count < self._wd_threshold:
-            return
-
-        now = time.monotonic()
-        if self._wd_is_down and (now - self._wd_last_alert_at) < self._wd_cooldown_sec:
-            return
-
-        self._wd_is_down = True
-        self._wd_last_alert_at = now
-        with self._lock:
-            has_cmd = bool(self._wd_restart_cmd)
-        self._send_watchdog_down(self._wd_fail_count, str(exc), has_cmd)
-
-    @per_recipient_language
-    def _send_watchdog_down(self, fails: int, error: str, has_cmd: bool) -> None:
-        text = self._tr.t(
-            "watchdog_down",
-            fails=fails,
-            error=escape_html(error[:180]),
-        )
-        markup: dict[str, Any] | None = None
-        if has_cmd:
-            markup = {
-                "inline_keyboard": [
-                    [
-                        {
-                            "text": f"🔄 {self._tr.t('btn_watchdog_restart')}",
-                            "callback_data": "wd:rs",
-                        }
-                    ]
-                ]
-            }
-        markup = nb.with_nav(self._tr, [nb.LOGS_QBT, nb.SERVICES], markup)
-        self._broadcast(text, reply_markup=markup, critical=True)
-
-    def _handle_poll_success(self) -> None:
-        was_down = self._wd_is_down
-        self._wd_fail_count = 0
-        self._wd_is_down = False
-        if was_down and self._wd_enabled:
-            self._send_watchdog_recovered()
-
-    @per_recipient_language
-    def _send_watchdog_recovered(self) -> None:
-        self._broadcast(
-            self._tr.t("watchdog_recovered"),
-            reply_markup=nb.with_nav(self._tr, [nb.STATUS, nb.LIST_ERR]),
-            critical=True,
-        )
 
     def _run(self) -> None:
         self._logger.info(

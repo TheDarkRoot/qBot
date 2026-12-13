@@ -181,7 +181,7 @@ update)
     git -C "$DIR" archive "$NEW" | tar -x -C "$TMP" || fail "git archive/tar failed"
     ensure_packages "$TMP/deploy/entware-packages.txt"
     (cd "$TMP" && "$PY" -B -c "import main" ) || fail "Import test failed for $TARGET (see logs/update.log)"
-    (cd "$TMP" && "$PY" -B -c "import glob, json; [json.load(open(f, encoding='utf-8')) for f in glob.glob('locales/*.json')]" ) \
+    (cd "$TMP" && "$PY" -B -c "import glob, json; [json.load(open(f, encoding='utf-8')) for f in glob.glob('locales/*.json') + glob.glob('locales/plural/*.json')]" ) \
         || fail "Locale JSON test failed for $TARGET"
     [ -f "$TMP/deploy/S99qbot" ] || fail "deploy/S99qbot missing in $TARGET"
     echo "Pre-flight test passed."

@@ -162,24 +162,28 @@ class PreaddMixin(RouterContext):
             except QBittorrentError:
                 pass
 
+        assigned = self._default_category_for(user_id)   # an admin's choice for this person (Users → person)
+        if assigned and assigned not in cat_paths:
+            assigned = ""                                  # the category was removed in qBittorrent
         with self._lock:
             self._pending_adds[pid] = {
                 "user_id": user_id, "kind": kind, "label": label, "links": links or [], "filename": filename,
                 "content": content, "info_hash": info_hash, "is_duplicate": is_dup, "already_added_hash": "",
-                "fetching": False, "files": files, "folders": folders, "selected": selected, "category": "",
-                "categories": cats[:16], "cat_paths": cat_paths, "sequential": False, "paused": False,
-                "trackers": trackers, "created_at": time.monotonic(),
+                "fetching": False, "files": files, "folders": folders, "selected": selected, "category": assigned,
+                "category_locked": bool(assigned), "categories": cats[:16], "cat_paths": cat_paths,
+                "sequential": False, "paused": False, "trackers": trackers, "created_at": time.monotonic(),
             }
         return pid
 
     def _open_preadd_for_links(self, chat_id: int, user_id: int, links: list[str], approved: bool = False,
-                               label: str = "") -> None:
+                               label: str = "", request: dict[str, Any] | None = None) -> None:
         if label:
             label = truncate(label, 54)   # e.g. a search result title: an indexer link may carry its API key
         else:
             label = self._extract_magnet_name(links[0]) if len(links) == 1 else f"{len(links)} link"
         pid = self._create_pending(user_id=user_id, kind="links", label=label, links=links)
         self._pending_adds[pid]["approved"] = approved   # an admin approved this user's request
+        self._pending_adds[pid]["request"] = request
         text, markup = self._render_preadd(pid)
         self._send_msg(chat_id, text, reply_markup=markup)
 
@@ -208,7 +212,8 @@ class PreaddMixin(RouterContext):
             return
         self._handle_torrent_document(chat_id, user_id, document)
 
-    def _handle_torrent_document(self, chat_id: int, user_id: int, document: dict[str, Any], approved: bool = False) -> None:
+    def _handle_torrent_document(self, chat_id: int, user_id: int, document: dict[str, Any], approved: bool = False,
+                                 request: dict[str, Any] | None = None) -> None:
         filename = str(document.get("file_name") or "file.torrent")
         if not (filename.lower().endswith(".torrent") or str(document.get("mime_type") or "") == "application/x-bittorrent"):
             return
@@ -228,6 +233,7 @@ class PreaddMixin(RouterContext):
                 return
             pid = self._create_pending(user_id=user_id, kind="file", label=truncate(filename, 54), filename=filename, content=content)
             self._pending_adds[pid]["approved"] = approved
+            self._pending_adds[pid]["request"] = request
             text, markup = self._render_preadd(pid)
             self._send_msg(chat_id, text, reply_markup=markup)
         except TelegramError as exc:
@@ -263,7 +269,8 @@ class PreaddMixin(RouterContext):
             text += "\n" + self._tr.t("preadd_duplicate_warn")
 
         rows: list[list[dict[str, str]]] = [
-            [{"text": f"🏷 {self._tr.t('btn_category')}: {item['category'] or '—'}", "callback_data": f"pa:{pid}:cm"}]
+            [{"text": f"{'🔒' if item.get('category_locked') else '🏷'} {self._tr.t('btn_category')}: {item['category'] or '—'}",
+              "callback_data": f"pa:{pid}:cm"}]
         ]
         if len(files) > 1:
             pr = [{"text": f"📂 {self._tr.t('btn_preadd_files')} ({len(selected)}/{len(files)})", "callback_data": f"pa:{pid}:fm:0"}]
@@ -524,6 +531,9 @@ class PreaddMixin(RouterContext):
         if item["user_id"] != user_id and role is not Role.ADMIN:
             self._deny(cb_id)
             return
+        if act in ("cm", "cs") and item.get("category_locked") and role is not Role.ADMIN:
+            self._ack(cb_id, self._tr.t("preadd_category_locked"), alert=True)
+            return
         spec = self._PREADD_ACTIONS.get(act)
         if item.get("fetching") or spec is None or len(parts) < spec[1]:
             self._ack(cb_id)
@@ -653,6 +663,7 @@ class PreaddMixin(RouterContext):
                 pass
         self._update_msg(call.chat_id, call.msg_id, self._tr.t("preadd_cancelled"))
         self._ack(call.cb_id)
+        self._finish_request(call.item, None)
         return None
 
     def _preadd_confirm(self, call: _PreaddCall, args: list[str]) -> _View:
@@ -661,21 +672,30 @@ class PreaddMixin(RouterContext):
         if files and not selected:
             self._ack(call.cb_id, self._tr.t("preadd_select_one"), alert=True)
             return None
+        uid = int(item.get("user_id") or 0)
+        if not item.get("approved"):
+            # checked again here: several add dialogs may have been opened before any was confirmed
+            problem = self._quota_problem(uid, self._auth.get_role(uid), max(1, len(item.get("links") or [])))
+            if problem:
+                self._ack(call.cb_id, truncate(re.sub(r"<[^>]+>", "", problem), 190), alert=True)
+                return None
         with self._lock:
             self._pending_adds.pop(call.pid, None)
         self._ack(call.cb_id)  # answered at once: adding may wait a few seconds for qBittorrent
         added_hash = item.get("already_added_hash", "")
         self._record_adder(item)
+        ok = True
         if added_hash:  # metadata was fetched by adding the magnet paused: apply the selection to it
             self._apply_preadd_selection_to_qbt(added_hash, self._qbt.get_torrent_files(added_hash), item)
             if not item["paused"]:
                 self._qbt.resume_torrents(added_hash)
             done = self._tr.t("preadd_added_selective", selected=len(selected), total=len(files))
         elif item["kind"] == "links":
-            done = self._preadd_add_links(item)
+            ok, done = self._preadd_add_links(item)
         else:
-            done = self._preadd_add_file(item)
+            ok, done = self._preadd_add_file(item)
         self._update_msg(call.chat_id, call.msg_id, done)
+        self._finish_request(item, bool(ok))
         return None
 
     def _record_adder(self, item: dict[str, Any]) -> None:
@@ -687,7 +707,7 @@ class PreaddMixin(RouterContext):
         if uid and not item.get("approved") and self._auth.get_role(uid) is not Role.ADMIN:
             adders.count_add(self._state, uid, max(1, len(item.get("links") or [])))
 
-    def _preadd_add_links(self, item: dict[str, Any]) -> str:
+    def _preadd_add_links(self, item: dict[str, Any]) -> tuple[bool, str]:
         ok = self._qbt.add_magnet(
             urls="\n".join(item["links"]),
             save_path="" if item["category"] else self._default_save_path,
@@ -696,9 +716,9 @@ class PreaddMixin(RouterContext):
             sequential=item["sequential"],
             first_last_piece_prio=item["sequential"],
         )
-        return self._tr.t("added_magnet", count=len(item["links"])) if ok else self._tr.t("add_failed")
+        return ok, (self._tr.t("added_magnet", count=len(item["links"])) if ok else self._tr.t("add_failed"))
 
-    def _preadd_add_file(self, item: dict[str, Any]) -> str:
+    def _preadd_add_file(self, item: dict[str, Any]) -> tuple[bool, str]:
         files, selected = item["files"], item["selected"]
         partial = bool(files) and len(selected) < len(files)
         ok = self._qbt.add_torrent_file(
@@ -711,13 +731,13 @@ class PreaddMixin(RouterContext):
             first_last_piece_prio=item["sequential"],
         )
         if not ok:
-            return self._tr.t("add_failed")
+            return False, self._tr.t("add_failed")
         if partial and item["info_hash"]:
             full_hash, qbt_files = self._wait_for_torrent_files(item["info_hash"], timeout_sec=5.0)
             if full_hash and qbt_files:
                 self._apply_preadd_selection_to_qbt(full_hash, qbt_files, item)
                 if not item["paused"]:
                     self._qbt.resume_torrents(full_hash)
-                return self._tr.t("preadd_added_selective", selected=len(selected), total=len(files))
+                return True, self._tr.t("preadd_added_selective", selected=len(selected), total=len(files))
             self._logger.warning("File selection could not be applied to %s; the torrent stays paused.", item["filename"])
-        return self._tr.t("added_file", filename=escape_html(item["filename"]))
+        return True, self._tr.t("added_file", filename=escape_html(item["filename"]))

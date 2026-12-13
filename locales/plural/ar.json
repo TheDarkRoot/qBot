@@ -1,0 +1,29 @@
+{
+  "added_magnet": {
+    "few": "✅ أُضيفت <b>{count}</b> روابط تورنت إلى qBittorrent."
+  },
+  "dg_resume_done": {
+    "few": "▶️ استؤنفت {count} تورنتات."
+  },
+  "dash_dg_paused": {
+    "few": "⏸ {count} تورنتات موقوفة"
+  },
+  "rc_recovered_msg": {
+    "few": "🩺✅ <b>استُعيدت {count} تورنتات بها أخطاء تلقائيًا</b>\n{names}"
+  },
+  "wl_alert": {
+    "few": "👁 <b>قائمة المتابعة: {count} نتائج جديدة لـ «{q}»</b>"
+  },
+  "wl_checked": {
+    "few": "🔍 انتهى الفحص: <b>{count}</b> نتائج جديدة."
+  },
+  "rq_too_many": {
+    "many": "⏳ لديك بالفعل {count} طلبًا بانتظار الرد. يُرجى الانتظار حتى يرد المشرفون عليها."
+  },
+  "dg_cleanup_done": {
+    "few": "🧹 حُذفت <b>{count}</b> تورنتات مع ملفاتها، وتحرر نحو <b>{size}</b>."
+  },
+  "ix_test_ok": {
+    "few": "✅ وجد البحث التجريبي <b>{count}</b> نتائج."
+  }
+}

@@ -6,7 +6,7 @@ breaks only the feature that needs it, and the admins are told which package to 
 
 from __future__ import annotations
 
-import importlib
+import importlib.util
 import re
 from pathlib import Path
 
@@ -25,16 +25,25 @@ PACKAGES_FILE = Path(__file__).resolve().parent.parent / "deploy" / "entware-pac
 _PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+._-]*$")
 
 
+def _available(module: str) -> bool:
+    """Whether the module could be imported, without loading it (find_spec only imports its parents)."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def missing_packages(modules: dict[str, str] | None = None) -> list[str]:
-    """Packages whose modules cannot be imported, in a stable order (empty when all is well)."""
+    """Packages whose modules are missing, in a stable order (empty when all is well)."""
     missing: list[str] = []
     for module, package in (modules or ENTWARE_MODULES).items():
-        try:
-            importlib.import_module(module)
-        except ImportError:
-            if package not in missing:
-                missing.append(package)
+        if not _available(module) and package not in missing:
+            missing.append(package)
     return missing
+
+
+def valid_package_names(names: list[str]) -> list[str]:
+    return [n for n in names if _PKG_RE.match(str(n))]
 
 
 def required_packages(path: Path = PACKAGES_FILE) -> list[str]:

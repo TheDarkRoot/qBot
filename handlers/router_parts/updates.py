@@ -56,6 +56,9 @@ def _read_update_result(remove: bool = False) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+WHATS_NEW_RETRY_SEC = 3600.0   # GitHub unreachable: ask again after an hour
+
+
 class UpdateMixin(RouterContext):
     """Updates: GitHub version check, safe /update, rollback and reports."""
 
@@ -158,20 +161,28 @@ class UpdateMixin(RouterContext):
         return text, {"inline_keyboard": rows}
 
     def _whats_new_block(self, tag: str) -> str:
-        """The new release's highlights from its CHANGELOG.md (read once per version), with a link to the release."""
-        cache: dict[str, list[str]] | None = getattr(self, "_whats_new_cache", None)
+        """Highlights of every release between the running version and `tag` (from the CHANGELOG.md of
+        that tag), with a link to the release. Read once per version; when GitHub cannot be reached it
+        is not asked again for WHATS_NEW_RETRY_SEC, so the panel never waits for it twice."""
+        cache: dict[str, Any] | None = getattr(self, "_whats_new_cache", None)
         if cache is None:
             cache = {}
             self._whats_new_cache = cache
-        if tag not in cache:
+        entry = cache.get(tag)
+        if entry is None or (not entry["items"] and time.monotonic() - entry["at"] > WHATS_NEW_RETRY_SEC):
             items = fetch_whats_new(self._github_repo, tag, self._app_version)
-            if not items:
-                return ""   # not cached: tried again at the next check
             cache.clear()   # only the newest release is ever needed
-            cache[tag] = items
-        bullets = "\n".join(f"• {escape_html(item)}" for item in cache[tag])
+            entry = cache[tag] = {"items": items, "at": time.monotonic()}
+        groups: list[tuple[str, list[str]]] = entry["items"]
+        if not groups:
+            return ""
+        parts: list[str] = []
+        for version, bullets in groups:
+            if len(groups) > 1:
+                parts.append(f"<b>v{escape_html(version)}</b>")
+            parts.extend(f"• {escape_html(item)}" for item in bullets)
         url = f"https://github.com/{self._github_repo}/releases/tag/{tag}"
-        return "\n\n" + self._tr.t("update_whats_new", items=bullets, url=escape_html(url))
+        return "\n\n" + self._tr.t("update_whats_new", items="\n".join(parts), url=escape_html(url))
 
     def _signing_status_line(self) -> str:
         """For the update panel: are release signatures verified, and with which key?"""

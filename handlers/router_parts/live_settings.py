@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from core import clock
+from core import clock, push
 from core.settings_store import SettingsStore
 from handlers.router_parts.base import RouterContext
 
@@ -65,6 +65,7 @@ class LiveSettingsMixin(RouterContext):
             "computers": self._live_computers,
             "telegram": self._live_telegram,
             "search": self._live_search,
+            "push": self._live_push,
         })
         return listeners
 
@@ -95,6 +96,14 @@ class LiveSettingsMixin(RouterContext):
             auto.traffic.set_enabled(bool(changes["enabled"]))
         if "monthly_cap_gb" in changes and auto is not None:
             auto.traffic.set_cap(changes["monthly_cap_gb"])
+        if "cap_reset_day" in changes and auto is not None:
+            auto.traffic.set_reset_day(changes["cap_reset_day"])
+        if "cap_action" in changes and auto is not None:
+            auto.set_cap_action(str(changes["cap_action"]))
+        return None
+
+    def _live_push(self, changes: Changes) -> Effective:
+        push.CHANNEL.update(**changes)
         return None
 
     def _live_search(self, changes: Changes) -> Effective:

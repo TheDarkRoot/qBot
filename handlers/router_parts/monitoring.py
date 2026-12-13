@@ -177,6 +177,8 @@ class MonitoringMixin(RouterContext):
             filled = min(10, int(cap["pct"]) // 10)
             text += "\n\n" + self._tr.t("tf_cap_line", used=fs(cap["used"]), cap=fs(cap["cap"]), pct=int(cap["pct"]),
                                          bar="█" * filled + "·" * (10 - filled))
+            if meter.reset_day != 1:
+                text += "\n" + self._tr.t("tf_cap_period", period=cap["month"])
         if not meter.enabled:
             text += "\n\n" + self._tr.t("tf_disabled_hint")
         if banner:
@@ -185,6 +187,12 @@ class MonitoringMixin(RouterContext):
         rows = [
             [{"text": f"{'🟢' if meter.enabled else '⚪'} {self._tr.t('btn_tf_toggle')}", "callback_data": "tf:tg"}],
             [{"text": f"📏 {self._tr.t('btn_tf_cap')}: {cap_label}", "callback_data": "tf:cap"}],
+        ]
+        if meter.cap_gb:
+            turtle = str(self._cfg_section("traffic").get("cap_action") or "none") == "turtle"
+            rows.append([{"text": f"📅 {self._tr.t('btn_tf_reset_day', day=meter.reset_day)}", "callback_data": "tf:rd"},
+                         {"text": f"{'🐢' if turtle else '⬜'} {self._tr.t('btn_tf_cap_turtle')}", "callback_data": "tf:ct"}])
+        rows += [
             [{"text": f"🗑 {self._tr.t('btn_tf_reset')}", "callback_data": "tf:rs"}],
             [
                 self._btn_back("hb:sy"),
@@ -221,15 +229,38 @@ class MonitoringMixin(RouterContext):
         elif sub == "rsok":
             meter.reset()
             banner = self._tr.t("tf_reset_done")
-        elif sub == "cap":
-            self._arm_input(chat_id, user_id, "tf_cap", msg_id, {})
-            self._update_msg(chat_id, msg_id, self._tr.t("tf_prompt_cap"),
+        elif sub in ("cap", "rd"):
+            field, prompt = ("tf_cap", "tf_prompt_cap") if sub == "cap" else ("tf_rd", "tf_prompt_reset_day")
+            self._arm_input(chat_id, user_id, field, msg_id, {})
+            self._update_msg(chat_id, msg_id, self._tr.t(prompt),
                              reply_markup={"inline_keyboard": [[self._btn_cancel("tf:m")]]})
             self._ack(cb_id)
             return
+        elif sub == "ct":
+            turtle = str(self._cfg_section("traffic").get("cap_action") or "none") == "turtle"
+            self._settings.save({("traffic", "cap_action"): "none" if turtle else "turtle"})
+            toast = self._tr.t("off_label" if turtle else "on_label")
         text, markup = self._render_traffic_panel(banner)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, toast)
+
+    def _consume_traffic_reset_day_input(self, chat_id: int, user_id: int, panel_msg_id: int, val: str) -> bool:
+        banner = ""
+        if val.lower() not in ("/cancel", "/iptal"):
+            day = int(val.strip()) if val.strip().isdigit() else 0
+            if not 1 <= day <= 28:
+                self._arm_input(chat_id, user_id, "tf_rd", panel_msg_id, {})
+                self._update_msg(chat_id, panel_msg_id, f"{self._tr.t('tf_reset_day_invalid')}\n\n{self._tr.t('tf_prompt_reset_day')}",
+                                 reply_markup={"inline_keyboard": [[self._btn_cancel("tf:m")]]})
+                return True
+            try:
+                self._settings.save({("traffic", "cap_reset_day"): day})
+                banner = self._tr.t("settings_saved")
+            except ConfigError as exc:
+                banner = self._tr.t("settings_save_fail", error=escape_html(str(exc)[:180]))
+        text, markup = self._render_traffic_panel(banner)
+        self._update_msg(chat_id, panel_msg_id, text, reply_markup=markup)
+        return True
 
     def _consume_traffic_cap_input(self, chat_id: int, user_id: int, panel_msg_id: int, val: str) -> bool:
         banner = ""

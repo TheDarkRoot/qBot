@@ -8,7 +8,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from api.qbittorrent import QBittorrentAuthError, QBittorrentBannedError, QBittorrentError
+from core import deps
 from handlers.features._shared import FeatureBase
+from monitor.entware_ops import install_opkg_packages
 from telegram.client import TelegramError, escape_html
 
 if TYPE_CHECKING:
@@ -116,12 +118,32 @@ class StartupNoticesMixin(FeatureBase):
         names = " ".join(escape_html(p) for p in packages)
         for admin_id in admin_ids:
             with self._tr.for_user(admin_id):
+                markup = {"inline_keyboard": [[{"text": f"📦 {self._tr.t('btn_deps_install')}", "callback_data": "qs:pk"}]]}
                 try:
-                    self._send_msg(admin_id, self._tr.t("deps_missing", packages=names))
+                    self._send_msg(admin_id, self._tr.t("deps_missing", packages=names), reply_markup=markup)
                 except TelegramError as exc:
                     self._logger.warning("Could not send the missing package notice to %s: %s", admin_id, exc)
 
+    def _install_missing_bg(self, chat_id: int, msg_id: int, packages: list[str]) -> None:
+        res = install_opkg_packages(deps.valid_package_names(packages))
+        still = deps.missing_packages()
+        if res.get("ok") and not still:
+            text = self._tr.t("deps_installed", packages=escape_html(" ".join(packages)))
+        else:
+            text = self._tr.t("deps_install_failed", error=escape_html(str(res.get("error") or ", ".join(still))[:240]))
+        self._update_msg(chat_id, msg_id, text)
+
     def _cb_qs(self, ctx: CallbackCtx) -> None:
+        if ctx.parts[1] == "pk":
+            missing = deps.missing_packages()
+            if not missing:
+                self._ack(ctx.cb_id, self._tr.t("deps_all_present"), alert=True)
+                self._update_msg(ctx.chat_id, ctx.msg_id, self._tr.t("deps_all_present"))
+                return
+            self._ack(ctx.cb_id, self._tr.t("deps_installing"))
+            self._audit.record(ctx.user_id, "qs:pk", "opkg install", " ".join(missing))
+            self._run_bg(self._install_missing_bg, ctx.chat_id, ctx.msg_id, missing)
+            return
         if ctx.parts[1] != "rt":
             self._ack(ctx.cb_id)
             return

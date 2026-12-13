@@ -883,7 +883,7 @@ class UpdatePanelTests(unittest.TestCase):
         text, buttons = self._panel((None, "GitHub unreachable"))
         self.assertIn("GitHub unreachable", text)
         self.assertNotIn("up:go", buttons)
-        rb_text, rb_mk = self.r._render_rollback_confirm()
+        rb_text, _rb_mk = self.r._render_rollback_confirm()
         self.assertIn("v2.27.0", rb_text)
         self.r._send_update_check(100, None, cb_id="cb")
         self.assertTrue(self.r.sent_msgs)

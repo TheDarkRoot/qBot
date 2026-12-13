@@ -1,0 +1,38 @@
+{
+  "added_magnet": {
+    "one": "✅ <b>{count}</b> Torrent-Link zu qBittorrent hinzugefügt."
+  },
+  "dg_resume_done": {
+    "one": "▶️ {count} Torrent fortgesetzt."
+  },
+  "dash_dg_paused": {
+    "one": "⏸ {count} Torrent pausiert"
+  },
+  "rc_recovered_msg": {
+    "one": "🩺✅ <b>{count} fehlerhafter Torrent automatisch wiederhergestellt</b>\n{names}"
+  },
+  "wl_alert": {
+    "one": "👁 <b>Beobachtungsliste: {count} neues Ergebnis für „{q}“</b>"
+  },
+  "wl_checked": {
+    "one": "🔍 Prüfung abgeschlossen: <b>{count}</b> neues Ergebnis."
+  },
+  "qp_applied": {
+    "one": "✅ {count} qBittorrent-Einstellung geändert. Unten können Sie es rückgängig machen."
+  },
+  "rq_too_many": {
+    "one": "⏳ Sie haben bereits {count} offene Anfrage. Bitte warten Sie, bis die Admins sie beantwortet haben."
+  },
+  "dg_cleanup_done": {
+    "one": "🧹 <b>{count}</b> Torrent wurde mit seinen Dateien gelöscht; etwa <b>{size}</b> wurden frei."
+  },
+  "ix_test_ok": {
+    "one": "✅ Die Testsuche hat <b>{count}</b> Ergebnis gefunden."
+  },
+  "batch_paused_done": {
+    "one": "{count} fertiger Torrent pausiert."
+  },
+  "quota_left": {
+    "one": "🚫 Damit würden Sie Ihr Tageslimit von {limit} Torrents überschreiten: Heute können Sie noch {count} weiteren hinzufügen."
+  }
+}

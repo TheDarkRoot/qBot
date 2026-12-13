@@ -44,7 +44,7 @@ class RouterContext:
         _app_version: str
         _github_repo: str
         _latest_tag: str | None
-        _whats_new_cache: dict[str, list[str]]
+        _whats_new_cache: dict[str, Any]
         _per_page: int
         _secrets: list[str]
         _allow_groups: bool

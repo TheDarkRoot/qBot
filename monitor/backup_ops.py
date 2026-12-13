@@ -33,6 +33,8 @@ _SECRET_FIELDS = (
     ("heartbeat", "url"),
     ("media_server", "token"),
     ("search", "indexer_key"),
+    ("push", "url"),       # an ntfy topic in the address works like a password
+    ("push", "token"),
 )
 
 

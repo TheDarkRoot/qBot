@@ -19,12 +19,15 @@ Contributions, bug reports, and new locale translations are welcome.
 - `handlers/routing.py` — the **callback routing table**: every `kind` prefix of `callback_data` with its admin rule and minimum parts, the `CallbackCtx` passed to handlers and the text-input kinds.
 - `handlers/commands.py` — the **command registry**: the single source for command handling, the Telegram `/` menu (per language and role) and `/help`.
 - `handlers/features/` — one module per feature panel (RSS, services, OOM guardian, digest, quiet hours, backup, profiles, …). Shared helpers live in `_shared.py` (`FeatureBase`).
-- `handlers/router_parts/` — the core screens (menus/dashboard, settings, torrents, add wizard, updates, security, monitoring, exports, system, computer, terminal), `command_handlers.py`, `core_callbacks.py` and `live_settings.py` (settings → running services).
+- `handlers/router_parts/` — the core screens (menus/dashboard, settings, torrents, add wizard, updates, security, monitoring, exports, system, computer, terminal), `access.py` (who may see and add what: languages, own-only lists, daily limits, assigned categories), `command_handlers.py`, `core_callbacks.py` and `live_settings.py` (settings → running services).
 - `core/settings_store.py` — the **only** code that writes `config.json` at run time.
 - `core/dispatcher.py` — updates of one chat are handled in order on a worker, different chats in parallel; the poll loop never runs a handler.
 - `core/`, `monitor/`, `api/`, `telegram/` — services, system helpers, and stdlib HTTP clients.
 - `locales/*.json` — 17 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh, ja, ko, pl, vi).
-- `core/automation_parts/` — the background automations (disk, backup, health, digest, tasks, watchlist), mixed into `core/automation.AutomationService`.
+- `core/automation_parts/` — the background automations (disk, backup, health, digest, tasks, watchlist), mixed into `core/automation.AutomationService`. Other parts can run periodic upkeep from its loop with `add_periodic(fn, every_sec)`.
+- `core/notifier_parts/` — the watchdog and auto recovery of `core/notifier.CompletionNotifier`; `context.py` declares the attributes they share for mypy.
+- `core/push.py` — the second notification channel (ntfy / Gotify). Alert services call `push.CHANNEL.mirror(text, critical)` from their `_broadcast()`; it sends once per alert (`localize.first_group()`).
+- `core/user_prefs.py` — per-person settings in `state.json` (category, daily limits, finish notices).
 - `core/fileio.py` — crash-safe writes (mode-600 temporary file, fsync, rename, directory fsync) and the `.bak` fallback for `config.json` / `state.json`. `StateStore` batches writes (`set(..., durable=True)` for values that must be on disk at once).
 - `deploy/S99qbot` — the Entware service script and supervisor (restart with back-off, crash report in `.crash_report`, read by `core/crash.py` at the next start).
 
@@ -91,7 +94,7 @@ For every release: add the changes to `CHANGELOG.md`, then `git tag -s vX.Y.Z -m
 ## Adding a Feature Panel
 
 1. Create `handlers/features/<name>.py` with a mixin that inherits `FeatureBase`: a `render_<name>_panel()` method, a button handler `_cb_<kind>(self, ctx)` and, when the panel asks for text, `_input_<kind>(self, chat_id, field, panel_msg_id, val, meta, cancelled)`. Pending text inputs are named `"<kind>:<field>"`.
-2. Register the mixin in `FEATURE_MIXINS` and its route in `FEATURE_ROUTES` (`handlers/features/__init__.py`): `kind -> (minimum callback parts, takes text input)`, and add the mixin to the base classes of `BotRouter` (`handlers/router.py`); `tests/test_structure.py` checks all three. Feature routes are admin-only unless the kind is listed in `OPERATOR_FEATURES` (torrent control only).
+2. Register the mixin in `FEATURE_MIXINS` and its route in `FEATURE_ROUTES` (`handlers/features/__init__.py`): `kind -> (minimum callback parts, takes text input)`, and add the mixin to the base classes of `BotRouter` (`handlers/router.py`); `tests/test_structure.py` checks all three. Feature routes are admin-only unless the kind is listed in `OPERATOR_FEATURES` (torrent control only) or `PUBLIC_FEATURES` (everyone the bot knows, such as `/me`; such a handler must only ever act on the caller's own data).
 3. Build the UI with the shared helpers: `self._ack()`, `self._deny()`, `self._btn_back()`, `self._btn_home()`, `self._btn_cancel()`, `self._btn_refresh()`; keep `callback_data` within 64 bytes.
 4. Add the entry screen to the seeds of `tests/test_panels.py`; the crawler then presses every reachable button and answers every text prompt.
 
@@ -111,6 +114,8 @@ The Telegram `/` menu and `/help` are generated from the registry; nothing else 
 ## Adding or Changing Text
 
 Every key must exist in **all** `locales/*.json` files with the same `{placeholders}`; `tests/test_locales.py` enforces this. Texts are sent with Telegram's HTML parse mode: escape `&`, `<` and `>` as `&amp;`, `&lt;` and `&gt;` (button labels and command descriptions are plain text). The crawler test checks every message against Telegram's HTML and length rules.
+
+**Plural forms:** a text with a `{count}` can get variants in `locales/plural/<lang>.json` (`{"key": {"one": "…", "few": "…", "many": "…"}}`); `t(key, count=n)` picks the variant of the language's category for `n` (`core/plural.py`) and falls back to the normal text, which serves as "other". Languages without plural forms after numbers need no file. `tests/test_v231.py` checks the files (known keys, valid categories, same placeholders and tags), and every translation must keep the HTML tags of the English text.
 
 Numbers, sizes, speeds and durations go through `core/formatters.py` (`format_size`, `format_speed`, `format_duration`, `fmt_num`, `fmt_pct_sign`) so that they follow the reader's language. Background notifications are sent with `@per_recipient_language` (`core/localize.py`) so each admin receives them in their own language; such methods must only build and send the message (no other side effects).
 

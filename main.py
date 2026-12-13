@@ -16,7 +16,7 @@ from api.qbittorrent import (
     QBittorrentClient,
     QBittorrentError,
 )
-from core import clock, crash, deps
+from core import clock, crash, deps, push
 from core.auth import AuthManager
 from core.automation import AutomationService
 from core.config import CONFIG_RESTORED_WARNING, ConfigError, load_config, update_config_values
@@ -40,7 +40,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.30.0"
+APP_VERSION = "2.31.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -179,7 +179,9 @@ def collect_secrets(cfg: dict[str, Any]) -> list[str]:
     """Values that must never appear in logs (bot token and every qBittorrent password)."""
     secrets = [cfg["telegram"]["bot_token"], cfg["qbittorrent"]["password"]]
     for token in (str((cfg.get("media_server") or {}).get("token") or ""),
-                  str((cfg.get("search") or {}).get("indexer_key") or "")):
+                  str((cfg.get("search") or {}).get("indexer_key") or ""),
+                  str((cfg.get("push") or {}).get("url") or ""),
+                  str((cfg.get("push") or {}).get("token") or "")):
         if token:
             secrets.append(token)
     for prof in (cfg.get("servers") or {}).get("profiles") or []:
@@ -356,6 +358,7 @@ def build_services(
         return True
 
     heartbeat = Heartbeat(cfg.get("heartbeat", {}), stop_event, _healthy, user_agent=f"qBot/{APP_VERSION}")
+    push.CHANNEL.configure(cfg.get("push") or {})
 
     auth = AuthManager(admin_ids=admin_ids, user_ids=cfg["telegram"]["user_ids"], operator_ids=cfg["telegram"].get("operator_ids", []))
     router = BotRouter(

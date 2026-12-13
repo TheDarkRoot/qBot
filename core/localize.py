@@ -18,6 +18,12 @@ _LOCAL = threading.local()
 F = TypeVar("F", bound=Callable[..., Any])
 
 
+def first_group() -> bool:
+    """True outside a language group and in the first one: things that should happen once per alert
+    (the ntfy / Gotify copy, core/push.py) check this."""
+    return bool(getattr(_LOCAL, "first", True))
+
+
 def recipients(service: Any) -> list[int]:
     """Recipients of the current language group; without a group, all of the service's recipients."""
     override = getattr(_LOCAL, "ids", None)
@@ -43,12 +49,14 @@ def per_recipient_language(method: F) -> F:
         tr = self._tr
         groups = group_by_language(tr, [int(c) for c in getattr(self, "_chat_ids", [])])
         try:
-            for lang, ids in groups.items():
+            for index, (lang, ids) in enumerate(groups.items()):
                 _LOCAL.ids = ids
+                _LOCAL.first = index == 0
                 with tr.using(lang):
                     method(self, *args, **kwargs)
         finally:
             _LOCAL.ids = None
+            _LOCAL.first = True
         return None
 
     return wrapper  # type: ignore[return-value]

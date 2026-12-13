@@ -2,6 +2,36 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.31.0] — 2026-12
+
+### Added
+- **/me — my settings:** everyone sees their role, language, today's additions against their limits, the category assigned to them and their waiting requests (which they can withdraw), and can switch their finish notices on or off.
+- **Per-person settings** (Settings → Users → ⚙️ next to a person): a **category** (everything they add goes to that qBittorrent category and its folder; they cannot change it in the add dialog) and their own daily limits, which replace the global ones.
+- **Daily GB limit** for users and operators (5–100 GB a day, globally or per person), next to the daily number of torrents.
+- **/requests:** the waiting torrent requests with Approve / Reject buttons, also linked from Settings → Users. Once one admin decides, every admin's copy shows the outcome.
+- **Second notification channel:** important alerts are also sent to **ntfy** or **Gotify** (Settings → Notifications → 📣), so they arrive when Telegram cannot be reached. Address and token are deleted from the chat, masked in logs and left out of safe backups.
+- **Traffic plan reset day** (`/traffic` → 📅): the limit can follow your plan's period (for example the 15th to the 14th) instead of the calendar month, and **turtle mode at 100 %** switches qBittorrent's alternative speed limits on at the limit and off when the next period starts.
+- **Prowlarr / Jackett categories** (`/search` → Engines → 🔌 → 🗂): search only movies, TV, music, books, PC software, consoles or other.
+- **Install missing Entware packages from Telegram:** the start-up notice about missing packages (for example `python3-xml`) has an **📦 Install Now** button (PIN-protected, written to the audit log).
+- **Plural forms:** texts with a number use the right form in Russian, Ukrainian, Polish, Arabic, French, Portuguese and the other languages with plurals (`locales/plural/`).
+
+### Changed
+- **Requests:** the person hears "approved" only once the torrent was really added (or that it could not be added, or that the admin cancelled), can withdraw a waiting request in `/me`, and is told when nobody answered within a week.
+- **Daily limit:** every link of a message counts, and the limit is checked again when the add dialog is confirmed, so several open dialogs can no longer go past it.
+- **What's new** lists the highlights of every release since the installed one, not only the newest; when GitHub cannot be reached it is not asked again for an hour.
+- **Users who see only their own torrents** also see only their own counts on the dashboard and on `/start`.
+- Who added which torrent is forgotten only after the torrent has been missing from qBittorrent for a whole day, so a restart of qBittorrent no longer loses it.
+- Missing Entware packages are detected without importing the modules.
+- `handlers/router.py` and `core/notifier.py` were split (`router_parts/access.py`, `notifier_parts/`); coverage gate raised to 84 %.
+
+### Fixed
+- **Jackett** rejected the API key in a header: it is now sent as the `apikey` parameter Jackett expects (masked in logs), and leechers are no longer counted twice (Jackett's peers include the seeders). Prowlarr is asked for torrent indexers only.
+- **qBittorrent 5.2** answers a successful add with JSON instead of `Ok.`; such adds were reported as failed.
+- The dashboard compared beta and release versions as text and could offer an "update" to an older version.
+- A background error was reported twice in the message it belonged to.
+- Several German, Spanish, French, Indonesian, Italian, Portuguese and Russian texts lacked the `/cancel` hint, examples or explanations that the English text has; they are complete again.
+- Turtle mode switched on by hand is no longer reported as switched on by the traffic limit (and is not switched off by qBot later).
+
 ## [2.30.0] — 2026-12
 
 ### Added

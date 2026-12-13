@@ -476,7 +476,9 @@ class AdderTests(unittest.TestCase):
         self.assertEqual(adders.take_notice(st, h2.upper()), 43)
         self.assertIsNone(adders.take_notice(st, h2), "told once")
         self.assertEqual(adders.owner(st, h2), 43, "kept for My torrents (v2.30)")
-        self.assertEqual(adders.prune(st, [h2], now=1000.0 + adders.PRUNE_GRACE_SEC + 1), 1)
+        first = 1000.0 + adders.PRUNE_GRACE_SEC + 1
+        self.assertEqual(adders.prune(st, [h2], now=first), 0, "v2.31: first only marked as missing")
+        self.assertEqual(adders.prune(st, [h2], now=first + adders.GONE_GRACE_SEC + 1), 1)
         self.assertIsNone(adders.owner(st, h1), "deleted from qBittorrent: forgotten")
         with mock.patch.object(adders, "MAX_ENTRIES", 3):
             adders.record(st, [f"{n:040x}" for n in range(5)], 1, now=5000.0)
@@ -685,7 +687,7 @@ class AutomationV229Tests(unittest.TestCase):
         auto._qbt.get_transfer_info.return_value = {"dl_info_speed": 2_000_000, "up_info_speed": 100_000}
         auto._sample_speed()
         auto._sample_speed()                                  # within a minute: ignored
-        dl, ul, peak_dl, _peak_ul = auto.speed_history.series()
+        dl, _ul, peak_dl, _peak_ul = auto.speed_history.series()
         self.assertEqual(dl[-1], 2_000_000)
         self.assertEqual(peak_dl, 2_000_000)
         self.assertEqual(auto._qbt.get_transfer_info.call_count, 1)
@@ -708,7 +710,7 @@ class SpeedHistoryTests(unittest.TestCase):
         h.add(100, 10, now=base + 10)
         h.add(300, 30, now=base + 20)
         h.add(50, 5, now=base + 3600 + 10)
-        dl, ul, peak_dl, peak_ul = h.series(now=base + 3600 + 20)
+        dl, _ul, peak_dl, peak_ul = h.series(now=base + 3600 + 20)
         self.assertEqual(len(dl), HOURS)
         self.assertEqual(dl[-2:], [200.0, 50.0])
         self.assertEqual((peak_dl, peak_ul), (300.0, 30.0))

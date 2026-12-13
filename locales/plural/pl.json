@@ -1,0 +1,62 @@
+{
+  "added_magnet": {
+    "one": "✅ Dodano <b>{count}</b> link torrent do qBittorrent.",
+    "few": "✅ Dodano <b>{count}</b> linki torrent do qBittorrent.",
+    "many": "✅ Dodano <b>{count}</b> linków torrent do qBittorrent."
+  },
+  "dg_resume_done": {
+    "one": "▶️ Wznowiono {count} torrent.",
+    "few": "▶️ Wznowiono {count} torrenty.",
+    "many": "▶️ Wznowiono {count} torrentów."
+  },
+  "dash_dg_paused": {
+    "one": "⏸ {count} torrent wstrzymany",
+    "few": "⏸ {count} torrenty wstrzymane",
+    "many": "⏸ {count} torrentów wstrzymanych"
+  },
+  "rc_recovered_msg": {
+    "one": "🩺✅ <b>Automatycznie odzyskano {count} torrent z błędem</b>\n{names}",
+    "few": "🩺✅ <b>Automatycznie odzyskano {count} torrenty z błędem</b>\n{names}",
+    "many": "🩺✅ <b>Automatycznie odzyskano {count} torrentów z błędem</b>\n{names}"
+  },
+  "wl_alert": {
+    "one": "👁 <b>Lista obserwowanych: {count} nowy wynik dla „{q}”</b>",
+    "few": "👁 <b>Lista obserwowanych: {count} nowe wyniki dla „{q}”</b>",
+    "many": "👁 <b>Lista obserwowanych: {count} nowych wyników dla „{q}”</b>"
+  },
+  "wl_checked": {
+    "one": "🔍 Sprawdzanie zakończone: <b>{count}</b> nowy wynik.",
+    "few": "🔍 Sprawdzanie zakończone: <b>{count}</b> nowe wyniki.",
+    "many": "🔍 Sprawdzanie zakończone: <b>{count}</b> nowych wyników."
+  },
+  "qp_applied": {
+    "one": "✅ Zmieniono {count} ustawienie qBittorrent. Możesz to cofnąć poniżej.",
+    "few": "✅ Zmieniono {count} ustawienia qBittorrent. Możesz to cofnąć poniżej.",
+    "many": "✅ Zmieniono {count} ustawień qBittorrent. Możesz to cofnąć poniżej."
+  },
+  "rq_too_many": {
+    "one": "⏳ Masz już {count} oczekującą prośbę. Poczekaj, aż administratorzy na nią odpowiedzą.",
+    "few": "⏳ Masz już {count} oczekujące prośby. Poczekaj, aż administratorzy na nie odpowiedzą.",
+    "many": "⏳ Masz już {count} oczekujących próśb. Poczekaj, aż administratorzy na nie odpowiedzą."
+  },
+  "dg_cleanup_done": {
+    "one": "🧹 Usunięto <b>{count}</b> torrent razem z plikami; zwolniono około <b>{size}</b>.",
+    "few": "🧹 Usunięto <b>{count}</b> torrenty razem z plikami; zwolniono około <b>{size}</b>.",
+    "many": "🧹 Usunięto <b>{count}</b> torrentów razem z plikami; zwolniono około <b>{size}</b>."
+  },
+  "ix_test_ok": {
+    "one": "✅ Wyszukiwanie testowe znalazło <b>{count}</b> wynik.",
+    "few": "✅ Wyszukiwanie testowe znalazło <b>{count}</b> wyniki.",
+    "many": "✅ Wyszukiwanie testowe znalazło <b>{count}</b> wyników."
+  },
+  "batch_paused_done": {
+    "one": "Wstrzymano {count} ukończony torrent.",
+    "few": "Wstrzymano {count} ukończone torrenty.",
+    "many": "Wstrzymano {count} ukończonych torrentów."
+  },
+  "quota_left": {
+    "one": "🚫 Przekroczyłoby to dzienny limit {limit} torrentów: dziś możesz dodać jeszcze {count} torrent.",
+    "few": "🚫 Przekroczyłoby to dzienny limit {limit} torrentów: dziś możesz dodać jeszcze {count} torrenty.",
+    "many": "🚫 Przekroczyłoby to dzienny limit {limit} torrentów: dziś możesz dodać jeszcze {count} torrentów."
+  }
+}

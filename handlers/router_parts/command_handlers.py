@@ -35,7 +35,7 @@ class CommandHandlersMixin(RouterContext):
     # ---- Genel ----
 
     def _cmd_start(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
-        torrents = self._qbt.get_torrents()
+        torrents = self._visible(self._qbt.get_torrents())
         self._send_msg(
             chat_id,
             self._tr.t(
@@ -208,3 +208,6 @@ class CommandHandlersMixin(RouterContext):
 
     def _cmd_audit(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
         self._panel(chat_id, self._render_audit_panel())
+
+    def _cmd_requests(self, chat_id: int, user_id: int, is_admin: bool, arg: str) -> None:
+        self._panel(chat_id, self.render_requests_list())

@@ -15,6 +15,29 @@ from collections.abc import Iterable
 from typing import Any
 
 
+def add_succeeded(raw: bytes) -> bool:
+    """Whether torrents/add added something. Up to qBittorrent 5.1 the answer is "Ok." or "Fails.";
+    from 5.2 on it is JSON with counters such as success_count / failure_count and added_torrent_ids."""
+    text = raw.decode("utf-8", errors="replace").strip()
+    if text == "Ok.":
+        return True
+    if text == "Fails." or not text.startswith("{"):
+        return False
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    ids = data.get("added_torrent_ids")
+    if isinstance(ids, list) and ids:
+        return True
+    counts = [data.get(k) for k in ("success_count", "pending_count") if k in data]
+    if counts:
+        return any(isinstance(c, (int, float)) and c > 0 for c in counts)
+    return "failure_count" not in data or not data.get("failure_count")
+
+
 class QBittorrentError(Exception):
     """Base exception for qBittorrent API errors."""
 
@@ -526,7 +549,7 @@ class QBittorrentClient:
         )
         fields["urls"] = urls
         raw = self._request("POST", "/api/v2/torrents/add", data=fields)
-        return raw.decode("utf-8", errors="replace").strip() == "Ok."
+        return add_succeeded(raw)
 
     def add_torrent_file(
         self,
@@ -551,7 +574,7 @@ class QBittorrentClient:
             data=fields,
             files=[("torrents", filename, content)],
         )
-        return raw.decode("utf-8", errors="replace").strip() == "Ok."
+        return add_succeeded(raw)
 
     # ---- Torrent control, rename, location, category/tags, queue and trackers ----
 

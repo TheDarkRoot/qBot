@@ -58,6 +58,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "user_requests": True,         # users who may not add can ask an admin instead (v2.30)
         "users_see_own_only": False,   # read-only users see only the torrents they added (v2.30)
         "user_daily_limit": 0,         # torrents a non-admin may add per day, 0 = no limit (v2.30)
+        "user_daily_gb": 0,            # gigabytes a non-admin may add per day, 0 = no limit (v2.31)
         "notify_adders": True,
         "poll_timeout": 30,
         "allow_groups": False,
@@ -175,6 +176,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "traffic": {
         "enabled": False,
         "monthly_cap_gb": 0,   # v2.30: monthly limit of the internet plan (download + upload), 0 = off
+        "cap_reset_day": 1,    # v2.31: day of the month the plan's allowance starts again (1–28)
+        "cap_action": "none",  # v2.31: "turtle" = switch on qBittorrent's alternative speed limits at 100 %
     },
     "computer": {
         "name": "",
@@ -206,6 +209,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "indexer_kind": "prowlarr",   # Prowlarr / Jackett (v2.30): "prowlarr" or "jackett"
         "indexer_url": "",
         "indexer_key": "",
+        "indexer_categories": [],     # v2.31: Newznab top-level categories to search (empty = all)
     },
     "watchlist": {
         "enabled": False,
@@ -231,6 +235,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "enabled": False,
         "url": "",
         "interval_min": 5,
+    },
+    "push": {                  # v2.31: second channel for alerts (ntfy or Gotify)
+        "kind": "",            # "ntfy" | "gotify" | "" (off)
+        "url": "",             # ntfy: https://ntfy.sh/<topic>; Gotify: https://gotify.example.com
+        "token": "",           # ntfy access token (optional) or Gotify application token
+        "only_critical": True, # False: every alert, not only the important ones
     },
     "disk_forecast": {
         "enabled": False,
