@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Restart Otomatis: {value}",
   "wd_auto_line": "🔁 Restart otomatis qBittorrent: <b>{value}</b>",
   "wd_auto_after": "setelah {minutes} menit",
-  "wd_auto_needs_cmd": "Atur dulu perintah restart qBittorrent."
+  "wd_auto_needs_cmd": "Atur dulu perintah restart qBittorrent.",
+  "pin_ok_working": "🔓 PIN diterima. Sedang diproses…",
+  "pin_action_done": "✅ Selesai.",
+  "input_expired": "⌛ <b>Waktu habis.</b> Pertanyaan ini tidak dijawab dalam {minutes} menit, jadi balasan tidak digunakan. Silakan ketuk tombolnya lagi."
 }

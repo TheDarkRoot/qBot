@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "إعادة التشغيل التلقائي: {value}",
   "wd_auto_line": "🔁 إعادة تشغيل qBittorrent تلقائيًا: <b>{value}</b>",
   "wd_auto_after": "بعد {minutes} دقيقة",
-  "wd_auto_needs_cmd": "اضبط أمر إعادة تشغيل qBittorrent أولًا."
+  "wd_auto_needs_cmd": "اضبط أمر إعادة تشغيل qBittorrent أولًا.",
+  "pin_ok_working": "🔓 تم قبول رمز PIN. جارٍ التنفيذ…",
+  "pin_action_done": "✅ تم.",
+  "input_expired": "⌛ <b>انتهى الوقت.</b> لم تتم الإجابة عن هذا السؤال خلال {minutes} دقائق، لذلك لم يُستخدم الرد. يُرجى الضغط على الزر مرة أخرى."
 }

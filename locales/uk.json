@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Автоперезапуск: {value}",
   "wd_auto_line": "🔁 Автоперезапуск qBittorrent: <b>{value}</b>",
   "wd_auto_after": "через {minutes} хв",
-  "wd_auto_needs_cmd": "Спочатку задайте команду перезапуску qBittorrent."
+  "wd_auto_needs_cmd": "Спочатку задайте команду перезапуску qBittorrent.",
+  "pin_ok_working": "🔓 PIN прийнято. Виконується…",
+  "pin_action_done": "✅ Готово.",
+  "input_expired": "⌛ <b>Час вичерпано.</b> На це питання не відповіли за {minutes} хв., тому відповідь не використано. Натисніть кнопку ще раз."
 }

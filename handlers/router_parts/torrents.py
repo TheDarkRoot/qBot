@@ -529,6 +529,8 @@ class TorrentViewMixin(RouterContext):
                     rem = int(round(et - time.monotonic()))
                     done = rem <= 0 or is_paused_state(str(t.get("state", ""))) or (inc and float(t.get("progress", 0.0)) >= 1.0)
                     nt, nm = self._build_detail_view(t, short_hash, flt, page, is_admin, live_remaining=None if done else rem)
+                    if sev.is_set():   # a button was pressed meanwhile: never paint the old view over its screen
+                        return
                     self._tg.edit_message_text(chat_id, tmid, nt, reply_markup=nm)
                     if done:
                         return

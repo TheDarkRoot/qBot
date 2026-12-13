@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "راه‌اندازی خودکار: {value}",
   "wd_auto_line": "🔁 راه‌اندازی دوبارهٔ خودکار qBittorrent: <b>{value}</b>",
   "wd_auto_after": "پس از {minutes} دقیقه",
-  "wd_auto_needs_cmd": "ابتدا فرمان راه‌اندازی دوبارهٔ qBittorrent را تنظیم کنید."
+  "wd_auto_needs_cmd": "ابتدا فرمان راه‌اندازی دوبارهٔ qBittorrent را تنظیم کنید.",
+  "pin_ok_working": "🔓 PIN پذیرفته شد. در حال انجام…",
+  "pin_action_done": "✅ انجام شد.",
+  "input_expired": "⌛ <b>زمان تمام شد.</b> به این پرسش در {minutes} دقیقه پاسخ داده نشد، بنابراین پاسخ استفاده نشد. لطفاً دوباره دکمه را بزنید."
 }

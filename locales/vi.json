@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Tự khởi động lại: {value}",
   "wd_auto_line": "🔁 Tự khởi động lại qBittorrent: <b>{value}</b>",
   "wd_auto_after": "sau {minutes} phút",
-  "wd_auto_needs_cmd": "Hãy đặt lệnh khởi động lại qBittorrent trước."
+  "wd_auto_needs_cmd": "Hãy đặt lệnh khởi động lại qBittorrent trước.",
+  "pin_ok_working": "🔓 Đã xác nhận PIN. Đang xử lý…",
+  "pin_action_done": "✅ Xong.",
+  "input_expired": "⌛ <b>Hết thời gian.</b> Câu hỏi này không được trả lời trong {minutes} phút nên câu trả lời không được dùng. Vui lòng nhấn lại nút."
 }

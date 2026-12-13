@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "자동 재시작: {value}",
   "wd_auto_line": "🔁 qBittorrent 자동 재시작: <b>{value}</b>",
   "wd_auto_after": "{minutes}분 후",
-  "wd_auto_needs_cmd": "먼저 qBittorrent 재시작 명령을 설정하세요."
+  "wd_auto_needs_cmd": "먼저 qBittorrent 재시작 명령을 설정하세요.",
+  "pin_ok_working": "🔓 PIN이 확인되었습니다. 처리 중…",
+  "pin_action_done": "✅ 완료되었습니다.",
+  "input_expired": "⌛ <b>시간이 초과되었습니다.</b> 이 질문에 {minutes}분 안에 답하지 않아 답장이 사용되지 않았습니다. 버튼을 다시 눌러 주세요."
 }

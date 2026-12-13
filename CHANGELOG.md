@@ -2,6 +2,20 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.32.1] — 2026-12
+
+### Fixed
+- **The PIN prompt stayed on the screen** after a correct PIN (for example when deleting a torrent with its files), although the action was done. The action now runs on the prompt's own message: its result replaces the prompt, also when the prompt had to be sent as a new message below a newer notification.
+- Errors after a PIN were invisible: the button had already been answered, so a qBittorrent error (a timeout while deleting files, for example) or a refusal (an expired cleanup scan, a missing restart command, a failed full restore) was lost and the prompt stayed. They are now shown in the message, and unexpected errors are written to the log.
+- A notification button that opens a panel in a new message no longer leaves a lone **⏳** when the panel cannot be opened (qBittorrent down, the feature switched off).
+- A reply that came after a question's 3-minute limit was silently ignored and the question stayed; **a late PIN, password or token stayed readable in the chat**. The question now says that the answer was not used, and a late secret is deleted like one sent in time. Commands and torrent links sent after the limit are handled as usual.
+- A rejected answer to a feature question (an invalid time, address or number) ended the question while it was still on the screen; it now waits for a corrected answer.
+- Terminal: the PIN is asked on the message that shows the question, and a terminal switched off while the question was open shows its panel instead of a question that no longer listens.
+- A live torrent view (📡) that was refreshing at the moment a button was pressed could paint the old view over the new screen (for example over the delete question).
+
+### Changed
+- After a correct PIN the prompt changes at once to "🔓 PIN accepted. Working on it…"; the short-PIN reminder comes after the action's result.
+
 ## [2.32.0] — 2026-12
 
 ### Added

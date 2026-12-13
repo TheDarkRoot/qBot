@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Auto-Neustart: {value}",
   "wd_auto_line": "🔁 Automatischer qBittorrent-Neustart: <b>{value}</b>",
   "wd_auto_after": "nach {minutes} Min.",
-  "wd_auto_needs_cmd": "Lege zuerst den Neustart-Befehl für qBittorrent fest."
+  "wd_auto_needs_cmd": "Lege zuerst den Neustart-Befehl für qBittorrent fest.",
+  "pin_ok_working": "🔓 PIN bestätigt. Wird ausgeführt…",
+  "pin_action_done": "✅ Erledigt.",
+  "input_expired": "⌛ <b>Zeit abgelaufen.</b> Diese Frage wurde nicht innerhalb von {minutes} Minuten beantwortet, daher wurde die Antwort nicht verwendet. Bitte tippe erneut auf die Schaltfläche."
 }

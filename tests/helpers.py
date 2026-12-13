@@ -52,6 +52,63 @@ class FakeTG:
         return None
 
 
+class FakeChat:
+    """A Telegram private chat with real message ids: user and bot messages share one sequence, edits and
+    deletes of unknown messages fail as on Telegram, and the sent-message hook is called (v2.32.1)."""
+
+    def __init__(self) -> None:
+        self.mid = 1000
+        self.msgs: dict[int, dict[str, Any]] = {}
+        self.hooks: list[Any] = []
+        self.answers: list[tuple] = []
+
+    def add_sent_hook(self, fn) -> None:
+        self.hooks.append(fn)
+
+    def new(self, who: str, text: str, markup=None) -> int:
+        self.mid += 1
+        self.msgs[self.mid] = {"who": who, "text": text, "markup": markup}
+        return self.mid
+
+    def _sent(self, chat_id, mid):
+        for hook in self.hooks:
+            hook(chat_id, mid)
+        return {"message_id": mid, "chat": {"id": chat_id}}
+
+    def send_message(self, chat_id, text, reply_markup=None, **kw):
+        return self._sent(chat_id, self.new("bot", text, reply_markup))
+
+    def send_document(self, chat_id, filename, content, caption=None, **kw):
+        return self._sent(chat_id, self.new("bot", caption or filename, kw.get("reply_markup")))
+
+    def edit_message_text(self, chat_id, message_id, text, reply_markup=None, **kw):
+        from telegram.client import TelegramAPIError
+        if message_id not in self.msgs:
+            raise TelegramAPIError("Bad Request: message to edit not found", 400)
+        self.msgs[message_id].update(text=text, markup=reply_markup)
+        return {"message_id": message_id}
+
+    def edit_message_reply_markup(self, chat_id, message_id, reply_markup=None, **kw):
+        from telegram.client import TelegramAPIError
+        if message_id not in self.msgs:
+            raise TelegramAPIError("Bad Request: message to edit not found", 400)
+        self.msgs[message_id]["markup"] = reply_markup
+
+    def delete_message(self, chat_id, message_id):
+        from telegram.client import TelegramAPIError
+        if message_id not in self.msgs:
+            raise TelegramAPIError("Bad Request: message to delete not found", 400)
+        del self.msgs[message_id]
+        return True
+
+    def answer_callback_query(self, cb_id, text=None, show_alert=False):
+        self.answers.append((cb_id, text, show_alert))
+        return True
+
+    def bot_texts(self) -> list[str]:
+        return [m["text"] for _k, m in sorted(self.msgs.items()) if m["who"] == "bot"]
+
+
 def bare_router(cfg_path: Path | None = None, lang: str = "tr"):
     """Build a BotRouter without running __init__, with the fields the tests need."""
     import core.security as S

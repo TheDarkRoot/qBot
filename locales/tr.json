@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Otomatik Yeniden Başlatma: {value}",
   "wd_auto_line": "🔁 qBittorrent otomatik yeniden başlatma: <b>{value}</b>",
   "wd_auto_after": "{minutes} dk sonra",
-  "wd_auto_needs_cmd": "Önce qBittorrent yeniden başlatma komutunu ayarlayın."
+  "wd_auto_needs_cmd": "Önce qBittorrent yeniden başlatma komutunu ayarlayın.",
+  "pin_ok_working": "🔓 PIN doğrulandı. İşlem yapılıyor…",
+  "pin_action_done": "✅ İşlem tamamlandı.",
+  "input_expired": "⌛ <b>Süre doldu.</b> Bu soru {minutes} dakika içinde yanıtlanmadığı için yanıtınız kullanılmadı. Lütfen düğmeye yeniden basın."
 }

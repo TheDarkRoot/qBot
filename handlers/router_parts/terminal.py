@@ -165,8 +165,8 @@ class TerminalMixin(RouterContext):
         if locked:
             self._ack(cb_id, self._tr.t("pin_locked", minutes=locked), alert=True)
             return
-        self._arm_input(chat_id, user_id, "sh_pin", msg_id, {})
-        self._update_msg(chat_id, msg_id, self._tr.t("sh_pin_prompt"), reply_markup={"inline_keyboard": [[self._btn_cancel("sh:m")]]})
+        prompt_id = self._update_msg(chat_id, msg_id, self._tr.t("sh_pin_prompt"), reply_markup={"inline_keyboard": [[self._btn_cancel("sh:m")]]})
+        self._arm_input(chat_id, user_id, "sh_pin", int(prompt_id or msg_id), {})   # the prompt may be a new message
         self._ack(cb_id)
 
     def _sh_kill(self, cb_id: str, chat_id: int, user_id: int, term: Any) -> None:
@@ -200,22 +200,24 @@ class TerminalMixin(RouterContext):
             text, markup = self._render_terminal_panel(chat_id, user_id)
             self._update_msg(chat_id, panel_msg_id, text, reply_markup=markup)
             return True
-        if not term.enabled:
+        if not term.enabled:   # switched off while the prompt was open: show the panel, not the prompt
+            text, markup = self._render_terminal_panel(chat_id, user_id)
+            self._update_msg(chat_id, panel_msg_id, text, reply_markup=markup)
             return True
         status, num = self._pin.check(user_id, val)
         if status == "ok":
             sess = term.open(chat_id, user_id)
             self._audit.record(user_id, "sh:open", "ok")
-            self._note_pin_length(chat_id, val)
             self._sh_watch_start(sess)
             text, markup = self._render_terminal_panel(chat_id, user_id, t("sh_opened"))
             self._update_msg(chat_id, panel_msg_id, text, reply_markup=markup)
+            self._note_pin_length(chat_id, val)   # after the panel, so the panel stays where the prompt was
             return True
         cancel_mk = {"inline_keyboard": [[self._btn_cancel("sh:m")]]}
         if status == "wrong":
             self._audit.record(user_id, "sh:open", "wrong_pin", f"left={num}")
-            self._arm_input(chat_id, user_id, "sh_pin", panel_msg_id, {})
-            self._update_msg(chat_id, panel_msg_id, f"{t('pin_wrong', left=num)}\n\n{t('sh_pin_prompt')}", reply_markup=cancel_mk)
+            new_id = self._update_msg(chat_id, panel_msg_id, f"{t('pin_wrong', left=num)}\n\n{t('sh_pin_prompt')}", reply_markup=cancel_mk)
+            self._arm_input(chat_id, user_id, "sh_pin", int(new_id or panel_msg_id), {})
             return True
         self._audit.record(user_id, "sh:open", "locked", f"min={num}")
         self._alert_pin_lockout(user_id, num)

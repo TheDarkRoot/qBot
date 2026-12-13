@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Auto Restart: {value}",
   "wd_auto_line": "🔁 qBittorrent auto restart: <b>{value}</b>",
   "wd_auto_after": "after {minutes} min",
-  "wd_auto_needs_cmd": "Set the qBittorrent restart command first."
+  "wd_auto_needs_cmd": "Set the qBittorrent restart command first.",
+  "pin_ok_working": "🔓 PIN accepted. Working on it…",
+  "pin_action_done": "✅ Done.",
+  "input_expired": "⌛ <b>Time is up.</b> This question was not answered within {minutes} minutes, so the reply was not used. Please tap the button again."
 }

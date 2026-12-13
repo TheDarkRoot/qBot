@@ -56,6 +56,7 @@ from handlers.features import (
     WatchlistMixin,
 )
 from handlers.router_parts.access import AccessMixin
+from handlers.router_parts.base import PIN_REPLAY_PREFIX
 from handlers.router_parts.command_handlers import CommandHandlersMixin
 from handlers.router_parts.common import (
     _BASE_DIR,
@@ -68,7 +69,7 @@ from handlers.router_parts.live_settings import LiveSettingsMixin
 from handlers.router_parts.menus import MenuMixin
 from handlers.router_parts.monitoring import MonitoringMixin
 from handlers.router_parts.preadd import PreaddMixin
-from handlers.router_parts.security_ui import SecurityUIMixin
+from handlers.router_parts.security_ui import PinReplays, SecurityUIMixin
 from handlers.router_parts.settings import SettingsMixin
 from handlers.router_parts.system import SystemMixin
 from handlers.router_parts.terminal import TerminalMixin
@@ -232,6 +233,7 @@ class BotRouter(
         self._shutdown_event = threading.Event()
         self._pending_adds: dict[str, dict[str, Any]] = {}
         self._pending_inputs: dict[int, dict[str, Any]] = {}
+        self._pin_replay_book = PinReplays()   # actions running again after a correct PIN
         self._orphan_scans: dict[str, dict[str, Any]] = {}
         self._find_cache: dict[str, dict[str, Any]] = {}
         self._batch_cats: dict[int, list[str]] = {}
@@ -268,12 +270,13 @@ class BotRouter(
         """Make fn runnable on another thread in the caller's (the current user's) language."""
         lang = self._tr.language
         viewer = self._viewer_uid()
+        replay = self._replay_hold()   # a job started by an action confirmed with the PIN (v2.32.1)
 
         def _run(*args: Any, **kwargs: Any) -> Any:
             prev = getattr(self._viewer, "uid", 0)
             self._viewer.uid = viewer
             try:
-                with self._tr.using(lang):
+                with self._tr.using(lang), self._replay_scope(replay):
                     return fn(*args, **kwargs)
             finally:
                 self._viewer.uid = prev
@@ -361,6 +364,7 @@ class BotRouter(
         return 0
 
     def _clear_old_buttons(self, chat_id: int, msg_id: int) -> None:
+        self._replay_touch(chat_id, msg_id)
         try:
             self._tg.edit_message_reply_markup(chat_id, msg_id, reply_markup={"inline_keyboard": []})
         except TelegramError:
@@ -369,6 +373,7 @@ class BotRouter(
     def _delete_or_clear(self, chat_id: int, msg_id: int) -> None:
         if not msg_id:
             return
+        self._replay_touch(chat_id, msg_id)
         try:
             self._tg.delete_message(chat_id, msg_id)
             return
@@ -401,6 +406,7 @@ class BotRouter(
     def _update_msg(
         self, chat_id: int, msg_id: int, text: str, reply_markup: dict[str, Any] | None = None
     ) -> int:
+        self._replay_touch(chat_id, msg_id)
         with self._lock:
             last_id = self._last_msg_id.get(chat_id, 0)
         if last_id > msg_id:
@@ -564,7 +570,10 @@ class BotRouter(
             inner = dict(cb)
             inner["data"] = ":".join(parts[1:])
             inner["message"] = dict(cb_msg, message_id=new_mid)
-            self._handle_callback(inner)
+            # If the panel cannot be opened (qBittorrent is down, the feature is off), the "⏳" must not
+            # stay: it is removed once the button and the jobs it started are done without using it.
+            with self._replay_scope(self._replay_begin(int(chat_id), int(new_mid), "nw")):
+                self._handle_callback(inner)
             return
 
         if kind != "lv":
@@ -589,4 +598,8 @@ class BotRouter(
             ctx = CallbackCtx(cb=cb, cb_id=cb_id, chat_id=int(chat_id), msg_id=int(msg_id), user_id=int(user_id), parts=parts, role=role)
             getattr(self, handler_name(kind))(ctx)
         except QBittorrentError as exc:
-            self._ack(cb_id, str(exc)[:180], alert=True)
+            if cb_id.startswith(PIN_REPLAY_PREFIX):   # confirmed with the PIN: the error goes on the message
+                error = escape_html(str(exc)[:200] or type(exc).__name__)
+                self._replay_note(cb_id, self._tr.t("bg_failed", error=error), alert=True, is_html=True, failed=True)
+            else:
+                self._ack(cb_id, str(exc)[:180], alert=True)

@@ -385,14 +385,23 @@ class SettingsMixin(RouterContext):
         self._ack(cb_id)
 
     def _consume_feature_input(
-        self, kind: str, chat_id: int, field: str, panel_msg_id: int, val: str, meta: dict[str, Any]
+        self, kind: str, chat_id: int, field: str, panel_msg_id: int, val: str, meta: dict[str, Any], user_id: int = 0
     ) -> bool:
         """Text inputs of the feature panels: `<kind>:<field>` -> self._input_<kind>(...)."""
         cancelled = val.lower() in ("/cancel", "/iptal")
+        watch = self._replay_begin(chat_id, panel_msg_id, "watch")
         try:
             getattr(self, f"_input_{kind}")(chat_id, field, panel_msg_id, val, meta, cancelled)
         except (QBittorrentError, ConfigError, ValueError) as exc:
             self._send_msg(chat_id, self._tr.t("settings_save_fail", error=escape_html(str(exc)[:180])))
+            if user_id and not cancelled and not self._replay_forget(watch):
+                # The question is still on the screen, unchanged: keep waiting for a corrected answer
+                # instead of leaving a question that no longer listens (v2.32.1).
+                with self._lock:
+                    self._pending_inputs.setdefault(chat_id, {"user_id": user_id, "field": field, "msg_id": panel_msg_id,
+                                                              "meta": meta, "created_at": time.monotonic()})
+        finally:
+            self._replay_forget(watch)
         return True
 
     # Fields whose answer is a secret: the user's message is deleted from the chat right away.
@@ -408,15 +417,32 @@ class SettingsMixin(RouterContext):
     }
 
     def _take_pending_input(self, chat_id: int, user_id: int) -> dict[str, Any] | None:
-        """Remove and return this user's pending input for the chat (None if absent or expired)."""
+        """Remove and return this user's pending input for the chat (None if absent). One past its time
+        limit comes back with "expired": True."""
         with self._lock:
             pending = self._pending_inputs.get(chat_id)
             if not pending or pending["user_id"] != user_id:
                 return None
             self._pending_inputs.pop(chat_id, None)
         if (time.monotonic() - pending["created_at"]) > _INPUT_TTL_SEC:
-            return None
+            return dict(pending, expired=True)
         return pending
+
+    def _expired_input(self, chat_id: int, pending: dict[str, Any], user_msg_id: Any, text: str) -> bool:
+        """A reply after the prompt's time limit (v2.32.1). It is not used, and the prompt says so instead of
+        waiting on the screen. A reply to a secret prompt (PIN, password, token) is deleted, as an answer in
+        time would be, unless it is a command or a torrent link: those are handled as usual."""
+        try:
+            self._update_msg(chat_id, int(pending["msg_id"]), self._tr.t("input_expired", minutes=_INPUT_TTL_SEC // 60),
+                             reply_markup={"inline_keyboard": [[self._btn_home()]]})
+        except TelegramError as exc:
+            self._logger.warning("Could not mark the expired prompt: %s", exc)
+        low = text.strip().lower()
+        is_other = low.startswith("/") or "magnet:?" in low or ".torrent" in low
+        if str(pending["field"]) in self._SENSITIVE_FIELDS and not is_other:
+            self._delete_user_message(chat_id, user_msg_id)
+            return True
+        return False
 
     def _delete_user_message(self, chat_id: int, user_msg_id: Any) -> None:
         if user_msg_id:
@@ -430,6 +456,8 @@ class SettingsMixin(RouterContext):
         pending = self._take_pending_input(chat_id, user_id)
         if pending is None:
             return False
+        if pending.get("expired"):
+            return self._expired_input(chat_id, pending, user_msg_id, text)
         field = str(pending["field"])
         panel_msg_id = int(pending["msg_id"])
         raw_meta = pending.get("meta")
@@ -452,7 +480,7 @@ class SettingsMixin(RouterContext):
             return self._consume_traffic_reset_day_input(chat_id, user_id, panel_msg_id, val)
         kind = field.split(":", 1)[0] if ":" in field else ""
         if kind in INPUT_KINDS:
-            return self._consume_feature_input(kind, chat_id, field, panel_msg_id, val, meta)
+            return self._consume_feature_input(kind, chat_id, field, panel_msg_id, val, meta, user_id=user_id)
         return self._consume_settings_input(chat_id, user_id, field, panel_msg_id, val)
 
     def _consume_settings_input(self, chat_id: int, user_id: int, field: str, panel_msg_id: int, val: str) -> bool:

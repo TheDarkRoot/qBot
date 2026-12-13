@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Riavvio auto: {value}",
   "wd_auto_line": "🔁 Riavvio automatico di qBittorrent: <b>{value}</b>",
   "wd_auto_after": "dopo {minutes} min",
-  "wd_auto_needs_cmd": "Imposta prima il comando di riavvio di qBittorrent."
+  "wd_auto_needs_cmd": "Imposta prima il comando di riavvio di qBittorrent.",
+  "pin_ok_working": "🔓 PIN accettato. Operazione in corso…",
+  "pin_action_done": "✅ Fatto.",
+  "input_expired": "⌛ <b>Tempo scaduto.</b> Questa domanda non ha ricevuto risposta entro {minutes} minuti, quindi la risposta non è stata usata. Premi di nuovo il pulsante."
 }

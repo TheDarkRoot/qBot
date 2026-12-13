@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Redémarrage auto : {value}",
   "wd_auto_line": "🔁 Redémarrage automatique de qBittorrent : <b>{value}</b>",
   "wd_auto_after": "après {minutes} min",
-  "wd_auto_needs_cmd": "Définissez d'abord la commande de redémarrage de qBittorrent."
+  "wd_auto_needs_cmd": "Définissez d'abord la commande de redémarrage de qBittorrent.",
+  "pin_ok_working": "🔓 PIN accepté. Traitement en cours…",
+  "pin_action_done": "✅ Terminé.",
+  "input_expired": "⌛ <b>Temps écoulé.</b> Cette question n'a pas reçu de réponse dans les {minutes} minutes : la réponse n'a pas été utilisée. Appuyez de nouveau sur le bouton."
 }

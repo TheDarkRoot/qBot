@@ -1138,5 +1138,8 @@
   "btn_wd_auto": "Reinício auto: {value}",
   "wd_auto_line": "🔁 Reinício automático do qBittorrent: <b>{value}</b>",
   "wd_auto_after": "após {minutes} min",
-  "wd_auto_needs_cmd": "Defina primeiro o comando de reinício do qBittorrent."
+  "wd_auto_needs_cmd": "Defina primeiro o comando de reinício do qBittorrent.",
+  "pin_ok_working": "🔓 PIN aceito. Processando…",
+  "pin_action_done": "✅ Concluído.",
+  "input_expired": "⌛ <b>Tempo esgotado.</b> Esta pergunta não foi respondida em {minutes} minutos, então a resposta não foi usada. Toque no botão novamente."
 }

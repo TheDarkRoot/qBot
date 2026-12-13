@@ -26,6 +26,11 @@ if TYPE_CHECKING:
     from telegram.client import TelegramClient
 
 
+# Callback id of an action that runs again after a correct PIN. Telegram's own ids are digits only, so
+# this prefix never clashes with a real button press (see SecurityUIMixin._replay_after_pin).
+PIN_REPLAY_PREFIX = "pin:"
+
+
 class RouterContext:
     if TYPE_CHECKING:
         _tg: TelegramClient
@@ -62,8 +67,13 @@ class RouterContext:
         An empty cb_id means "already answered": handlers that must wait for qBittorrent answer first
         (so the spinner stops at once) and pass "" to the helpers that would answer again.
         """
-        if cb_id:
-            self._tg.answer_callback_query(cb_id, text=text, show_alert=alert)
+        if not cb_id:
+            return
+        if cb_id.startswith(PIN_REPLAY_PREFIX):
+            # The real button press was answered when the PIN was asked: keep the notice for the message.
+            self._replay_note(cb_id, text, alert)
+            return
+        self._tg.answer_callback_query(cb_id, text=text, show_alert=alert)
 
     def _deny(self, cb_id: str) -> None:
         self._ack(cb_id, self._tr.t("admin_only"), alert=True)
