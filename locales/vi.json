@@ -1123,5 +1123,20 @@
   "nt_testing": "Đang gửi…",
   "nt_test_text": "qBot: tin nhắn thử của kênh thông báo thứ hai.",
   "nt_test_ok": "✅ Đã gửi tin nhắn thử.",
-  "nt_test_fail": "❌ Không gửi được tin nhắn thử: {detail}"
+  "nt_test_fail": "❌ Không gửi được tin nhắn thử: {detail}",
+  "seed_catchup_msg": "🏆 <b>Đã đạt mục tiêu seed ({hours} giờ)</b> — số torrent: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>Đã áp dụng quy tắc thông minh</b> — số torrent: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ Tự động tạm dừng: <b>{count}</b>",
+  "update_busy": "⏳ <b>Đang có một bản cập nhật chạy.</b>\nHãy chờ nó xong; báo cáo sẽ đến sau khi khởi động lại.",
+  "update_busy_short": "Đang có một bản cập nhật chạy.",
+  "update_rollback_report": "↩️ <b>Đã quay lại phiên bản trước</b>\n\n📌 Phiên bản: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>Router đã khởi động lại</b> (mất điện hoặc khởi động lại). qBot đã chạy lại.",
+  "crash_hung": "⚠️ <b>qBot ngừng phản hồi và đã tự khởi động lại.</b> Việc mỗi phần đang làm lúc đó được ghi trong <code>logs/crash.log</code>.",
+  "clock_not_set": "🕒 <b>Đồng hồ của router chưa được chỉnh</b> (đang hiện {now}). Lịch, tác vụ hằng ngày và bộ đếm lưu lượng chờ đến khi đồng hồ được đồng bộ, tối đa {minutes} phút sau khi router khởi động.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent đã được tự động khởi động lại</b>: nó không phản hồi trong {minutes} phút. (Tối đa một lần mỗi giờ.)",
+  "watchdog_auto_restart_failed": "❌ <b>Tự động khởi động lại qBittorrent thất bại</b>: <code>{error}</code>",
+  "btn_wd_auto": "Tự khởi động lại: {value}",
+  "wd_auto_line": "🔁 Tự khởi động lại qBittorrent: <b>{value}</b>",
+  "wd_auto_after": "sau {minutes} phút",
+  "wd_auto_needs_cmd": "Hãy đặt lệnh khởi động lại qBittorrent trước."
 }

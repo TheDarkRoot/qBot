@@ -116,7 +116,7 @@ class UpdateTests(unittest.TestCase):
 
         class St(dict):
             def get(s, k, default=None): return dict.get(s, k, default)
-            def set(s, k, v): s[k] = v
+            def set(s, k, v, durable=False): s[k] = v
         r._state = St(); r._app_version = "2.7.1"
         with mock.patch.object(UPD, "_UPDATE_RESULT_FILE", d / ".update_result.json"):
             r._state.set("pending_update_report", {"chat_id": 1, "from_version": "2.7.1", "started_at": time.time()})

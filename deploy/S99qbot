@@ -3,17 +3,23 @@
 # without being stopped (crash, killed when memory ran out), it is started again after a short pause
 # and the next run tells the admins what happened (.crash_report). After 6 quick failures in a row the
 # supervisor gives up, so a broken install does not loop forever.
+# Before starting, an update that was interrupted while its files were being switched (power cut) is
+# undone: deploy/qbot_update.sh leaves .update_journal behind only in that case.
 
+# shellcheck disable=SC2034  # read by Entware's rc.func
 ENABLED=yes
-BOT_DIR="/opt/share/qbot"
+BOT_DIR="${QBOT_DIR:-/opt/share/qbot}"
 PY="/opt/bin/python3"
-RUN_DIR="/opt/var/run"
+RUN_DIR="${QBOT_RUN_DIR:-/opt/var/run}"
 PID_FILE="$RUN_DIR/qbot.pid"                 # the Python process
 SUP_PID_FILE="$RUN_DIR/qbot.supervisor.pid"  # the supervisor loop
 STOP_FLAG="$RUN_DIR/qbot.stop"
-LOG_FILE="/tmp/qbot.log"                     # RAM on most routers: kept small (see trim_log)
+LOG_FILE="${QBOT_LOG_FILE:-/tmp/qbot.log}"                     # RAM on most routers: kept small (see trim_log)
 LOG_MAX=524288
 CRASH_REPORT="$BOT_DIR/.crash_report"
+JOURNAL="$BOT_DIR/.update_journal"
+UPDATE_LOCK="${QBOT_UPDATE_LOCK:-/tmp/qbot_update.lock}"
+STOP_WAIT=40                                 # seconds the bot gets to stop cleanly
 
 export SSL_CERT_FILE=/opt/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_DIR=/opt/etc/ssl/certs
@@ -37,6 +43,39 @@ note() {
 trim_log() {
     if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE")" -gt "$LOG_MAX" ]; then
         tail -n 300 "$LOG_FILE" > "$LOG_FILE.tmp" 2>/dev/null && mv -f "$LOG_FILE.tmp" "$LOG_FILE"
+    fi
+}
+
+# An update that was interrupted while switching files (power cut, reboot): return to the version that
+# ran before it. Skipped while the updater itself restarts the bot.
+recover_update() {
+    [ -f "$JOURNAL" ] || return 0
+    alive "$(read_pid "$UPDATE_LOCK/pid")" && return 0
+    GIT=/opt/bin/git
+    [ -x "$GIT" ] || GIT="$(command -v git 2>/dev/null)"
+    old="$(cut -d' ' -f1 "$JOURNAL" 2>/dev/null)"
+    new="$(cut -d' ' -f2 "$JOURNAL" 2>/dev/null)"
+    if ! printf '%s' "$old" | grep -Eq '^[0-9a-f]{40}$' || [ -z "$GIT" ]; then
+        note "update journal unusable or git missing; journal removed"
+        rm -f "$JOURNAL"
+        return 0
+    fi
+    head="$("$GIT" -C "$BOT_DIR" rev-parse HEAD 2>/dev/null)"
+    if [ "$head" = "$new" ] && [ -f "$BOT_DIR/.qbot_ready" ] && [ "$BOT_DIR/.qbot_ready" -nt "$JOURNAL" ]; then
+        note "the interrupted update had already started fine; keeping it"
+        rm -f "$JOURNAL"
+        return 0
+    fi
+    note "an update was interrupted (power cut or restart); returning to $old"
+    rm -f "$BOT_DIR/.git/index.lock"
+    if "$GIT" -C "$BOT_DIR" checkout -q -f --detach "$old" >> "$LOG_FILE" 2>&1; then
+        find "$BOT_DIR" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null
+        printf '{"status": "rolled_back", "error": "The update was interrupted (power cut or restart); the previous version was restored", "time": %s}\n' \
+            "$(date +%s)" > "$BOT_DIR/.update_result.json"
+        rm -f "$JOURNAL"
+        sync
+    else
+        note "could not return to $old; check $BOT_DIR (git checkout failed)"
     fi
 }
 
@@ -76,10 +115,11 @@ start() {
         echo "qbot is already running (PID $(read_pid "$PID_FILE"))."
         return 0
     fi
-    echo -n "Starting qbot... "
+    printf '%s' "Starting qbot... "
     mkdir -p "$RUN_DIR"
     rm -f "$STOP_FLAG" "$PID_FILE"
     : > "$LOG_FILE"
+    recover_update
     supervise < /dev/null > /dev/null 2>&1 &
     echo $! > "$SUP_PID_FILE"
     i=0
@@ -104,12 +144,12 @@ stop() {
         rm -f "$PID_FILE" "$SUP_PID_FILE" "$STOP_FLAG"
         return 0
     fi
-    echo -n "Stopping qbot... "
+    printf '%s' "Stopping qbot... "
     mkdir -p "$RUN_DIR"
     touch "$STOP_FLAG"
     alive "$PID" && kill "$PID" 2>/dev/null
     i=0
-    while [ "$i" -lt 25 ] && alive "$PID"; do
+    while [ "$i" -lt "$STOP_WAIT" ] && alive "$PID"; do
         sleep 1
         i=$((i + 1))
     done
@@ -141,5 +181,6 @@ case "$1" in
     stop) stop ;;
     restart) stop; start ;;
     status) status ;;
-    *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
+    recover) recover_update ;;
+    *) echo "Usage: $0 {start|stop|restart|status|recover}"; exit 1 ;;
 esac

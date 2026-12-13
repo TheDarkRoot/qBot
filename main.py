@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import signal
@@ -40,7 +41,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.31.0"
+APP_VERSION = "2.32.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -141,6 +142,9 @@ class Liveness:
     def fresh(self, max_age: float) -> bool:
         return time.monotonic() - self._at <= max_age
 
+    def age(self) -> float:
+        return time.monotonic() - self._at
+
 
 @dataclass
 class Services:
@@ -190,10 +194,27 @@ def collect_secrets(cfg: dict[str, Any]) -> list[str]:
     return secrets
 
 
+# Called when a stop is requested, after the stop event is set: they end blocking waits at once (the
+# Telegram long poll). Each must be safe to run inside a signal handler (no locks).
+_STOP_HOOKS: list[Any] = []
+
+
+def add_stop_hook(hook: Any) -> None:
+    if hook not in _STOP_HOOKS:
+        _STOP_HOOKS.append(hook)
+
+
+def request_stop(stop_event: threading.Event) -> None:
+    stop_event.set()
+    for hook in list(_STOP_HOOKS):
+        with contextlib.suppress(Exception):   # a stop must never fail half-way (no logging: signal context)
+            hook()
+
+
 def _install_signal_handlers(stop_event: threading.Event, logger: logging.Logger) -> None:
     def _handle_stop(signum: int, _frame: Any) -> None:
         logger.info("Shutdown signal received (%s); stopping qbot...", signum)
-        stop_event.set()
+        request_stop(stop_event)
 
     signal.signal(signal.SIGINT, _handle_stop)
     if hasattr(signal, "SIGTERM"):
@@ -283,6 +304,7 @@ def build_services(
         logger.info("Connected to qBittorrent %s (v5 mode: %s)", qbt_ver, qbt.is_v5)
 
     tg = TelegramClient(bot_token=cfg["telegram"]["bot_token"], user_agent=f"qBot/{APP_VERSION}")
+    add_stop_hook(tg.stop_polling)   # a stop request ends the long poll at once
     me = _connect_tg_with_retry(tg, stop_event, logger)
     if me is None:
         return None
@@ -400,7 +422,7 @@ def build_services(
 
 
 def announce_startup(svc: Services) -> None:
-    """Command menus, the pending update report, the ready marker and the first admin message."""
+    """Command menus, the pending update report, the ready marker and the first admin messages."""
     try:
         register_command_menus(svc.tg, svc.tr, svc.admin_ids, svc.state, operator_ids=svc.router._auth.list_operators())
     except TelegramError as exc:
@@ -421,14 +443,18 @@ def announce_startup(svc: Services) -> None:
 
     if svc.missing_packages:
         svc.router.notify_missing_packages(svc.admin_ids, svc.missing_packages)
-    if svc.previous_exit:
-        svc.router.notify_previous_exit(svc.admin_ids, svc.previous_exit, svc.redact)
     if svc.state.restored_from_backup:
         svc.restored_files.append("state.json")
-    if svc.restored_files:
-        svc.router.notify_restored_files(svc.admin_ids, svc.restored_files)
+    clock_unset = not clock.plausible()
+    if clock_unset:
+        svc.logger.warning("The system clock is not set yet (%s); timed tasks wait for it.", time.strftime("%Y-%m-%d %H:%M"))
+    # One message for how the last run ended, restored files and an unset clock (v2.32.0).
+    if svc.previous_exit or svc.restored_files or clock_unset:
+        svc.router.notify_startup(svc.admin_ids, previous_exit=svc.previous_exit, redact=svc.redact,
+                                  restored_files=svc.restored_files, clock_unset=clock_unset)
 
     if svc.qbt_problem:
+        svc.notifier.hold_watchdog()   # the start-up notice already says it; no second "qBittorrent down"
         svc.router.notify_qbt_problem(svc.admin_ids, svc.qbt_problem, svc.qbt_error)
         threading.Thread(target=svc.router.watch_qbt_connection, args=(svc.stop_event, svc.admin_ids),
                          name="qbot-qbt-watch", daemon=True).start()
@@ -475,7 +501,11 @@ def is_stale_update(update: dict[str, Any], started_at: float, backlog: bool) ->
     if not isinstance(msg, dict):
         return False
     text = str(msg.get("text") or "")
-    return text.startswith("/") and float(msg.get("date") or 0) < started_at - STALE_COMMAND_SEC
+    if not text.startswith("/"):
+        return False
+    if not clock.plausible(started_at):
+        return True   # the router's clock is not set yet: the age of a backlog command is unknown
+    return float(msg.get("date") or 0) < started_at - STALE_COMMAND_SEC
 
 
 def answer_stale_update(svc: Services, update: dict[str, Any], notified: set[int]) -> None:
@@ -501,7 +531,55 @@ def answer_stale_update(svc: Services, update: dict[str, Any], notified: set[int
         svc.logger.debug("Could not answer an update from before start-up: %s", exc)
 
 
-def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None) -> None:
+# The main loop or one chat's update handler has not moved for this long: qBot is stuck and restarts.
+HANG_MAIN_LOOP_SEC = 300.0
+HANG_HANDLER_SEC = 900.0
+HANG_SERVICE_SEC = 1800.0
+HANG_CHECK_SEC = 30.0
+
+
+def find_hang(svc: Services, disp: ChatDispatcher | None, poll_limit: float) -> str:
+    """What is stuck, or "" (see watch_for_hangs)."""
+    if svc.liveness.age() > poll_limit:
+        return f"Telegram loop idle for {int(svc.liveness.age())}s"
+    if disp is not None and disp.longest_running() > HANG_HANDLER_SEC:
+        return f"an update handler has run for {int(disp.longest_running())}s"
+    for name in ("notifier", "automation"):
+        service = getattr(svc, name, None)
+        stuck = getattr(service, "stuck_for", None)
+        if callable(stuck) and stuck() > HANG_SERVICE_SEC:
+            return f"the {name} loop has not moved for {int(stuck())}s"
+    return ""
+
+
+def watch_for_hangs(svc: Services, disp: ChatDispatcher | None, poll_limit: float,
+                    exit_fn: Any = os._exit) -> None:
+    """Self-watchdog (v2.32.0): when the bot is stuck (a deadlock, a call that never returns), write
+    every thread's stack to logs/crash.log and exit with crash.HANG_EXIT_CODE. The supervisor
+    (deploy/S99qbot or systemd) starts qBot again, and the admins are told why."""
+    while not svc.stop_event.wait(HANG_CHECK_SEC):
+        what = find_hang(svc, disp, poll_limit)
+        if not what or svc.stop_event.is_set():
+            continue
+        svc.logger.critical("qBot is stuck (%s); restarting it.", what)
+        crash.dump_threads(BASE_DIR, f"qBot stopped responding: {what}")
+        with contextlib.suppress(Exception):   # the exit below matters more
+            svc.state.flush()
+        exit_fn(crash.HANG_EXIT_CODE)
+        return
+
+
+def _wait_alive(svc: Services, seconds: float) -> None:
+    """Wait (for a retry) while still telling the self-watchdog that the loop is alive."""
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while not svc.stop_event.is_set():
+        svc.liveness.beat()
+        left = deadline - time.monotonic()
+        if left <= 0 or svc.stop_event.wait(min(10.0, left)):
+            return
+
+
+def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None, watch_hangs: bool = False) -> None:
     """Long-poll Telegram until a stop is requested and hand every update to the per-chat dispatcher.
 
     The poll loop itself never runs a handler: updates of one chat are handled in order on a worker,
@@ -516,6 +594,9 @@ def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None) -> Non
     started_at = time.time()
     backlog = True
     notified: set[int] = set()
+    if watch_hangs:
+        limit = max(HANG_MAIN_LOOP_SEC, 2.0 * poll_timeout + 90)
+        threading.Thread(target=watch_for_hangs, args=(svc, disp, limit), name="qbot-hang-watch", daemon=True).start()
 
     while not stop_event.is_set():
         svc.liveness.beat()
@@ -524,22 +605,26 @@ def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None) -> Non
         except TelegramAPIError as exc:
             if exc.error_code == 409:
                 logger.error("Conflict (409): Another qbot instance is already running.")
-                stop_event.wait(10)
+                _wait_alive(svc, 10)
             elif exc.retry_after:
                 logger.warning("Rate limited by Telegram; waiting %ss...", exc.retry_after)
-                stop_event.wait(exc.retry_after)
+                _wait_alive(svc, exc.retry_after)
             else:
                 logger.error("Telegram API error during polling: %s", exc)
-                stop_event.wait(5)
+                _wait_alive(svc, 5)
             continue
         except TelegramNetworkError as exc:
+            if stop_event.is_set():
+                break   # the stop request closed the long poll
             logger.warning("%s — retrying in 5s...", exc)
-            stop_event.wait(5)
+            _wait_alive(svc, 5)
             continue
         except KeyboardInterrupt:
             stop_event.set()
             break
 
+        if stop_event.is_set():
+            break
         if backlog and not updates:
             backlog = False
         for update in updates:
@@ -552,7 +637,8 @@ def poll_updates(svc: Services, dispatcher: ChatDispatcher | None = None) -> Non
         disp.shutdown(timeout=5.0)
 
 
-# S99qbot waits 25 s before it kills the process; stopping must finish well within that.
+# S99qbot and the systemd unit wait 40 s before they kill the process; stopping must finish well within
+# that. The Telegram long poll no longer counts: a stop request closes it at once (request_stop).
 SHUTDOWN_BUDGET_SEC = 15.0
 
 
@@ -617,7 +703,7 @@ def main() -> int:
         svc.restored_files.append(config_path.name)
     svc.redact = redact
     announce_startup(svc)
-    poll_updates(svc)
+    poll_updates(svc, watch_hangs=True)
     shutdown(svc)
     crash.mark_stopped(BASE_DIR)
     return 0

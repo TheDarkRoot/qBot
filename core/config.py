@@ -117,6 +117,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "alert_cooldown_min": 30,
         "restart_command": "",
         "allow_custom_command": False,
+        "auto_restart_min": 0,   # restart qBittorrent by itself after this many minutes down (0 = off)
     },
     "security": {
         "pin_hash": "",

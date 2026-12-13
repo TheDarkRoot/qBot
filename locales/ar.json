@@ -1123,5 +1123,20 @@
   "nt_testing": "جارٍ الإرسال…",
   "nt_test_text": "qBot: رسالة اختبار من قناة الإشعارات الثانية.",
   "nt_test_ok": "✅ أُرسلت رسالة الاختبار.",
-  "nt_test_fail": "❌ تعذّر إرسال رسالة الاختبار: {detail}"
+  "nt_test_fail": "❌ تعذّر إرسال رسالة الاختبار: {detail}",
+  "seed_catchup_msg": "🏆 <b>تم بلوغ هدف المشاركة ({hours} ساعة)</b> — عدد التورنتات: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>طُبّقت القواعد الذكية</b> — عدد التورنتات: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ أُوقفت مؤقتًا تلقائيًا: <b>{count}</b>",
+  "update_busy": "⏳ <b>هناك تحديث قيد التنفيذ بالفعل.</b>\nانتظر حتى ينتهي؛ يصل التقرير بعد إعادة التشغيل.",
+  "update_busy_short": "هناك تحديث قيد التنفيذ بالفعل.",
+  "update_rollback_report": "↩️ <b>تمت العودة إلى الإصدار السابق</b>\n\n📌 الإصدار: <code>{old_ver}</code> ← <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>أُعيد تشغيل الراوتر</b> (انقطاع الكهرباء أو إعادة تشغيل). يعمل qBot من جديد.",
+  "crash_hung": "⚠️ <b>توقف qBot عن الاستجابة وأعاد تشغيل نفسه.</b> ما كان يفعله كل جزء في تلك اللحظة موجود في <code>logs/crash.log</code>.",
+  "clock_not_set": "🕒 <b>ساعة الراوتر لم تُضبط بعد</b> (تعرض {now}). تنتظر الجداول والمهام اليومية وعداد حركة البيانات حتى تتم مزامنتها، بحد أقصى {minutes} دقيقة بعد تشغيل الراوتر.",
+  "watchdog_auto_restarted": "🔄 <b>أُعيد تشغيل qBittorrent تلقائيًا</b>: لم يستجب منذ {minutes} دقيقة. (مرة واحدة في الساعة على الأكثر.)",
+  "watchdog_auto_restart_failed": "❌ <b>فشلت إعادة تشغيل qBittorrent تلقائيًا</b>: <code>{error}</code>",
+  "btn_wd_auto": "إعادة التشغيل التلقائي: {value}",
+  "wd_auto_line": "🔁 إعادة تشغيل qBittorrent تلقائيًا: <b>{value}</b>",
+  "wd_auto_after": "بعد {minutes} دقيقة",
+  "wd_auto_needs_cmd": "اضبط أمر إعادة تشغيل qBittorrent أولًا."
 }

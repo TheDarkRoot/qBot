@@ -67,16 +67,17 @@ class CrashTests(unittest.TestCase):
         self.assertFalse((self.d / self.C.CRASH_REPORT).exists(), "the report is shown once")
 
     def test_crash_log_reboot_and_unknown(self) -> None:
-        self.C.mark_running(self.d)
+        no_id = str(self.d / "no-boot-id")                 # a marker of v2.31 and older: no boot id
+        self.C.mark_running(self.d, boot_id_file=no_id)
         marker = self.d / self.C.RUN_MARKER
         old = time.time() - 600
         os.utime(marker, (old, old))
         self._boot(time.time() - 60)                       # booted after qBot started: a power cut / reboot
-        info = self.C.previous_exit(self.d, str(self.stat))
+        info = self.C.previous_exit(self.d, str(self.stat), boot_id_file=no_id)
         assert info is not None
         self.assertEqual(info["kind"], "reboot")
         self._boot(old - 3600)                             # booted long before: killed without a trace
-        self.assertEqual(self.C.previous_exit(self.d, str(self.stat))["kind"], "unknown")
+        self.assertEqual(self.C.previous_exit(self.d, str(self.stat), boot_id_file=no_id)["kind"], "unknown")
         log = self.d / self.C.CRASH_LOG
         log.parent.mkdir(parents=True)
         log.write_text("2026-12-01 Uncaught exception\nValueError: bad\n")
@@ -325,7 +326,7 @@ class LoginPauseTests(unittest.TestCase):
 class StaleBacklogTests(unittest.TestCase):
     def test_what_counts_as_stale(self) -> None:
         from main import is_stale_update
-        start = 1_000_000.0
+        start = 1_800_000_000.0                             # a set clock (2027)
         cb = {"callback_query": {"id": "1", "data": "dl:x"}}
         self.assertTrue(is_stale_update(cb, start, backlog=True))
         self.assertFalse(is_stale_update(cb, start, backlog=False))
@@ -337,6 +338,10 @@ class StaleBacklogTests(unittest.TestCase):
         self.assertFalse(is_stale_update(new_cmd, start, backlog=True))
         self.assertFalse(is_stale_update(old_link, start, backlog=True), "a link only opens a dialog")
         self.assertFalse(is_stale_update({"edited_message": {}}, start, backlog=True))
+        unset = 1_000_000.0                                 # the router's clock is not set yet (v2.32.0)
+        self.assertTrue(is_stale_update({"message": {"text": "/pauseall", "date": start}}, unset, backlog=True),
+                        "the age of a backlog command is unknown: not run")
+        self.assertFalse(is_stale_update({"message": {"text": "/pauseall", "date": start}}, unset, backlog=False))
 
     def test_sender_is_told_once_per_chat(self) -> None:
         from core.auth import AuthManager

@@ -894,8 +894,13 @@ class UpdatePanelTests(unittest.TestCase):
         self.assertEqual(self.popen[-1][2:4], ["update", "v2.29.0"])
         pending = self.r._state.get("pending_update_report")
         self.assertEqual((pending["chat_id"], pending["from_version"]), (100, "2.28.0"))
+        self.r._trigger_self_update(100, 5)                               # a second tap (v2.32.0)
+        self.assertEqual(len(self.popen), 1, "no second updater while one runs")
+        self.assertIn(self.r._tr.t("update_busy").split("\n")[0], self.r.updates[-1][1])
+        self.r._release_update_claim()
         self.r._trigger_self_update(100, 5, rollback=True)
         self.assertEqual(self.popen[-1][2:4], ["rollback", "-"])
+        self.r._release_update_claim()
         self.r._latest_tag = "v2.20.0"
         self.r._trigger_self_update(100, 5)
         self.assertEqual(len(self.popen), 2)

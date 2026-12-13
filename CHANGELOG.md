@@ -2,6 +2,32 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.32.0] — 2026-12
+
+### Added
+- **Automatic qBittorrent restart** (Settings → Security & Access → Security & Connection → 🔁): after 5, 10 or 30 minutes without an answer, qBittorrent is restarted with the configured restart command, at most once an hour, and the admins are told. Off by default.
+- **qBot restarts itself when it is stuck:** if the Telegram loop, a chat's update or the notifier / automation loop stops moving for several minutes, the stack of every thread is written to `logs/crash.log` and qBot exits so the supervisor starts it again; the next start says so.
+- **Interrupted updates are undone:** while files are being switched the updater keeps `.update_journal`; if the router loses power in that moment, `S99qbot` returns to the previous version before starting the bot, and the update report says why.
+- **Summaries:** when more than three torrents reach the seeding target or a smart rule in the same check (after a restart, for example), one summary message is sent instead of one message each.
+- **Clock check:** until the router's clock is set after a power cut, schedules, daily tasks (backup, digest, opkg check, S.M.A.R.T. test), the watchlist and the traffic meter wait (at most 15 minutes after the router started); protection keeps running. The start-up message says so.
+
+### Changed
+- **Seeding target:** a torrent is reported only when qBot saw it below the target and then at or past it. Torrents that are past the target the first time qBot sees them (after a restart, while qBittorrent is still loading, on another server) are recorded silently. Raising the target reports torrents again when they reach the new one.
+- What was reported (seeding target, smart rules) and the per-torrent auto-pause choices are kept for a week after a torrent disappears, and forgotten only after complete lists (never while qBittorrent lists nothing or is still loading its torrents).
+- **Start-up:** how the last run ended, restored files and an unset clock come in one message. The router restart is told by the kernel's boot id instead of the clock; during a start without qBittorrent the watchdog no longer sends a second "qBittorrent is down".
+- **Updates:** a second tap on Update (or a second admin) is told that an update is already running; the updater reports "busy" instead of "failed", takes over a lock left by a killed updater, and removes a git `index.lock` left by a power cut. A manual rollback is reported as a rollback. An update report that could not be sent at start-up is tried again for 20 minutes.
+- **Stopping:** a stop request closes the Telegram long poll at once, so qBot stops within seconds; `S99qbot` and the systemd unit wait up to 40 s.
+- The init script is installed for the actual install directory (also when `QBOT_DIR` chose another one) and replaced atomically during updates.
+- Commands that waited in Telegram while qBot was offline are not run when the router's clock is not set (their age is unknown).
+- `core/notifier.py` split further (`notifier_parts/messages.py`).
+
+### Fixed
+- **Seeding-target notifications for old torrents after a router restart** (all torrents reported again with hundreds of hours of seeding, and paused when auto-pause was on), and the same for smart rules; per-torrent auto-pause choices were lost. Switching to another server and back did the same.
+- **"Update not done: Another update is already running"** after a double tap, although the update went ahead, and no report after it.
+- **"qBot stopped unexpectedly"** after updates and restarts: the stop could take longer than the init script waited (the Telegram long poll was not interrupted), so qBot was killed.
+- "Download finished" notifications for old torrents when the router's clock was wrong at start-up (category move rules could move them).
+- After a power cut with the clock not yet set, a router restart could be reported as "stopped unexpectedly, maybe out of memory".
+
 ## [2.31.0] — 2026-12
 
 ### Added

@@ -1123,5 +1123,20 @@
   "nt_testing": "Wysyłanie…",
   "nt_test_text": "qBot: wiadomość testowa drugiego kanału powiadomień.",
   "nt_test_ok": "✅ Wiadomość testowa została wysłana.",
-  "nt_test_fail": "❌ Nie udało się wysłać wiadomości testowej: {detail}"
+  "nt_test_fail": "❌ Nie udało się wysłać wiadomości testowej: {detail}",
+  "seed_catchup_msg": "🏆 <b>Cel seedowania ({hours} h) osiągnięty</b> — torrenty: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>Zastosowano inteligentne reguły</b> — torrenty: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ Wstrzymane automatycznie: <b>{count}</b>",
+  "update_busy": "⏳ <b>Aktualizacja już trwa.</b>\nPoczekaj na jej koniec; raport przyjdzie po ponownym uruchomieniu.",
+  "update_busy_short": "Aktualizacja już trwa.",
+  "update_rollback_report": "↩️ <b>Przywrócono poprzednią wersję</b>\n\n📌 Wersja: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>Router został uruchomiony ponownie</b> (zanik zasilania lub restart). qBot znowu działa.",
+  "crash_hung": "⚠️ <b>qBot przestał odpowiadać i sam się zrestartował.</b> Co robiła wtedy każda część, zapisano w <code>logs/crash.log</code>.",
+  "clock_not_set": "🕒 <b>Zegar routera nie jest jeszcze ustawiony</b> (pokazuje {now}). Harmonogramy, zadania dzienne i licznik transferu czekają na synchronizację, najdłużej {minutes} minut po starcie routera.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent został uruchomiony ponownie automatycznie</b>: nie odpowiadał od {minutes} min. (Najwyżej raz na godzinę.)",
+  "watchdog_auto_restart_failed": "❌ <b>Automatyczny restart qBittorrent nie powiódł się</b>: <code>{error}</code>",
+  "btn_wd_auto": "Auto-restart: {value}",
+  "wd_auto_line": "🔁 Automatyczny restart qBittorrent: <b>{value}</b>",
+  "wd_auto_after": "po {minutes} min",
+  "wd_auto_needs_cmd": "Najpierw ustaw polecenie restartu qBittorrent."
 }

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import mimetypes
 import os
 import re
+import socket
 import ssl
 import time
 import urllib.error
@@ -195,6 +197,31 @@ def _encode_multipart(
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+class _PollHandler(urllib.request.HTTPSHandler):
+    """HTTPS handler for the long poll that remembers its connection, so a stop request can close it.
+
+    getUpdates waits up to `poll_timeout` seconds for news; a stop signal does not interrupt that wait
+    (the read is simply retried), so without this a stop could take longer than the init script waits.
+    """
+
+    def __init__(self, owner: TelegramClient, context: ssl.SSLContext) -> None:
+        super().__init__(context=context)
+        self._owner = owner
+        self._ctx = context
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        owner = self._owner
+
+        class _Conn(http.client.HTTPSConnection):
+            def connect(self) -> None:
+                super().connect()
+                owner._poll_conn = self
+                if owner._poll_closed:      # the stop came while connecting
+                    owner._shutdown_socket(self)
+
+        return self.do_open(_Conn, req, context=self._ctx)
+
+
 class TelegramClient:
     """Zero-dependency Telegram Bot API client using Python stdlib only."""
 
@@ -209,7 +236,37 @@ class TelegramClient:
         self._opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=self._ssl_context)
         )
+        self._default_opener = self._opener
+        # getUpdates has an opener of its own whose connection can be closed by stop_polling() (used
+        # while _opener is the default one; an opener set from outside, as in tests, is used for all).
+        self._poll_opener = urllib.request.build_opener(_PollHandler(self, self._ssl_context))
+        self._poll_conn: http.client.HTTPConnection | None = None
+        self._poll_closed = False
         self._sent_hooks: list[Callable[[int, int], None]] = []
+
+    @staticmethod
+    def _shutdown_socket(conn: http.client.HTTPConnection) -> None:
+        sock = getattr(conn, "sock", None)
+        if sock is None:
+            return
+        try:
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)   # the plain socket call, also for TLS sockets
+        except OSError:
+            pass
+
+    def stop_polling(self) -> None:
+        """End a running getUpdates at once and make further calls return no updates.
+
+        Safe to call from a signal handler: it takes no lock and only closes a socket.
+        """
+        self._poll_closed = True
+        conn = self._poll_conn
+        if conn is not None:
+            self._shutdown_socket(conn)
+
+    @property
+    def polling_stopped(self) -> bool:
+        return self._poll_closed
 
     def add_sent_hook(self, hook: Callable[[int, int], None]) -> None:
         """Call `hook(chat_id, message_id)` after every successfully sent message or document."""
@@ -239,9 +296,10 @@ class TelegramClient:
         timeout: int | None = None,
     ) -> Any:
         effective_timeout = timeout if timeout is not None else self._request_timeout
+        opener = self._poll_opener if method == "getUpdates" and self._opener is self._default_opener else self._opener
 
         try:
-            with self._opener.open(req, timeout=effective_timeout) as resp:
+            with opener.open(req, timeout=effective_timeout) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             err_body = b""
@@ -267,10 +325,13 @@ class TelegramClient:
                 error_code=exc.code,
                 retry_after=retry_after,
             ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
             raise TelegramNetworkError(
                 f"Telegram network error on {method}: {self._sanitize(str(exc))}"
             ) from exc
+        finally:
+            if method == "getUpdates":
+                self._poll_conn = None
 
         try:
             parsed = json.loads(raw.decode("utf-8"))
@@ -368,8 +429,15 @@ class TelegramClient:
             "timeout": timeout,
             "allowed_updates": allowed_updates or ["message", "callback_query"],
         }
+        if self._poll_closed:
+            return []
         http_timeout = timeout + 15
-        result = self._call("getUpdates", payload=payload, timeout=http_timeout)
+        try:
+            result = self._call("getUpdates", payload=payload, timeout=http_timeout)
+        except TelegramNetworkError:
+            if self._poll_closed:
+                return []   # stop_polling() closed the connection on purpose
+            raise
         return result if isinstance(result, list) else []
 
     # ---- Message, document and button methods ----

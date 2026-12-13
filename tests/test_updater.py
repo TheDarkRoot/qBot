@@ -84,6 +84,8 @@ class UpdaterEndToEnd(unittest.TestCase):
         if res_file.exists():
             res_file.unlink()
         tag = subprocess.run(["git", "-C", str(self.dir), "describe", "--tags"], env=self.env, capture_output=True, text=True).stdout.strip()
+        self.assertFalse((self.dir / ".update_journal").exists(), "the journal only exists while files are switched")
+        self.assertFalse(os.path.exists("/tmp/qbot_update.lock"), "the lock is released")
         return tag, res
 
     def test_scenarios(self):

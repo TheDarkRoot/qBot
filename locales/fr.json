@@ -1123,5 +1123,20 @@
   "nt_testing": "Envoi…",
   "nt_test_text": "qBot : message de test du second canal de notification.",
   "nt_test_ok": "✅ Le message de test a été envoyé.",
-  "nt_test_fail": "❌ Le message de test n'a pas pu être envoyé : {detail}"
+  "nt_test_fail": "❌ Le message de test n'a pas pu être envoyé : {detail}",
+  "seed_catchup_msg": "🏆 <b>Objectif de partage ({hours} h) atteint</b> — torrents : <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>Règles intelligentes appliquées</b> — torrents : <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ Mis en pause automatiquement : <b>{count}</b>",
+  "update_busy": "⏳ <b>Une mise à jour est déjà en cours.</b>\nAttendez qu'elle se termine ; le rapport arrive après le redémarrage.",
+  "update_busy_short": "Une mise à jour est déjà en cours.",
+  "update_rollback_report": "↩️ <b>Retour à la version précédente</b>\n\n📌 Version : <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent : <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>Le routeur a redémarré</b> (coupure de courant ou redémarrage). qBot fonctionne à nouveau.",
+  "crash_hung": "⚠️ <b>qBot ne répondait plus et s'est redémarré tout seul.</b> Ce que faisait chaque partie à ce moment-là se trouve dans <code>logs/crash.log</code>.",
+  "clock_not_set": "🕒 <b>L'horloge du routeur n'est pas encore réglée</b> (elle affiche {now}). Les planifications, les tâches quotidiennes et le compteur de trafic attendent sa synchronisation, au plus {minutes} minutes après le démarrage du routeur.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent a été redémarré automatiquement</b> : il ne répondait plus depuis {minutes} min. (Au plus une fois par heure.)",
+  "watchdog_auto_restart_failed": "❌ <b>Le redémarrage automatique de qBittorrent a échoué</b> : <code>{error}</code>",
+  "btn_wd_auto": "Redémarrage auto : {value}",
+  "wd_auto_line": "🔁 Redémarrage automatique de qBittorrent : <b>{value}</b>",
+  "wd_auto_after": "après {minutes} min",
+  "wd_auto_needs_cmd": "Définissez d'abord la commande de redémarrage de qBittorrent."
 }

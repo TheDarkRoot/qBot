@@ -1123,5 +1123,20 @@
   "nt_testing": "Wird gesendet…",
   "nt_test_text": "qBot: Testnachricht des zweiten Benachrichtigungskanals.",
   "nt_test_ok": "✅ Die Testnachricht wurde gesendet.",
-  "nt_test_fail": "❌ Die Testnachricht konnte nicht gesendet werden: {detail}"
+  "nt_test_fail": "❌ Die Testnachricht konnte nicht gesendet werden: {detail}",
+  "seed_catchup_msg": "🏆 <b>Seed-Ziel ({hours} h) erreicht</b> — Torrents: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>Smarte Regeln angewendet</b> — Torrents: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ Automatisch pausiert: <b>{count}</b>",
+  "update_busy": "⏳ <b>Es läuft bereits ein Update.</b>\nWarte, bis es fertig ist; der Bericht kommt nach dem Neustart.",
+  "update_busy_short": "Es läuft bereits ein Update.",
+  "update_rollback_report": "↩️ <b>Zurück auf der vorherigen Version</b>\n\n📌 Version: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>Der Router wurde neu gestartet</b> (Stromausfall oder Neustart). qBot läuft wieder.",
+  "crash_hung": "⚠️ <b>qBot reagierte nicht mehr und hat sich selbst neu gestartet.</b> Was jeder Teil in dem Moment tat, steht in <code>logs/crash.log</code>.",
+  "clock_not_set": "🕒 <b>Die Uhr des Routers ist noch nicht gestellt</b> (sie zeigt {now}). Zeitpläne, tägliche Aufgaben und der Verkehrszähler warten, bis sie synchronisiert ist, höchstens {minutes} Minuten nach dem Start des Routers.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent wurde automatisch neu gestartet</b>: Es hatte {minutes} Min. nicht geantwortet. (Höchstens einmal pro Stunde.)",
+  "watchdog_auto_restart_failed": "❌ <b>Der automatische Neustart von qBittorrent ist fehlgeschlagen</b>: <code>{error}</code>",
+  "btn_wd_auto": "Auto-Neustart: {value}",
+  "wd_auto_line": "🔁 Automatischer qBittorrent-Neustart: <b>{value}</b>",
+  "wd_auto_after": "nach {minutes} Min.",
+  "wd_auto_needs_cmd": "Lege zuerst den Neustart-Befehl für qBittorrent fest."
 }

@@ -105,8 +105,10 @@ fi
 
 # 4) Service and settings
 if [ "$PLATFORM" = "entware" ]; then
-    cp "$INSTALL_DIR/deploy/S99qbot" /opt/etc/init.d/S99qbot
-    chmod +x /opt/etc/init.d/S99qbot
+    # The service starts the bot from this install directory (also when QBOT_DIR chose another one).
+    sed "s|:-/opt/share/qbot}|:-$INSTALL_DIR}|" "$INSTALL_DIR/deploy/S99qbot" > /opt/etc/init.d/.qbot_init.tmp
+    chmod 755 /opt/etc/init.d/.qbot_init.tmp
+    mv -f /opt/etc/init.d/.qbot_init.tmp /opt/etc/init.d/S99qbot   # a running supervisor keeps the old file
 fi
 NEEDS_SETUP=1
 if [ -f "$INSTALL_DIR/config.json" ]; then

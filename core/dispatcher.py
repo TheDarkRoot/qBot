@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Hashable
 from concurrent.futures import ThreadPoolExecutor
@@ -49,6 +50,7 @@ class ChatDispatcher:
         self._active: set[Hashable] = set()
         self._idle = threading.Condition(self._lock)
         self._closed = False
+        self._running: dict[Hashable, float] = {}   # key -> when its current update started (monotonic)
         self._logger = logging.getLogger("qbot.dispatch")
 
     def submit(self, key: Hashable, update: Any) -> bool:
@@ -77,10 +79,18 @@ class ChatDispatcher:
                     self._idle.notify_all()
                     return
                 update = queue.popleft()
+            self._running[key] = time.monotonic()
             try:
                 self._handler(update)
             except Exception:  # one failing update must never stop the chat's queue
                 self._logger.exception("Unhandled error while handling an update for %s", key)
+            finally:
+                self._running.pop(key, None)
+
+    def longest_running(self) -> float:
+        """Seconds the oldest update that is being handled right now has taken (0 when idle)."""
+        started = list(self._running.values())
+        return time.monotonic() - min(started) if started else 0.0
 
     def pending(self) -> int:
         with self._lock:

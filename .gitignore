@@ -36,6 +36,9 @@ state.json.tmp
 .update_prev
 .update_result.json
 .update_result.json.tmp
+.update_journal
+.update_journal.tmp
+.allow_unsigned_update
 
 # SSH key created on the router for My Computer (secret)
 .ssh/

@@ -1123,5 +1123,20 @@
   "nt_testing": "보내는 중…",
   "nt_test_text": "qBot: 두 번째 알림 채널 테스트 메시지입니다.",
   "nt_test_ok": "✅ 테스트 메시지를 보냈습니다.",
-  "nt_test_fail": "❌ 테스트 메시지를 보내지 못했습니다: {detail}"
+  "nt_test_fail": "❌ 테스트 메시지를 보내지 못했습니다: {detail}",
+  "seed_catchup_msg": "🏆 <b>시드 목표({hours}시간) 도달</b> — 토렌트 수: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>스마트 규칙 적용됨</b> — 토렌트 수: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ 자동 일시정지: <b>{count}</b>",
+  "update_busy": "⏳ <b>이미 업데이트가 진행 중입니다.</b>\n끝날 때까지 기다려 주세요. 보고서는 재시작 후에 옵니다.",
+  "update_busy_short": "이미 업데이트가 진행 중입니다.",
+  "update_rollback_report": "↩️ <b>이전 버전으로 돌아왔습니다</b>\n\n📌 버전: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>라우터가 다시 시작되었습니다</b> (정전 또는 재시작). qBot이 다시 실행 중입니다.",
+  "crash_hung": "⚠️ <b>qBot이 응답하지 않아 스스로 다시 시작했습니다.</b> 그때 각 부분이 무엇을 하고 있었는지는 <code>logs/crash.log</code>에 있습니다.",
+  "clock_not_set": "🕒 <b>라우터 시계가 아직 맞춰지지 않았습니다</b> (현재 {now} 표시). 일정, 매일 작업, 트래픽 측정기는 시계가 동기화될 때까지 기다립니다. 라우터 시작 후 최대 {minutes}분입니다.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent를 자동으로 다시 시작했습니다</b>: {minutes}분 동안 응답이 없었습니다. (최대 1시간에 한 번.)",
+  "watchdog_auto_restart_failed": "❌ <b>qBittorrent 자동 재시작에 실패했습니다</b>: <code>{error}</code>",
+  "btn_wd_auto": "자동 재시작: {value}",
+  "wd_auto_line": "🔁 qBittorrent 자동 재시작: <b>{value}</b>",
+  "wd_auto_after": "{minutes}분 후",
+  "wd_auto_needs_cmd": "먼저 qBittorrent 재시작 명령을 설정하세요."
 }

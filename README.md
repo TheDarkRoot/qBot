@@ -1,5 +1,5 @@
 <p align="center"><a href="https://github.com/TheDarkRoot"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.31.0</b></h2>
+<h2 align="center"><b>qBot v2.32.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -21,7 +21,7 @@
 # Description
 
 - Lightweight, zero-dependency Telegram control bot for **qBittorrent** (WebUI API v2) and **Entware**, built for 24/7 operation on memory-constrained devices such as **Keenetic (Entware)**, **OpenWrt** and **Raspberry Pi**, as well as standard **Linux / Windows** hosts.
-- Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **17 languages** (**1,125 synchronized keys per language**, with real plural forms where the language has them).
+- Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **17 languages** (**1,140 synchronized keys per language**, with real plural forms where the language has them).
 - Beyond torrents it can **wake, shut down, sleep and restart your Windows PCs** (also on a schedule), open a **PIN-protected shell on the router**, guard and forecast your disk, watch your internet connection, **send you finished files**, **watch for new releases** of your saved searches, search your own **Prowlarr / Jackett**, tell **Jellyfin / Emby / Plex** to rescan, copy important alerts to **ntfy / Gotify** and send you **weekly encrypted backups**. It also reports to an external **heartbeat monitor**, survives power cuts and crashes, and updates itself safely from GitHub, with automatic rollback.
 - Developer of this software: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Official social media accounts: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
@@ -58,7 +58,7 @@
 |---|---|
 | **Disk Guard** + **forecast** | Pauses downloads on the same disk when free space drops below a threshold and resumes only the torrents it paused, and **offers finished torrents to delete** (those that seeded enough first; nothing is deleted without your tap and the PIN). The forecast learns the fill rate and warns you hours before the disk is full. |
 | **Auto Recovery** | Torrents left in "Missing files" / "Error" after a router reboot are resumed, and rechecked only when their files are there. |
-| **Watchdog & OOM Guardian** | Alerts you (and optionally restarts qBittorrent) when it stops responding or uses too much RAM / swap. |
+| **Watchdog & OOM Guardian** | Alerts you when qBittorrent stops responding or uses too much RAM / swap. A restart button is offered, and **automatic restart** after 5, 10 or 30 minutes without an answer can be switched on (at most once an hour; Settings → Security & Access → Security & Connection). |
 | **Smart rules** | Seed ratio and stalled-torrent rules: notify or pause. |
 | **Heartbeat** | Pings healthchecks.io / Uptime Kuma while everything is healthy, so a power cut or a hung router alerts you from outside. |
 | **🎬 Media server** | When torrents finish, Jellyfin, Emby or Plex is asked to rescan its libraries (once for torrents finishing close together). |
@@ -83,9 +83,9 @@
 |---|---|
 | **Signed updates** (`/update`) | Release tags are Ed25519-signed and verified against the key trusted by the **installed** version. The update runs a pre-flight test and rolls back automatically if the new version fails; downgrades are blocked. The panel shows **what's new** in the next release, and a **beta channel** offers test releases. Missing Entware packages are installed during the update, or with one tap from the start-up notice. |
 | **PIN & audit log** | A 6–12 digit PIN guards critical actions. Five wrong entries lock the user out for 15 minutes, doubling each time (kept across restarts), and the other admins are told. The audit log (`/audit`) records every critical action. Private chats only by default. |
-| **Survives power cuts and crashes** | On Entware a supervisor restarts qBot after a crash and the next start tells you why (with the last log lines) or that the router rebooted. `config.json` and `state.json` are written atomically and keep a `.bak` copy that is used automatically if a power cut damages them. If qBittorrent rejects the password or is down, qBot still starts so you can fix it from Telegram. Buttons pressed and commands sent while it was offline are not replayed. |
+| **Survives power cuts, crashes and hangs** | On Entware a supervisor restarts qBot after a crash, and qBot restarts itself if it ever stops responding; the next start tells you why in **one message** (with the last log lines) or that the router rebooted (told by the kernel's boot id, so a wrong clock cannot fool it). `config.json` and `state.json` are written atomically and keep a `.bak` copy that is used automatically if a power cut damages them. If qBittorrent rejects the password or is down, qBot still starts so you can fix it from Telegram. Buttons pressed and commands sent while it was offline are not replayed. After a reboot, torrents that were already reported are **never reported again**, even while qBittorrent is still loading them; when the router's clock is not set yet, schedules and daily tasks wait for it. An update interrupted by a power cut is undone at the next start, and stopping takes seconds (the Telegram wait is cut short). |
 | **Responsive** | Chats are handled in parallel (in order within each chat), so a slow action never blocks the others. Buttons answer at once, and the notifier reads qBittorrent's incremental `sync/maindata`. |
-| **Quality gate** | 419 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,300+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
+| **Quality gate** | 454 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,300+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
 
 # Commands
 
@@ -193,7 +193,7 @@ The service log is written to `/tmp/qbot.log` (kept under 512 KB). `S99qbot` sup
 
 # Updating & Rollback
 
-- **From Telegram:** `/update` (or System → Update) compares your version with the latest GitHub release and updates with one tap. The new version is test-imported first; if it fails to start, qBot **rolls back automatically** and tells you why. A manual **Roll Back** button is available too, and downgrades are blocked.
+- **From Telegram:** `/update` (or System → Update) compares your version with the latest GitHub release and updates with one tap. The new version is test-imported first; if it fails to start, qBot **rolls back automatically** and tells you why. A manual **Roll Back** button is available too, and downgrades are blocked. Only one update runs at a time: a second tap (or a second admin) is told that one is already running, and the report still comes after the restart. If the router loses power while files are being switched, the next start returns to the previous version and tells you.
 - **Signed releases:** release tags are signed with the maintainer's SSH key and shown as *Verified* on GitHub. Before switching versions, the updater checks the signature against `deploy/allowed_signers` from the version **already installed**. A tampered, unsigned or foreign-signed release is refused, even if the GitHub account were compromised. The Update panel shows whether verification is active and which key is trusted. See [SECURITY.md](SECURITY.md) for the key fingerprint and the recovery-key procedure.
 - **From the router shell:** run the installation command again; your settings are kept.
 - The dashboard shows whether qBot and Entware are up to date; press **🔄 Refresh** to check immediately.
@@ -366,6 +366,7 @@ Updates are installed only after their signature is checked, which needs a git c
 <summary><b>"qBot stopped unexpectedly and was started again"</b></summary>
 
 - The supervisor restarted the bot after a crash. The message includes the last log lines; the full traceback is in `logs/crash.log` in the qBot folder, and the service log in `/tmp/qbot.log`.
+- "qBot stopped responding and restarted itself": a part of the bot had not moved for several minutes, so it restarted (the supervisor starts it again). What every part was doing is in `logs/crash.log`; please attach it to an issue.
 - "No error was recorded" usually means the system stopped qBot when memory ran out: check the OOM Guardian and consider a lower **Router Profile**.
 - After six quick failures in a row the supervisor gives up (`S99qbot status` says so); fix the cause, then `/opt/etc/init.d/S99qbot restart`.
 </details>
@@ -374,6 +375,12 @@ Updates are installed only after their signature is checked, which needs a git c
 <summary><b>Times and schedules are off by a few hours</b></summary>
 
 The router's clock probably runs on UTC. Set your zone in Settings → Backup & Interface → **Time Zone** (or `bot.timezone` in `config.json`, e.g. `Europe/Istanbul` or `+03:00`). Quiet hours, digests, backups, speed and computer schedules follow it. On Windows qBot uses the Windows time zone.
+</details>
+
+<details>
+<summary><b>"The router's clock is not set yet" after a power cut</b></summary>
+
+Routers without a battery-backed clock start with an old time and get the right one from a time server a little later. Until the clock shows a plausible date, qBot's schedules, daily tasks (backup, digest, opkg check) and the traffic meter wait; protection (Disk Guard, RAM, watchdog) keeps running. If no time server is reachable, they start anyway 15 minutes after the router started. Make sure the router has internet access and a working NTP setting.
 </details>
 
 <details>

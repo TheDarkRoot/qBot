@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from api.qbittorrent import QBittorrentAuthError, QBittorrentBannedError, QBittorrentError
-from core import deps
+from core import clock, deps
 from handlers.features._shared import FeatureBase
 from monitor.entware_ops import install_opkg_packages
 from telegram.client import TelegramError, escape_html
@@ -78,38 +78,55 @@ class StartupNoticesMixin(FeatureBase):
                 except TelegramError as exc:
                     self._logger.warning("Could not send the qBittorrent restored notice to %s: %s", admin_id, exc)
 
-    def notify_previous_exit(self, admin_ids: list[int], info: dict[str, Any],
-                             redact: Callable[[str], str] | None = None) -> None:
-        """Tell the admins how the previous run ended when it did not stop cleanly (core/crash.py)."""
+    def _previous_exit_text(self, info: dict[str, Any], redact: Callable[[str], str] | None = None) -> str:
+        """How the previous run ended (core/crash.py), in the current language."""
+        t = self._tr.t
         kind = str(info.get("kind") or "unknown")
         lines = [redact(ln) if redact else ln for ln in info.get("lines") or []]
         details = escape_html("\n".join(lines)[-1500:]) if lines else ""
+        if kind == "reboot":
+            boot = info.get("boot")
+            if boot and clock.plausible(float(boot)):
+                return t("crash_rebooted", time=datetime.fromtimestamp(float(boot)).strftime("%d.%m.%Y %H:%M"))
+            return t("crash_rebooted_now")   # the clock was not set when the router started
+        if kind == "hang":
+            return t("crash_hung")
+        if kind == "crash":
+            code = info.get("exit_code")
+            text = t("crash_restarted", code=escape_html(str(code)) if code is not None else "—")
+            return text + (f"\n\n<pre>{details}</pre>" if details else "")
+        return t("crash_unknown")
+
+    def notify_startup(self, admin_ids: list[int], previous_exit: dict[str, Any] | None = None,
+                       redact: Callable[[str], str] | None = None, restored_files: list[str] | None = None,
+                       clock_unset: bool = False) -> None:
+        """One start-up message per admin: how the last run ended, restored files and an unset clock."""
+        names = ", ".join(f"<code>{escape_html(f)}</code>" for f in restored_files or [])
         for admin_id in admin_ids:
             with self._tr.for_user(admin_id):
-                t = self._tr.t
-                if kind == "reboot" and info.get("boot"):
-                    text = t("crash_rebooted", time=datetime.fromtimestamp(float(info["boot"])).strftime("%d.%m.%Y %H:%M"))
-                elif kind == "crash":
-                    code = info.get("exit_code")
-                    text = t("crash_restarted", code=escape_html(str(code)) if code is not None else "—")
-                    if details:
-                        text += f"\n\n<pre>{details}</pre>"
-                else:
-                    text = t("crash_unknown")
+                blocks: list[str] = []
+                if previous_exit:
+                    blocks.append(self._previous_exit_text(previous_exit, redact))
+                if names:
+                    blocks.append(self._tr.t("files_restored", files=names))
+                if clock_unset:
+                    blocks.append(self._tr.t("clock_not_set", now=datetime.now().strftime("%d.%m.%Y %H:%M"),
+                                             minutes=int(clock.CLOCK_WAIT_SEC // 60)))
+                if not blocks:
+                    continue
                 try:
-                    self._send_msg(admin_id, text)
+                    self._send_msg(admin_id, "\n\n".join(blocks))
                 except TelegramError as exc:
-                    self._logger.warning("Could not send the restart notice to %s: %s", admin_id, exc)
+                    self._logger.warning("Could not send the start-up notice to %s: %s", admin_id, exc)
+
+    def notify_previous_exit(self, admin_ids: list[int], info: dict[str, Any],
+                             redact: Callable[[str], str] | None = None) -> None:
+        """Tell the admins how the previous run ended when it did not stop cleanly (core/crash.py)."""
+        self.notify_startup(admin_ids, previous_exit=info, redact=redact)
 
     def notify_restored_files(self, admin_ids: list[int], files: list[str]) -> None:
         """config.json / state.json were damaged (power cut) and the last good backup was used."""
-        names = ", ".join(f"<code>{escape_html(f)}</code>" for f in files)
-        for admin_id in admin_ids:
-            with self._tr.for_user(admin_id):
-                try:
-                    self._send_msg(admin_id, self._tr.t("files_restored", files=names))
-                except TelegramError as exc:
-                    self._logger.warning("Could not send the restore notice to %s: %s", admin_id, exc)
+        self.notify_startup(admin_ids, restored_files=files)
 
     def notify_missing_packages(self, admin_ids: list[int], packages: list[str]) -> None:
         """Some optional stdlib modules are missing (Entware ships them as separate packages)."""

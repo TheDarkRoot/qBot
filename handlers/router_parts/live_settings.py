@@ -148,6 +148,8 @@ class LiveSettingsMixin(RouterContext):
         return None
 
     def _live_watchdog(self, changes: Changes) -> Effective:
+        if "auto_restart_min" in changes and self._notifier is not None:
+            self._notifier.set_watchdog_auto_restart(changes["auto_restart_min"])
         if "restart_command" in changes:
             cmd = str(changes["restart_command"])
             self._watchdog_restart_cmd = cmd

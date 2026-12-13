@@ -167,9 +167,9 @@ class MainTests(unittest.TestCase):
         import main
         self.assertLessEqual(main.SHUTDOWN_BUDGET_SEC, 15)
         unit = (ROOT / "deploy" / "qbot.service").read_text()
-        self.assertIn("TimeoutStopSec=25", unit)
+        self.assertIn("TimeoutStopSec=40", unit)
         self.assertIn("UMask=0077", unit)
-        self.assertRegex((ROOT / "deploy" / "S99qbot").read_text(), r"25")
+        self.assertRegex((ROOT / "deploy" / "S99qbot").read_text(), r"STOP_WAIT=40")
 
     def test_shutdown_spends_the_budget_once(self) -> None:
         import main

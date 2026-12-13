@@ -1123,5 +1123,20 @@
   "nt_testing": "Enviando…",
   "nt_test_text": "qBot: mensaje de prueba del segundo canal de avisos.",
   "nt_test_ok": "✅ Se envió el mensaje de prueba.",
-  "nt_test_fail": "❌ No se pudo enviar el mensaje de prueba: {detail}"
+  "nt_test_fail": "❌ No se pudo enviar el mensaje de prueba: {detail}",
+  "seed_catchup_msg": "🏆 <b>Objetivo de seed ({hours} h) alcanzado</b> — torrents: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>Reglas inteligentes aplicadas</b> — torrents: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ Pausados automáticamente: <b>{count}</b>",
+  "update_busy": "⏳ <b>Ya hay una actualización en curso.</b>\nEspera a que termine; el informe llega tras el reinicio.",
+  "update_busy_short": "Ya hay una actualización en curso.",
+  "update_rollback_report": "↩️ <b>De vuelta a la versión anterior</b>\n\n📌 Versión: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>El router se reinició</b> (corte de luz o reinicio). qBot vuelve a funcionar.",
+  "crash_hung": "⚠️ <b>qBot dejó de responder y se reinició solo.</b> Lo que hacía cada parte en ese momento está en <code>logs/crash.log</code>.",
+  "clock_not_set": "🕒 <b>El reloj del router aún no está en hora</b> (muestra {now}). Las programaciones, las tareas diarias y el contador de tráfico esperan a que se sincronice, como mucho {minutes} minutos después de que arranque el router.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent se reinició automáticamente</b>: llevaba {minutes} min sin responder. (Como mucho una vez por hora.)",
+  "watchdog_auto_restart_failed": "❌ <b>Falló el reinicio automático de qBittorrent</b>: <code>{error}</code>",
+  "btn_wd_auto": "Reinicio auto: {value}",
+  "wd_auto_line": "🔁 Reinicio automático de qBittorrent: <b>{value}</b>",
+  "wd_auto_after": "tras {minutes} min",
+  "wd_auto_needs_cmd": "Primero define el comando de reinicio de qBittorrent."
 }

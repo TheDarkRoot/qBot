@@ -28,7 +28,7 @@ Verify a release yourself:
 ```sh
 git clone https://github.com/TheDarkRoot/qBot.git && cd qBot
 git config gpg.ssh.allowedSignersFile deploy/allowed_signers
-git tag -v v2.31.0     # Good "git" signature for … with ED25519 key SHA256:L8+Z+pQ6hG5c6rY4693fS/x2u82YSJo2JnmovC2KLoQ
+git tag -v v2.32.0     # Good "git" signature for … with ED25519 key SHA256:L8+Z+pQ6hG5c6rY4693fS/x2u82YSJo2JnmovC2KLoQ
 awk '!/^#/ && NF {print $3" "$4}' deploy/allowed_signers | ssh-keygen -lf -     # fingerprints of the trusted keys
 ```
 
@@ -62,6 +62,9 @@ Every rotation must be signed by a key the installed version already trusts; `te
 - **Indexer links:** search results from Prowlarr / Jackett without a magnet link are added through the indexer's download link, which contains the API key; it is never shown in the chat. Jackett accepts its key only as a URL parameter, so the key is part of the request address; it is masked in every log line and in `logs/crash.log`, and Prowlarr gets it in the `X-Api-Key` header.
 - **Second notification channel (ntfy / Gotify):** only the alert text is sent, as plain text, from a background thread. On the public ntfy server anyone who knows the topic can read it, so the panel asks for a long, unguessable topic (or an access token). The address and token are excluded from safe backups.
 - **Installing packages from Telegram:** the *Install Now* button of the missing-package notice needs the PIN, is written to the audit log and runs only `opkg install` (and `opkg update` once if that fails) with package names checked against a strict pattern and passed as separate arguments, never through a shell.
+- **Updates are one at a time and survive power cuts:** the updater's lock holds its PID (a lock left by a killed updater is taken over, a running one is never disturbed), and `.update_journal` lets `S99qbot` return to the previous, already verified commit when the router lost power while files were being switched. Nothing unverified is ever checked out by that recovery: it only goes back to the commit that ran before.
+- **Automatic qBittorrent restart** (off by default) runs only the configured restart command, which passes the same allow-list as the watchdog button, at most once an hour; every automatic restart is reported to the admins.
+- **Self-restart when stuck:** the stack dump written to `logs/crash.log` contains code locations only (no variables, so no tokens or passwords); the file is created with mode 600.
 - **Beta channel:** test releases (`vX.Y.Z-beta.N`) are signed and verified exactly like stable ones; they are offered only to users who choose the beta channel.
 - **Encrypted backups (format v2):**
   - key derivation with **scrypt** N=2¹⁷, r=8, p=1 (128 MiB). On devices with less free memory it uses the equivalent OWASP sets (2¹⁶/p2, 2¹⁵/p3, 2¹⁴/p5, 2¹³/p10); without scrypt support it falls back to **PBKDF2-HMAC-SHA512** with 600,000 iterations;

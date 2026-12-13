@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core import clock, push
 from core import notify_buttons as nb
-from core import push
 from core.automation_parts.backup import AutoBackupMixin
 from core.automation_parts.digest import DigestMixin
 from core.automation_parts.disk import DiskMixin
@@ -191,6 +191,14 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
 
     def start(self) -> None:
         self._thread.start()
+
+    _loop_at: float | None = None
+
+    def stuck_for(self) -> float:
+        """Seconds since the automation loop last started a round, while its thread runs (else 0)."""
+        if self._loop_at is None or not self._thread.is_alive():
+            return 0.0
+        return time.monotonic() - self._loop_at
 
     def join(self, timeout: float = 5.0) -> None:
         if self._thread.is_alive():
@@ -432,9 +440,19 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
             self._check_watchlist_once,
             self._run_periodic,
         )
+        # Steps that depend on the date and time wait until the router's clock is set (core/clock.py).
+        timed = {
+            self._check_auto_backup_once, self._check_digest_once, self._check_auto_opkg_once,
+            self._check_auto_smart_once, self.traffic.sample, self._check_traffic_cap_once,
+            self._sample_speed, self._check_watchlist_once,
+        }
         while not self._stop_event.is_set():
+            self._loop_at = time.monotonic()
+            trusted = clock.time_trusted()
             # Each step on its own: qBittorrent being down must not stop backups, reports or WAN checks.
             for check in checks:
+                if not trusted and check in timed:
+                    continue
                 try:
                     check()
                 except QBittorrentError as exc:

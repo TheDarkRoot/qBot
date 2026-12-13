@@ -1123,5 +1123,20 @@
   "nt_testing": "Gönderiliyor…",
   "nt_test_text": "qBot: ikinci bildirim kanalının deneme mesajı.",
   "nt_test_ok": "✅ Deneme mesajı gönderildi.",
-  "nt_test_fail": "❌ Deneme mesajı gönderilemedi: {detail}"
+  "nt_test_fail": "❌ Deneme mesajı gönderilemedi: {detail}",
+  "seed_catchup_msg": "🏆 <b>Seed hedefine ({hours} saat) ulaşıldı</b> — torrent sayısı: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>Akıllı kurallar uygulandı</b> — torrent sayısı: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ Otomatik duraklatılan: <b>{count}</b>",
+  "update_busy": "⏳ <b>Zaten bir güncelleme sürüyor.</b>\nBitmesini bekleyin; rapor yeniden başlatmadan sonra gelir.",
+  "update_busy_short": "Zaten bir güncelleme sürüyor.",
+  "update_rollback_report": "↩️ <b>Önceki sürüme dönüldü</b>\n\n📌 Sürüm: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>Modem yeniden başladı</b> (elektrik kesintisi ya da yeniden başlatma). qBot yeniden çalışıyor.",
+  "crash_hung": "⚠️ <b>qBot yanıt vermez hâle geldi ve kendini yeniden başlattı.</b> O anda her bölümün ne yaptığı <code>logs/crash.log</code> dosyasında.",
+  "clock_not_set": "🕒 <b>Modemin saati henüz ayarlanmadı</b> (şu an {now} gösteriyor). Zamanlayıcılar, günlük görevler ve trafik sayacı saat eşitlenene kadar bekler; en fazla modem açıldıktan {minutes} dakika sonrasına kadar.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent otomatik olarak yeniden başlatıldı</b>: {minutes} dakikadır yanıt vermiyordu. (En fazla saatte bir kez.)",
+  "watchdog_auto_restart_failed": "❌ <b>qBittorrent otomatik olarak yeniden başlatılamadı</b>: <code>{error}</code>",
+  "btn_wd_auto": "Otomatik Yeniden Başlatma: {value}",
+  "wd_auto_line": "🔁 qBittorrent otomatik yeniden başlatma: <b>{value}</b>",
+  "wd_auto_after": "{minutes} dk sonra",
+  "wd_auto_needs_cmd": "Önce qBittorrent yeniden başlatma komutunu ayarlayın."
 }

@@ -1123,5 +1123,20 @@
   "nt_testing": "در حال فرستادن…",
   "nt_test_text": "qBot: پیام آزمایشی کانال دوم اعلان.",
   "nt_test_ok": "✅ پیام آزمایشی فرستاده شد.",
-  "nt_test_fail": "❌ پیام آزمایشی فرستاده نشد: {detail}"
+  "nt_test_fail": "❌ پیام آزمایشی فرستاده نشد: {detail}",
+  "seed_catchup_msg": "🏆 <b>هدف سید ({hours} ساعت) به دست آمد</b> — تعداد تورنت: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>قوانین هوشمند اعمال شد</b> — تعداد تورنت: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ به‌طور خودکار متوقف شده: <b>{count}</b>",
+  "update_busy": "⏳ <b>یک به‌روزرسانی در حال اجراست.</b>\nصبر کنید تا تمام شود؛ گزارش پس از راه‌اندازی دوباره می‌رسد.",
+  "update_busy_short": "یک به‌روزرسانی در حال اجراست.",
+  "update_rollback_report": "↩️ <b>به نسخهٔ قبلی برگشت</b>\n\n📌 نسخه: <code>{old_ver}</code> ← <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>روتر دوباره راه‌اندازی شد</b> (قطع برق یا راه‌اندازی دوباره). qBot دوباره کار می‌کند.",
+  "crash_hung": "⚠️ <b>qBot از پاسخ دادن بازماند و خودش را دوباره راه‌اندازی کرد.</b> کاری که هر بخش در آن لحظه انجام می‌داد در <code>logs/crash.log</code> ثبت شده است.",
+  "clock_not_set": "🕒 <b>ساعت روتر هنوز تنظیم نشده است</b> ({now} را نشان می‌دهد). زمان‌بندی‌ها، کارهای روزانه و شمارندهٔ ترافیک تا همگام شدن ساعت صبر می‌کنند، حداکثر {minutes} دقیقه پس از روشن شدن روتر.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent به‌طور خودکار دوباره راه‌اندازی شد</b>: {minutes} دقیقه پاسخ نمی‌داد. (حداکثر یک بار در ساعت.)",
+  "watchdog_auto_restart_failed": "❌ <b>راه‌اندازی دوبارهٔ خودکار qBittorrent ناموفق بود</b>: <code>{error}</code>",
+  "btn_wd_auto": "راه‌اندازی خودکار: {value}",
+  "wd_auto_line": "🔁 راه‌اندازی دوبارهٔ خودکار qBittorrent: <b>{value}</b>",
+  "wd_auto_after": "پس از {minutes} دقیقه",
+  "wd_auto_needs_cmd": "ابتدا فرمان راه‌اندازی دوبارهٔ qBittorrent را تنظیم کنید."
 }

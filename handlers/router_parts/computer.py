@@ -11,6 +11,7 @@ import threading
 from datetime import datetime, timedelta
 from typing import Any
 
+from core import clock
 from core import notify_buttons as nb
 from core.computer import (
     ComputerManager,
@@ -265,7 +266,8 @@ class ComputerMixin(RouterContext):
         """Background loop (started by main.py): run due wake / shutdown / sleep schedules."""
         while not stop_event.is_set():
             try:
-                self._power_schedule_tick(datetime.now())
+                if clock.time_trusted():   # a router clock that is not set yet would run the wrong schedules
+                    self._power_schedule_tick(datetime.now())
             except Exception as exc:  # the loop must survive anything a single round throws
                 self._logger.exception("Power schedule check failed: %s", exc)
             stop_event.wait(20)

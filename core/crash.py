@@ -2,12 +2,14 @@
 
 At the next start a leftover marker means the previous run did not stop cleanly. The details come from
 the Entware supervisor (deploy/S99qbot writes .crash_report with the exit code and the last log lines),
-from logs/crash.log (uncaught exceptions, written by the hooks below) or, on Linux, from the boot time
-(the router itself restarted: power cut or reboot).
+from logs/crash.log (uncaught exceptions, written by the hooks below) or, on Linux, from the kernel's
+boot id (the router itself restarted: power cut or reboot). The boot id does not depend on the clock,
+which is often wrong right after a power cut.
 """
 
 from __future__ import annotations
 
+import faulthandler
 import logging
 import os
 import sys
@@ -20,6 +22,9 @@ from types import TracebackType
 from typing import Any
 
 RUN_MARKER = ".qbot_running"
+BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"
+# Exit code of a run that stopped itself because its main loop no longer moved (see main.py).
+HANG_EXIT_CODE = 3
 CRASH_REPORT = ".crash_report"
 CRASH_LOG = Path("logs") / "crash.log"
 _CRASH_LOG_MAX = 65_536
@@ -38,6 +43,23 @@ def boot_time(proc_stat: str = "/proc/stat") -> float | None:
     return None
 
 
+def boot_id(path: str = BOOT_ID_FILE) -> str:
+    """The kernel's id of this boot (Linux), else ""."""
+    try:
+        with open(path, encoding="ascii") as fh:
+            return fh.read().strip()[:64]
+    except OSError:
+        return ""
+
+
+def _marker_boot_id(marker: Path) -> str:
+    try:
+        parts = marker.read_text(encoding="ascii", errors="ignore").split()
+    except OSError:
+        return ""
+    return parts[2] if len(parts) >= 3 and parts[2] != "-" else ""
+
+
 def _tail(path: Path, lines: int) -> list[str]:
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -46,7 +68,7 @@ def _tail(path: Path, lines: int) -> list[str]:
     return [ln for ln in text.splitlines() if ln.strip()][-lines:]
 
 
-def previous_exit(base_dir: Path, proc_stat: str = "/proc/stat") -> dict[str, Any] | None:
+def previous_exit(base_dir: Path, proc_stat: str = "/proc/stat", boot_id_file: str = BOOT_ID_FILE) -> dict[str, Any] | None:
     """None after a clean stop (or the first run); else what is known about how the last run ended.
 
     kind: "crash" (exit code and/or last error lines known), "reboot" (the system restarted while qBot
@@ -71,10 +93,18 @@ def previous_exit(base_dir: Path, proc_stat: str = "/proc/stat") -> dict[str, An
             if key.strip() == "exit_code" and value.strip().lstrip("-").isdigit():
                 info["exit_code"] = int(value.strip())
         info["lines"] = [ln for ln in tail.splitlines() if ln.strip()][-_MAX_LINES:]
+        if info["exit_code"] == HANG_EXIT_CODE:
+            info["kind"] = "hang"
         try:
             report.unlink()
         except OSError:
             pass
+        return info
+
+    then_boot, now_boot = _marker_boot_id(marker), boot_id(boot_id_file)
+    if then_boot and now_boot and then_boot != now_boot:
+        info["kind"] = "reboot"
+        info["boot"] = boot_time(proc_stat)
         return info
 
     crash_log = base_dir / CRASH_LOG
@@ -87,16 +117,34 @@ def previous_exit(base_dir: Path, proc_stat: str = "/proc/stat") -> dict[str, An
         info["lines"] = _tail(crash_log, _MAX_LINES)
         return info
 
-    booted = boot_time(proc_stat)
+    if then_boot and now_boot:
+        return info   # same boot: not a reboot
+    booted = boot_time(proc_stat)   # older markers have no boot id: compare the times
     if booted is not None and started and booted > started:
         info["kind"] = "reboot"
         info["boot"] = booted
     return info
 
 
-def mark_running(base_dir: Path) -> None:
+def dump_threads(base_dir: Path, title: str) -> None:
+    """Append the stack of every thread to logs/crash.log (used when qBot is stuck)."""
+    path = base_dir / CRASH_LOG
     try:
-        (base_dir / RUN_MARKER).write_text(f"{os.getpid()} {int(time.time())}\n", encoding="ascii")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > _CRASH_LOG_MAX:
+            path.write_bytes(path.read_bytes()[-_CRASH_LOG_MAX // 2:])
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {title}\n")
+            fh.flush()
+            faulthandler.dump_traceback(file=fh, all_threads=True)
+    except (OSError, ValueError, RuntimeError):
+        pass
+
+
+def mark_running(base_dir: Path, boot_id_file: str = BOOT_ID_FILE) -> None:
+    try:
+        (base_dir / RUN_MARKER).write_text(f"{os.getpid()} {int(time.time())} {boot_id(boot_id_file) or '-'}\n", encoding="ascii")
     except OSError:
         pass
 

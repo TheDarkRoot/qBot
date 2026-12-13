@@ -11,7 +11,7 @@ Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=10
 # qBot stops within 15 s; give it a little more before it is killed
-TimeoutStopSec=25
+TimeoutStopSec=40
 # files qBot creates (logs, keys, backups) are readable by the owner only
 UMask=0077
 NoNewPrivileges=true

@@ -1123,5 +1123,20 @@
   "nt_testing": "送信中…",
   "nt_test_text": "qBot: 第 2 通知チャネルのテストメッセージです。",
   "nt_test_ok": "✅ テストメッセージを送信しました。",
-  "nt_test_fail": "❌ テストメッセージを送信できませんでした: {detail}"
+  "nt_test_fail": "❌ テストメッセージを送信できませんでした: {detail}",
+  "seed_catchup_msg": "🏆 <b>シード目標 ({hours} 時間) に到達</b> — トレント数: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>スマートルールを適用しました</b> — トレント数: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ 自動で一時停止: <b>{count}</b>",
+  "update_busy": "⏳ <b>すでに更新が実行中です。</b>\n終わるまでお待ちください。報告は再起動後に届きます。",
+  "update_busy_short": "すでに更新が実行中です。",
+  "update_rollback_report": "↩️ <b>前のバージョンに戻しました</b>\n\n📌 バージョン: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>ルーターが再起動しました</b> (停電または再起動)。qBot は再び動いています。",
+  "crash_hung": "⚠️ <b>qBot が応答しなくなったため、自分で再起動しました。</b>その時点で各部分が何をしていたかは <code>logs/crash.log</code> にあります。",
+  "clock_not_set": "🕒 <b>ルーターの時計がまだ合っていません</b> (現在 {now} と表示)。スケジュール、毎日のタスク、トラフィックカウンターは時計が同期されるまで待ちます。ルーター起動後、最長 {minutes} 分です。",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent を自動で再起動しました</b>: {minutes} 分間応答がありませんでした。(最大で 1 時間に 1 回。)",
+  "watchdog_auto_restart_failed": "❌ <b>qBittorrent の自動再起動に失敗しました</b>: <code>{error}</code>",
+  "btn_wd_auto": "自動再起動: {value}",
+  "wd_auto_line": "🔁 qBittorrent の自動再起動: <b>{value}</b>",
+  "wd_auto_after": "{minutes} 分後",
+  "wd_auto_needs_cmd": "先に qBittorrent の再起動コマンドを設定してください。"
 }

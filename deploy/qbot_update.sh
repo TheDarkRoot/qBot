@@ -14,6 +14,10 @@
 #
 # The result is written to <dir>/.update_result.json for the bot to read.
 # Detailed log: <dir>/logs/update.log
+#
+# While files are being switched, <dir>/.update_journal holds "<old commit> <new commit> <mode>".
+# If the router loses power in that moment, deploy/S99qbot finds the journal at the next start and
+# returns to the old commit before starting the bot (v2.32.0).
 # =============================================================================
 set -u
 
@@ -39,7 +43,8 @@ PY=/opt/bin/python3
 PREV_FILE="$DIR/.update_prev"
 RESULT="$DIR/.update_result.json"
 READY="$DIR/.qbot_ready"
-LOCK=/tmp/qbot_update.lock
+JOURNAL="$DIR/.update_journal"
+LOCK="${QBOT_UPDATE_LOCK:-/tmp/qbot_update.lock}"
 TMP=""
 
 mkdir -p "$DIR/logs"
@@ -56,7 +61,22 @@ write_result() {
 
 cleanup() {
     [ -n "$TMP" ] && rm -rf "$TMP"
-    rmdir "$LOCK" 2>/dev/null
+    if [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ]; then
+        rm -f "$LOCK/pid"
+        rmdir "$LOCK" 2>/dev/null
+    fi
+}
+
+# The journal is written (and flushed to disk) before any file is switched, and removed once the
+# outcome is final.
+journal_begin() {
+    printf '%s %s %s\n' "$1" "$2" "$3" > "$JOURNAL.tmp" && mv -f "$JOURNAL.tmp" "$JOURNAL"
+    sync
+}
+
+journal_end() {
+    rm -f "$JOURNAL" "$JOURNAL.tmp"
+    sync
 }
 
 fail() {
@@ -71,7 +91,10 @@ clear_pycache() {
 
 install_init() {
     if [ -f "$DIR/deploy/S99qbot" ] && [ -d "$(dirname "$INIT")" ] && [ -z "${QBOT_SKIP_INIT_COPY:-}" ]; then
-        cp -f "$DIR/deploy/S99qbot" "$INIT" && chmod 755 "$INIT"
+        # Written next to it and renamed: the running supervisor keeps reading the old file, and the
+        # temporary name does not start with "S", so the boot scripts never run it.
+        _tmp_init="$(dirname "$INIT")/.qbot_init.tmp"
+        sed "s|:-/opt/share/qbot}|:-$DIR}|" "$DIR/deploy/S99qbot" > "$_tmp_init" && chmod 755 "$_tmp_init" && mv -f "$_tmp_init" "$INIT"
     fi
 }
 
@@ -114,6 +137,9 @@ wait_ready() {
 }
 
 checkout_commit() {
+    # A power cut during an earlier git command can leave this lock behind; no other git command
+    # runs in this directory while the update lock is held.
+    rm -f "$DIR/.git/index.lock"
     git -C "$DIR" checkout -q -f --detach "$1" || return 1
     clear_pycache
     install_init
@@ -121,11 +147,21 @@ checkout_commit() {
 }
 
 # ---- Lock: one update at a time ----
+# The lock directory holds the updater's PID; a lock left behind by an updater that was killed is taken over.
 if ! mkdir "$LOCK" 2>/dev/null; then
-    echo "Another update is already running."
-    write_result "failed" "Another update is already running"
-    exit 1
+    OTHER="$(cat "$LOCK/pid" 2>/dev/null)"
+    if [ -n "$OTHER" ] && ! kill -0 "$OTHER" 2>/dev/null; then
+        echo "Removing a stale update lock (PID $OTHER is gone)."
+        rm -f "$LOCK/pid"
+        rmdir "$LOCK" 2>/dev/null
+    fi
+    if ! mkdir "$LOCK" 2>/dev/null; then
+        echo "Another update is already running."
+        write_result "busy" "Another update is already running"
+        exit 1
+    fi
 fi
+echo "$$" > "$LOCK/pid"
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
@@ -190,23 +226,28 @@ update)
     OLD_PREV=""
     [ -f "$PREV_FILE" ] && OLD_PREV="$(tr -d ' \r\n' < "$PREV_FILE")"
     echo "$CUR" > "$PREV_FILE"
+    journal_begin "$CUR" "$NEW" update
     if ! checkout_commit "$NEW"; then
         checkout_commit "$CUR"
+        journal_end
         fail "git checkout failed"
     fi
     restart_bot
     wait_ready
     rc=$?
     if [ "$rc" -eq 0 ]; then
+        journal_end
         echo "Success: the bot is ready on $TARGET."
         exit 0
     elif [ "$rc" -eq 2 ]; then
+        journal_end
         echo "Warning: the bot is running but was not ready within 120 s (qBittorrent/Telegram reachable?). Not rolled back."
         exit 0
     fi
 
     echo "The new version failed to start; rolling back to commit $CUR..."
     checkout_commit "$CUR" || { echo "CRITICAL: rollback checkout failed"; exit 1; }
+    journal_end
     # Restore the "previous version" record to what it was before the update.
     if [ -n "$OLD_PREV" ]; then echo "$OLD_PREV" > "$PREV_FILE"; else rm -f "$PREV_FILE"; fi
     write_result "rolled_back" "New version $TARGET failed to start"
@@ -223,11 +264,17 @@ rollback)
     [ "$PREV" = "$CUR" ] && fail "Already on the previous commit"
 
     echo "Rollback: $CUR -> $PREV"
+    journal_begin "$CUR" "$PREV" rollback
+    if ! checkout_commit "$PREV"; then
+        checkout_commit "$CUR"
+        journal_end
+        fail "git checkout failed"
+    fi
     echo "$CUR" > "$PREV_FILE"
-    checkout_commit "$PREV" || fail "git checkout failed"
     write_result "manual_rollback" ""
     restart_bot
     wait_ready
+    journal_end
     exit 0
     ;;
 

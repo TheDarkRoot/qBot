@@ -1123,5 +1123,20 @@
   "nt_testing": "Mengirim…",
   "nt_test_text": "qBot: pesan uji saluran pemberitahuan kedua.",
   "nt_test_ok": "✅ Pesan uji terkirim.",
-  "nt_test_fail": "❌ Pesan uji tidak dapat dikirim: {detail}"
+  "nt_test_fail": "❌ Pesan uji tidak dapat dikirim: {detail}",
+  "seed_catchup_msg": "🏆 <b>Target seed ({hours} jam) tercapai</b> — torrent: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>Aturan cerdas diterapkan</b> — torrent: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ Dijeda otomatis: <b>{count}</b>",
+  "update_busy": "⏳ <b>Pembaruan sedang berjalan.</b>\nTunggu sampai selesai; laporannya datang setelah dimulai ulang.",
+  "update_busy_short": "Pembaruan sedang berjalan.",
+  "update_rollback_report": "↩️ <b>Kembali ke versi sebelumnya</b>\n\n📌 Versi: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>Router dimulai ulang</b> (listrik padam atau restart). qBot berjalan lagi.",
+  "crash_hung": "⚠️ <b>qBot berhenti merespons dan memulai ulang dirinya sendiri.</b> Apa yang dilakukan setiap bagian saat itu ada di <code>logs/crash.log</code>.",
+  "clock_not_set": "🕒 <b>Jam router belum diatur</b> (menunjukkan {now}). Jadwal, tugas harian, dan penghitung trafik menunggu sampai jam tersinkron, paling lama {minutes} menit setelah router menyala.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent dimulai ulang otomatis</b>: sudah {minutes} menit tidak merespons. (Paling banyak sekali per jam.)",
+  "watchdog_auto_restart_failed": "❌ <b>Gagal memulai ulang qBittorrent secara otomatis</b>: <code>{error}</code>",
+  "btn_wd_auto": "Restart Otomatis: {value}",
+  "wd_auto_line": "🔁 Restart otomatis qBittorrent: <b>{value}</b>",
+  "wd_auto_after": "setelah {minutes} menit",
+  "wd_auto_needs_cmd": "Atur dulu perintah restart qBittorrent."
 }

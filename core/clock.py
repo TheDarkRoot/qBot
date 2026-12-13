@@ -211,3 +211,52 @@ def system_clock_is_utc() -> bool:
 
 def suggestions(language: str) -> tuple[str, ...]:
     return SUGGESTED_BY_LANGUAGE.get((language or "").split("-")[0].lower(), ())
+
+
+# ---- Is the router's clock set? (v2.32.0) ----------------------------------------------------------
+# Routers without a battery-backed clock start with an old time after a power cut and get the right one
+# from a time server a little later. Until then, schedules, daily tasks and the traffic meter wait.
+
+# The earliest believable time: this version was released after it (2026-12-01 00:00 UTC).
+EARLIEST_PLAUSIBLE_TS = 1796083200.0
+# After this long since the system started the clock is used as it is (no time server is reachable).
+CLOCK_WAIT_SEC = 900.0
+
+_real_time = time.time            # bound once: tests that patch time.time do not change what this sees
+_process_start = time.monotonic()
+_trust = {"ok": False}
+
+
+def system_uptime(path: str = "/proc/uptime") -> float | None:
+    """Seconds since the system started (Linux), else None."""
+    try:
+        with open(path, encoding="ascii") as fh:
+            return float(fh.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def plausible(now: float | None = None) -> bool:
+    """Does the clock show a time after this version was released?"""
+    return (_real_time() if now is None else float(now)) >= EARLIEST_PLAUSIBLE_TS
+
+
+def time_trusted(now: float | None = None, uptime: float | None = None) -> bool:
+    """May time-based work run? Yes once the clock is plausible, or CLOCK_WAIT_SEC after the system
+    started anyway. Once yes, it stays yes for the rest of the run."""
+    if _trust["ok"]:
+        return True
+    if plausible(now):
+        _trust["ok"] = True
+        return True
+    up = system_uptime() if uptime is None else uptime
+    if up is None:
+        up = time.monotonic() - _process_start
+    if up >= CLOCK_WAIT_SEC:
+        _trust["ok"] = True
+    return _trust["ok"]
+
+
+def reset_trust() -> None:
+    """For tests."""
+    _trust["ok"] = False

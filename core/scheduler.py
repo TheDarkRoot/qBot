@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
+from core import clock
 from core import notify_buttons as nb
 from core.formatters import format_limit
 from core.i18n import Translator
@@ -234,7 +235,7 @@ class SpeedScheduler:
         )
         while not self._stop_event.is_set():
             try:
-                if self.enabled:
+                if self.enabled and clock.time_trusted():   # no switching on a clock that is not set yet
                     target = self.current_window_profile()
                     if target != self._active_profile:
                         self.apply_now(notify=True)

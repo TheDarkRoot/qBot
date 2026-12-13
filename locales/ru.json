@@ -1123,5 +1123,20 @@
   "nt_testing": "Отправка…",
   "nt_test_text": "qBot: тестовое сообщение второго канала уведомлений.",
   "nt_test_ok": "✅ Тестовое сообщение отправлено.",
-  "nt_test_fail": "❌ Не удалось отправить тестовое сообщение: {detail}"
+  "nt_test_fail": "❌ Не удалось отправить тестовое сообщение: {detail}",
+  "seed_catchup_msg": "🏆 <b>Цель раздачи ({hours} ч) достигнута</b> — торрентов: <b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>Умные правила применены</b> — торрентов: <b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ Приостановлено автоматически: <b>{count}</b>",
+  "update_busy": "⏳ <b>Обновление уже выполняется.</b>\nДождитесь его окончания; отчёт придёт после перезапуска.",
+  "update_busy_short": "Обновление уже выполняется.",
+  "update_rollback_report": "↩️ <b>Возврат к предыдущей версии выполнен</b>\n\n📌 Версия: <code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent: <code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>Роутер перезапустился</b> (отключение питания или перезагрузка). qBot снова работает.",
+  "crash_hung": "⚠️ <b>qBot перестал отвечать и перезапустился сам.</b> Что делала каждая часть в тот момент, записано в <code>logs/crash.log</code>.",
+  "clock_not_set": "🕒 <b>Часы роутера ещё не установлены</b> (показывают {now}). Расписания, ежедневные задачи и счётчик трафика ждут синхронизации, не дольше {minutes} минут после запуска роутера.",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent перезапущен автоматически</b>: он не отвечал {minutes} мин. (Не чаще раза в час.)",
+  "watchdog_auto_restart_failed": "❌ <b>Автоматический перезапуск qBittorrent не удался</b>: <code>{error}</code>",
+  "btn_wd_auto": "Автоперезапуск: {value}",
+  "wd_auto_line": "🔁 Автоперезапуск qBittorrent: <b>{value}</b>",
+  "wd_auto_after": "через {minutes} мин",
+  "wd_auto_needs_cmd": "Сначала задайте команду перезапуска qBittorrent."
 }

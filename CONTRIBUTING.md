@@ -25,7 +25,8 @@ Contributions, bug reports, and new locale translations are welcome.
 - `core/`, `monitor/`, `api/`, `telegram/` — services, system helpers, and stdlib HTTP clients.
 - `locales/*.json` — 17 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh, ja, ko, pl, vi).
 - `core/automation_parts/` — the background automations (disk, backup, health, digest, tasks, watchlist), mixed into `core/automation.AutomationService`. Other parts can run periodic upkeep from its loop with `add_periodic(fn, every_sec)`.
-- `core/notifier_parts/` — the watchdog and auto recovery of `core/notifier.CompletionNotifier`; `context.py` declares the attributes they share for mypy.
+- `core/notifier_parts/` — the watchdog (with the optional automatic qBittorrent restart), auto recovery and the messages of `core/notifier.CompletionNotifier`; `context.py` declares the attributes they share for mypy.
+- **Restarts and power cuts** (v2.32.0): anything the notifier remembers per torrent must survive a restart and an incomplete first list. Report "crossings" (seen below a limit, then past it), not states; keep reported hashes for `REMEMBER_REPORTED_SEC` and prune only after a settled list (`_listing_settled`). Never compare qBittorrent timestamps with a time taken at start-up: the router's clock may have been wrong then. Work that depends on the date waits for `core.clock.time_trusted()`.
 - `core/push.py` — the second notification channel (ntfy / Gotify). Alert services call `push.CHANNEL.mirror(text, critical)` from their `_broadcast()`; it sends once per alert (`localize.first_group()`).
 - `core/user_prefs.py` — per-person settings in `state.json` (category, daily limits, finish notices).
 - `core/fileio.py` — crash-safe writes (mode-600 temporary file, fsync, rename, directory fsync) and the `.bak` fallback for `config.json` / `state.json`. `StateStore` batches writes (`set(..., durable=True)` for values that must be on disk at once).

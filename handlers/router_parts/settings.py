@@ -11,6 +11,7 @@ from api.qbittorrent import QBittorrentAuthError, QBittorrentError
 from core import clock
 from core.config import ConfigError
 from core.i18n import get_language_label, is_supported_language
+from core.notifier_parts.watchdog import AUTO_RESTART_CHOICES
 from core.security import list_init_services, safe_command_argv
 from handlers.router_parts.base import RouterContext
 from handlers.routing import INPUT_KINDS
@@ -201,6 +202,8 @@ class SettingsMixin(RouterContext):
             watchdog_cmd=wd_lbl,
         )
         text += f"\n🔐 {self._tr.t('btn_pin')}: <b>{self._tr.t('on_label' if self._pin.enabled else 'off_label')}</b>"
+        auto_lbl = self._wd_auto_label()
+        text += "\n" + self._tr.t("wd_auto_line", value=auto_lbl)
         rows = [
             [
                 {"text": f"🔐 {self._tr.t('btn_pin')}", "callback_data": "cf:pin"},
@@ -214,12 +217,19 @@ class SettingsMixin(RouterContext):
                 {"text": f"🌐 {self._tr.t('btn_set_url')}", "callback_data": "cf:in:url"},
                 {"text": f"🔄 {self._tr.t('btn_set_wd')}", "callback_data": "cf:in:wd"},
             ],
+            [{"text": f"🔁 {self._tr.t('btn_wd_auto', value=auto_lbl)}", "callback_data": "cf:wda"}],
             [
                 self._btn_back("cf:c:sec"),
                 self._btn_home(),
             ],
         ]
         return text, {"inline_keyboard": rows}
+
+    def _wd_auto_label(self) -> str:
+        minutes = int(self._settings.section("watchdog").get("auto_restart_min") or 0) if getattr(self, "_settings", None) is not None else 0
+        if not minutes or not self._watchdog_restart_cmd:
+            return self._tr.t("off_label")
+        return self._tr.t("wd_auto_after", minutes=minutes)
 
     def _render_settings_general(self) -> tuple[str, dict[str, Any]]:
         save_lbl = escape_html(self._default_save_path) if self._default_save_path else self._tr.t("qbt_default_path")
@@ -296,6 +306,20 @@ class SettingsMixin(RouterContext):
             text, markup = self._render_settings_security()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._ack(cb_id)
+            return
+
+        if sub == "wda":
+            if not self._watchdog_restart_cmd:
+                self._ack(cb_id, self._tr.t("wd_auto_needs_cmd"), alert=True)
+                return
+            choices = AUTO_RESTART_CHOICES
+            cur = int(self._settings.section("watchdog").get("auto_restart_min") or 0)
+            nxt = choices[(choices.index(cur) + 1) % len(choices)] if cur in choices else choices[1]
+            self._settings.save({("watchdog", "auto_restart_min"): nxt})
+            self._audit.record(user_id, "watchdog_auto_restart", str(nxt))
+            text, markup = self._render_settings_security()
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._ack(cb_id, self._tr.t("settings_saved"))
             return
 
         if sub == "gen":

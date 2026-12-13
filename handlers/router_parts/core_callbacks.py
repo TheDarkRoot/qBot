@@ -44,16 +44,19 @@ class CoreCallbacksMixin(RouterContext):
         cb_id, chat_id, msg_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts
         if parts[1] == "ck":
             self._run_bg(self._send_update_check, chat_id, msg_id, cb_id)
-        elif parts[1] == "go":
+        elif parts[1] in ("go", "rbok"):
+            # Reserved here, in the order the presses arrive: a second tap (or a second admin) is told
+            # that an update is already running instead of starting a second updater.
+            if not self._claim_update():
+                self._ack(cb_id, self._tr.t("update_busy_short"), alert=True)
+                return
             self._ack(cb_id, self._tr.t("update_starting"))
-            self._run_bg(self._trigger_self_update, chat_id, msg_id)
+            self._update_msg(chat_id, msg_id, self._tr.t("update_rollback_running" if parts[1] == "rbok" else "update_running"))
+            self._run_bg(self._trigger_self_update, chat_id, msg_id, parts[1] == "rbok", True)
         elif parts[1] == "rb":
             text, markup = self._render_rollback_confirm()
             self._update_msg(chat_id, msg_id, text, reply_markup=markup)
             self._ack(cb_id)
-        elif parts[1] == "rbok":
-            self._ack(cb_id, self._tr.t("update_starting"))
-            self._run_bg(self._trigger_self_update, chat_id, msg_id, True)
         elif parts[1] == "ch":
             nxt = "stable" if self._update_channel() == "beta" else "beta"
             self._settings.save({("bot", "update_channel"): nxt})

@@ -1123,5 +1123,20 @@
   "nt_testing": "正在发送…",
   "nt_test_text": "qBot：第二通知通道的测试消息。",
   "nt_test_ok": "✅ 测试消息已发送。",
-  "nt_test_fail": "❌ 无法发送测试消息：{detail}"
+  "nt_test_fail": "❌ 无法发送测试消息：{detail}",
+  "seed_catchup_msg": "🏆 <b>已达到做种目标（{hours} 小时）</b> — 种子数：<b>{count}</b>\n\n{items}",
+  "smart_catchup_msg": "🧠 <b>已应用智能规则</b> — 种子数：<b>{count}</b>\n\n{items}",
+  "catchup_paused": "⏸ 已自动暂停：<b>{count}</b>",
+  "update_busy": "⏳ <b>已有更新正在进行。</b>\n请等待其完成；报告会在重启后发送。",
+  "update_busy_short": "已有更新正在进行。",
+  "update_rollback_report": "↩️ <b>已回到上一个版本</b>\n\n📌 版本：<code>{old_ver}</code> → <b><code>{new_ver}</code></b>\n🌀 qBittorrent：<code>{qbt_ver}</code>",
+  "crash_rebooted_now": "🔌 <b>路由器已重新启动</b>（断电或重启）。qBot 已重新运行。",
+  "crash_hung": "⚠️ <b>qBot 停止响应并已自行重启。</b>当时各部分正在做什么记录在 <code>logs/crash.log</code> 中。",
+  "clock_not_set": "🕒 <b>路由器的时钟尚未设置</b>（当前显示 {now}）。计划任务、每日任务和流量计会等待时钟同步，最多等到路由器启动后 {minutes} 分钟。",
+  "watchdog_auto_restarted": "🔄 <b>qBittorrent 已自动重启</b>：它已 {minutes} 分钟没有响应。（每小时最多一次。）",
+  "watchdog_auto_restart_failed": "❌ <b>自动重启 qBittorrent 失败</b>：<code>{error}</code>",
+  "btn_wd_auto": "自动重启：{value}",
+  "wd_auto_line": "🔁 qBittorrent 自动重启：<b>{value}</b>",
+  "wd_auto_after": "{minutes} 分钟后",
+  "wd_auto_needs_cmd": "请先设置 qBittorrent 的重启命令。"
 }
