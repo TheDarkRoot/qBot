@@ -295,6 +295,7 @@ class SeedTargetRegressionTests(unittest.TestCase):
         n = N.CompletionNotifier(Q(), tg, translator(), [1], threading.Event(), notify_on_seed_target=True,
                                  seed_target_hours=2, auto_pause_on_seed_target=True, state=state,
                                  on_seed_target_reached=hits.append)
+        n._warmup_until = 0.0   # test steady state, past the v2.33.1 warm-up
         return n, tg, paused, hits
 
     @staticmethod

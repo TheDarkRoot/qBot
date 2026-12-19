@@ -134,6 +134,15 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
 
         self._notified: set[str] = set()
         self._initialized = False
+        # Warm-up after qBot or qBittorrent (re)starts (bug L, v2.33.1): for a short window the seeding
+        # statistics qBittorrent reports can be wrong (a reset last_activity, an inflated seeding_time,
+        # momentary zero speeds), which used to fire "dead torrent" and "seed target reached" notices for
+        # torrents that were fine. During warm-up these checks only record baselines and never notify.
+        self._warmup_sec = max(180.0, self._interval * 3.0)
+        self._warmup_until = time.monotonic() + self._warmup_sec
+        # What qBot itself has seen, so one bad reading cannot flag a torrent as dead:
+        #  _activity_obs: per torrent, the last progress/uploaded and when they last changed (monotonic).
+        self._activity_obs: dict[str, dict[str, float]] = {}
         # v2.14.0: the "downloaded" notification is only sent for torrents that were REALLY seen
         # downloading in this process (or were added while the bot was running).
         # Torrents that reach 100% through a recheck produce no notification.
@@ -364,16 +373,40 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
             self._track_completion(item, t_hash, completed, notify_complete, run.now)
             if str(item.get("state", "")) in self._LOADING_STATES:
                 continue   # statistics may not be loaded yet: decide on the next check
+            warming = self._in_warmup()
             if completed and notify_seed:
-                self._check_seed_target(item, t_hash, seed_target, run)
+                self._check_seed_target(item, t_hash, seed_target, run, warming)
             if smart_cfg["enabled"] and not is_paused_state(str(item.get("state", ""))):
-                self._check_smart_rules(item, t_hash, completed, smart_cfg, run)
+                self._check_smart_rules(item, t_hash, completed, smart_cfg, run, warming)
         self._send_events(run, seed_target[1])
         self._finish_poll(torrents, current_hashes, run)
 
     def _new_window(self) -> float:
         """How recently a torrent must have been added (by qBittorrent's clock) to count as new."""
         return 2.0 * self._interval + 120.0
+
+    def arm_warmup(self) -> None:
+        """Start (or restart) the warm-up window; called at start-up and when qBittorrent reconnects."""
+        self._warmup_until = time.monotonic() + self._warmup_sec
+
+    def _in_warmup(self) -> bool:
+        return time.monotonic() < self._warmup_until
+
+    def _track_activity(self, item: dict[str, Any], t_hash: str, stall_sec: int) -> bool:
+        """Record qBot's own view of a torrent's progress/upload and return True if it looks truly idle:
+        no progress and no upload for the whole stall window as qBot observed it (not from qBittorrent's
+        added_on/last_activity, which reset after a restart). Current speeds must also be zero."""
+        progress = float(item.get("progress", 0.0) or 0.0)
+        uploaded = float(item.get("uploaded", 0) or 0)
+        now = time.monotonic()
+        obs = self._activity_obs.get(t_hash)
+        if obs is None or progress > obs["progress"] + 1e-9 or uploaded > obs["uploaded"]:
+            self._activity_obs[t_hash] = {"progress": progress, "uploaded": uploaded, "since": now}
+            return False
+        obs["progress"] = progress
+        obs["uploaded"] = uploaded
+        speeds_zero = int(item.get("dlspeed", 0) or 0) == 0 and int(item.get("upspeed", 0) or 0) == 0
+        return speeds_zero and (now - obs["since"]) >= stall_sec
 
     def _track_completion(self, item: dict[str, Any], t_hash: str, completed: bool, notify: bool,
                           now: float | None = None) -> None:
@@ -433,7 +466,7 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
             except TelegramError as exc:
                 self._logger.warning("Could not tell user %s that a torrent finished: %s", uid, exc)
 
-    def _check_seed_target(self, item: dict[str, Any], t_hash: str, target: tuple[float, float], run: _PollRun) -> None:
+    def _check_seed_target(self, item: dict[str, Any], t_hash: str, target: tuple[float, float], run: _PollRun, warming: bool = False) -> None:
         """Seeding target reached while qBot was watching: optionally pause, then report (once)."""
         target_sec, _target_hours = target
         seeding = int(item.get("seeding_time", 0) or 0)
@@ -452,6 +485,8 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
                 self._seed_notified.add(t_hash)
                 run.seed_dirty = True
             return
+        if warming:
+            return   # watched and past the target, but qBittorrent just (re)started: wait for warm-up to end
         self._seed_watch.discard(t_hash)
         self._seed_notified.add(t_hash)
         run.seed_dirty = True
@@ -473,12 +508,13 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
                 self._logger.warning("Seed target callback failed: %s", exc)
 
     def _check_smart_rules(
-        self, item: dict[str, Any], t_hash: str, completed: bool, cfg: dict[str, Any], run: _PollRun
+        self, item: dict[str, Any], t_hash: str, completed: bool, cfg: dict[str, Any], run: _PollRun, warming: bool = False
     ) -> None:
         """Smart seeding rules: ratio limit reached, or a dead (stalled) torrent for N days."""
         ratio = float(item.get("ratio", 0.0) or 0.0)
         ratio_key = f"r:{t_hash}"
-        if completed and cfg["ratio_limit"] > 0.0 and ratio >= cfg["ratio_limit"] and ratio_key not in self._smart_notified:
+        if (not warming and completed and cfg["ratio_limit"] > 0.0 and ratio >= cfg["ratio_limit"]
+                and ratio_key not in self._smart_notified):
             self._apply_smart_rule(
                 item, t_hash, cfg, run, ratio_key, "smart_rule_reason_ratio",
                 f"{fmt_num(ratio, 2)} ≥ {fmt_num(cfg['ratio_limit'], 2)}",
@@ -486,18 +522,15 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
         if cfg["stalled_days"] <= 0:
             return
         stall_sec = cfg["stalled_days"] * 86400
-        added_on = int(item.get("added_on", 0) or 0)
-        last_act = int(item.get("last_activity", 0) or 0) or added_on
         stall_key = f"s:{t_hash}"
-        is_stalled_dead = (
-            int(item.get("dlspeed", 0) or 0) == 0
-            and int(item.get("upspeed", 0) or 0) == 0
-            and added_on > 0
-            and (run.now - added_on) >= stall_sec
-            and (run.now - last_act) >= stall_sec
-        )
+        # "Dead" is decided from qBot's own observation of progress/upload, not from qBittorrent's
+        # added_on/last_activity, which can reset after a reboot and brand an active torrent as dead
+        # (bug L.1, v2.33.1). During warm-up qBot only records the baseline and never flags.
+        is_stalled_dead = self._track_activity(item, t_hash, stall_sec)
+        if warming:
+            return
         if is_stalled_dead and stall_key not in self._smart_notified:
-            idle_days = int((run.now - last_act) // 86400)
+            idle_days = int((time.monotonic() - self._activity_obs[t_hash]["since"]) // 86400)
             self._apply_smart_rule(item, t_hash, cfg, run, stall_key, "smart_rule_reason_stalled", f"{idle_days}d (0 B/s)")
         elif not is_stalled_dead and stall_key in self._smart_notified:
             self._smart_notified.discard(stall_key)
@@ -589,6 +622,8 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
             if len(kept_smart) != len(self._smart_notified):
                 self._smart_notified = kept_smart
                 run.smart_dirty = True
+            for h in [h for h in self._activity_obs if h not in remembered]:
+                del self._activity_obs[h]
             with self._lock:
                 stale = [h for h in self._auto_pause_map if h not in remembered]
                 for h in stale:

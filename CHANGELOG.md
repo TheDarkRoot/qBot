@@ -2,6 +2,22 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.33.1] — 2026-12
+
+Interface and navigation step, part two: the reboot false-notification fixes, the delete-list refill, downloadable logs and the real-folders view.
+
+### Fixed
+- **No more wrong notifications after a reboot (bug L).** After qBot or qBittorrent (re)starts, the seeding statistics qBittorrent reports can be briefly wrong. A warm-up window now suppresses the seeding-target and smart-rule notifications while recording baselines, so the "≈600 h seed target reached" and "dead/stalled torrent" messages for torrents that were fine no longer appear. "Dead torrent" is decided from qBot's own observation of progress and upload, not from qBittorrent's added_on/last_activity, which reset after a reboot. The warm-up is re-armed whenever qBittorrent reconnects.
+- **Deleting a torrent and the page count (bug D).** The list is now refreshed only after qBittorrent has actually dropped the torrent, so a later page refills from the following torrents instead of briefly showing the old entry.
+- **Download folder settings (bug F).** The example path is now a generic default, the `default` keyword was removed, and a "Folders" section shows the folders qBittorrent actually uses (download, incomplete, .torrent copy and finished, watched), read live from qBittorrent.
+
+### Added
+- **Download the logs as a file (enh K):** a Download button on the Logs page sends the full log named by app and time, e.g. `qBot_2026-12-19_01-55.log` or `qBittorrent_2026-12-19_01-55.log`.
+
+### Notes
+- This package also contains the v2.32.1 and v2.33.0 changes, so it upgrades cleanly from any of v2.32.0, v2.32.1 or v2.33.0.
+- 503 tests, 17 languages with 1,153 keys each.
+
 ## [2.33.0] — 2026-12
 
 Interface and navigation step (first of two). Navigation buttons are now icon-only, the torrent-list paging was fixed, and several duplicated or hard-to-reach menu buttons were cleaned up.

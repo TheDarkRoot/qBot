@@ -79,8 +79,32 @@ class SystemMixin(RouterContext):
             shown = ("…\n" + tail[-3390:]) if len(tail) > 3400 else tail
             body = self._tr.t("logs_empty") if not tail else f"<pre>{escape_html(shown)}</pre>"
             text = self._tr.t("logs_header_qbot", path=escape_html(lp or "—")) + "\n\n" + body
-        markup = {"inline_keyboard": [[{"text": f"{'• ' if src == 'qbot' else ''}🤖 qBot", "callback_data": "lg:qbot"}, {"text": f"{'• ' if src == 'qbt' else ''}🌀 qBittorrent", "callback_data": "lg:qbt"}], [self._btn_back("hb:sy"), {"text": "🔄", "callback_data": f"lg:{src}"}, self._btn_home()]]}
+        markup = {"inline_keyboard": [
+            [{"text": f"{'• ' if src == 'qbot' else ''}🤖 qBot", "callback_data": "lg:qbot"},
+             {"text": f"{'• ' if src == 'qbt' else ''}🌀 qBittorrent", "callback_data": "lg:qbt"}],
+            [{"text": f"⬇️ {self._tr.t('btn_log_download')}", "callback_data": f"lg:dl:{src}"}],
+            [self._btn_back("hb:sy"), {"text": "🔄", "callback_data": f"lg:{src}"}, self._btn_home()],
+        ]}
         return text, markup
+
+    def _send_log_file(self, chat_id: int, src: str) -> None:
+        """Send the full log as a file named by app and time, e.g. qBot_2026-12-19_01-55.log (enh K)."""
+        stamp = time.strftime("%Y-%m-%d_%H-%M", time.localtime())
+        if src == "qbt":
+            lines = []
+            for it in self._qbt.get_main_log(last_known_id=-1):
+                ts = it.get("timestamp", 0)
+                if isinstance(ts, (int, float)) and ts > 10_000_000_000:
+                    ts = int(ts // 1000)
+                lines.append(f"[{_format_timestamp(ts)}] {str(it.get('message', '')).strip()}")
+            content = ("\n".join(lines) or "(empty)").encode("utf-8", "replace")
+            name = f"qBittorrent_{stamp}.log"
+        else:
+            cands = ([self._log_file] if self._log_file is not None else []) + [Path("/tmp/qbot.log"), Path("logs/qbot.log")]
+            _lp, text = read_bot_log_tail(cands, max_lines=5000, secrets=self._secrets)
+            content = (text or "(empty)").encode("utf-8", "replace")
+            name = f"qBot_{stamp}.log"
+        self._tg.send_document(chat_id, name, content, caption=f"📜 {escape_html(name)}")
 
     def _resolve_cleanup_root(self) -> str:
         if self._default_save_path and Path(self._default_save_path).exists():

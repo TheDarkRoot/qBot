@@ -513,6 +513,7 @@ class CategoryRuleTests(unittest.TestCase):
         del qbt.sync_maindata
         n = N.CompletionNotifier(qbt, tg, translator(), [1], threading.Event(), notify_on_seed_target=True, seed_target_hours=1,
                                  state=StateStore(tmpdir() / "s.json"), category_rules_cfg={"enabled": True, "rules": rules})
+        n._warmup_until = 0.0   # test steady state, past the v2.33.1 warm-up
         return n, tg, qbt
 
     def test_clean_rules(self) -> None:

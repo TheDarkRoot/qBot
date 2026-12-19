@@ -688,8 +688,10 @@ class TorrentViewMixin(RouterContext):
         df = mode == "f"
         self._qbt.delete_torrents(str(torrent["hash"]), delete_files=df)
         self._ack(cb_id, self._tr.t("deleted_files" if df else "deleted_keep"))
+        # bug D (v2.33.1): wait until qBittorrent has actually dropped the torrent, so the refreshed list
+        # is correct (and a later page refills from the next ones) instead of still showing the old entry.
+        self._wait_torrent_state(short_hash, lambda _t: False, timeout_sec=3.0)
         with self._lock:
             self._hash_cache.pop(short_hash, None)
-        time.sleep(0.3)
         text, markup = self._render_list(flt, page, is_admin=True, sort_code=self._get_sort(chat_id))
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)

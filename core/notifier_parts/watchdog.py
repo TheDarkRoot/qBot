@@ -126,6 +126,9 @@ class WatchdogMixin(NotifierContext):
 
     def _handle_poll_success(self) -> None:
         was_down = self._wd_is_down
+        if was_down:
+            # qBittorrent just came back: its first readings may be unreliable, so warm up again (bug L).
+            self.arm_warmup()
         self._wd_fail_count = 0
         self._wd_is_down = False
         self._wd_down_since = None

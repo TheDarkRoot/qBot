@@ -243,6 +243,9 @@ class SettingsMixin(RouterContext):
             language=escape_html(self._tr.native_label),
         )
         text += f"\n⏸ {self._tr.t('btn_set_autopause')}: <b>{ap_lbl}</b>"
+        folders = self._qbt_folder_lines()   # the folders qBittorrent actually uses (bug F)
+        if folders:
+            text += "\n\n" + "\n".join(folders)
         rows = [
             [
                 {"text": f"📁 {self._tr.t('btn_set_path')}", "callback_data": "cf:in:path"},
@@ -529,9 +532,35 @@ class SettingsMixin(RouterContext):
         return self._tr.t("settings_saved")
 
     def _input_default_save_path(self, chat_id: int, user_id: int, val: str) -> str:
-        cleaned = "" if val in ("-", "none", "default") else val
+        cleaned = "" if val in ("-", "none") else val   # "default" dropped (bug F, v2.33.1)
         self._settings.save({("qbittorrent", "default_save_path"): cleaned})
         return self._tr.t("settings_saved")
+
+    def _qbt_folder_lines(self) -> list[str]:
+        """The folders qBittorrent actually uses now, read from its preferences (bug F, v2.33.1)."""
+        t = self._tr.t
+        try:
+            p = self._qbt.get_preferences()
+        except QBittorrentError:
+            return []
+        lines = [t("settings_folders_title")]
+
+        def add(label_key: str, path: str) -> None:
+            if str(path or "").strip():
+                lines.append(f"• {t(label_key)}: <code>{escape_html(str(path))}</code>")
+
+        add("folder_download", p.get("save_path", ""))
+        if p.get("temp_path_enabled"):
+            add("folder_incomplete", p.get("temp_path", ""))
+        if p.get("export_dir"):
+            add("folder_torrent_copy", p.get("export_dir", ""))
+        if p.get("export_dir_fin"):
+            add("folder_torrent_done", p.get("export_dir_fin", ""))
+        scan = p.get("scan_dirs")
+        if isinstance(scan, dict):
+            for watched in list(scan)[:5]:
+                add("folder_watched", watched)
+        return lines if len(lines) > 1 else []
 
     def _input_seed_target(self, chat_id: int, user_id: int, val: str) -> str:
         hours = int(val)

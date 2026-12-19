@@ -110,6 +110,11 @@ class CoreCallbacksMixin(RouterContext):
 
     def _cb_lg(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts
+        if parts[1] == "dl":                      # download the full log as a timestamped file (enh K)
+            src = "qbt" if len(parts) > 2 and parts[2] == "qbt" else "qbot"
+            self._ack(cb_id, self._tr.t("log_sending"))
+            self._run_bg(self._send_log_file, chat_id, src)
+            return
         text, markup = self._render_logs(src="qbt" if parts[1] == "qbt" else "qbot")
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, self._tr.t("callback_refreshed"))

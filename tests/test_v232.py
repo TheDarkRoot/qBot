@@ -62,6 +62,7 @@ def _notifier(state_data: dict[str, Any] | None = None, **kw: Any) -> tuple[Any,
     q, tg = _Qbt(), FakeTG()
     n = CompletionNotifier(q, tg, translator("en"), [1], threading.Event(), state=st,
                            seed_target_hours=kw.pop("seed_target_hours", 150), **kw)
+    n._warmup_until = 0.0   # these tests check steady-state behavior, past the v2.33.1 warm-up window
     return n, q, tg, st
 
 
