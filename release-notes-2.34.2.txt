@@ -1,8 +1,0 @@
-﻿qBot v2.34.2 — cok-kaynak cekirdegi
-
-- MultiBackend: qBittorrent ve Transmission ayni anda. Listeler birlestiriliyor,
-  her torrente kaynak etiketi; torrent-bazli islemler dogru istemciye yonlendiriliyor.
-- Listede/detayda kaynak isareti (qBittorrent / Transmission).
-- Yeni config: torrent.backends listesi + torrent.primary. Eski torrent.backend gecerli.
-- Tek istemci kullananlar icin davranis birebir ayni.
-- 575 test, kapsam %87.8.

@@ -1,7 +1,0 @@
-﻿qBot v2.35.0 — Dosya Yoneticisi (Telegram + web/KeenDNS)
-
-- Paylasilan guvenli cekirdek: yol cozumleme + kok sinirlamasi, symlink kacisi engelli.
-- Telegram: gez, indir (<=50MB), yeniden adlandir/tasi/sil/klasor olustur (admin).
-- Web: parola zorunlu, oturum cerezi, CSRF, giris hiz siniri; 127.0.0.1:7268, KeenDNS ile disari.
-- Config: filemanager + web bolumleri. Web varsayilan kapali.
-- 632 test, kapsam %87.6.
