@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "Atur dulu perintah restart qBittorrent.",
   "pin_ok_working": "🔓 PIN diterima. Sedang diproses…",
   "pin_action_done": "✅ Selesai.",
-  "input_expired": "⌛ <b>Waktu habis.</b> Pertanyaan ini tidak dijawab dalam {minutes} menit, jadi balasan tidak digunakan. Silakan ketuk tombolnya lagi."
+  "input_expired": "⌛ <b>Waktu habis.</b> Pertanyaan ini tidak dijawab dalam {minutes} menit, jadi balasan tidak digunakan. Silakan ketuk tombolnya lagi.",
+  "btn_mp_rescan": "Pindai ulang",
+  "mp_rescanned": "Daftar dipindai ulang."
 }

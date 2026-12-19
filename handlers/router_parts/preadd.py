@@ -288,7 +288,7 @@ class PreaddMixin(RouterContext):
         ])
         rows.append([
             {"text": f"🚀 {self._tr.t('btn_confirm_add')}", "callback_data": f"pa:{pid}:ok"},
-            {"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"pa:{pid}:no"},
+            {"text": "❌", "callback_data": f"pa:{pid}:no"},
         ])
         return text, {"inline_keyboard": rows}
 
@@ -321,12 +321,12 @@ class PreaddMixin(RouterContext):
         rows.append([{"text": f"✅ {self._tr.t('btn_select_all')}", "callback_data": f"pa:{pid}:fa:1:{fpage}"}, {"text": f"⬜ {self._tr.t('btn_deselect_all')}", "callback_data": f"pa:{pid}:fa:0:{fpage}"}])
         nav: list[dict[str, str]] = []
         if fpage > 0:
-            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"pa:{pid}:fm:{fpage - 1}"})
-        nav.append({"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"pa:{pid}:bk"})
+            nav.append({"text": "⬅️", "callback_data": f"pa:{pid}:fm:{fpage - 1}"})
+        nav.append({"text": "↩️", "callback_data": f"pa:{pid}:bk"})
         if fpage + 1 < total_pages:
-            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"pa:{pid}:fm:{fpage + 1}"})
+            nav.append({"text": "➡️", "callback_data": f"pa:{pid}:fm:{fpage + 1}"})
         rows.append(nav)
-        rows.append([{"text": f"🚀 {self._tr.t('btn_confirm_add')}", "callback_data": f"pa:{pid}:ok"}, {"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"pa:{pid}:no"}])
+        rows.append([{"text": f"🚀 {self._tr.t('btn_confirm_add')}", "callback_data": f"pa:{pid}:ok"}, {"text": "❌", "callback_data": f"pa:{pid}:no"}])
         return "\n".join(lines), {"inline_keyboard": rows}
 
     def _render_preadd_folders(self, pid: str, dpage: int) -> tuple[str, dict[str, Any]]:
@@ -360,12 +360,12 @@ class PreaddMixin(RouterContext):
         rows.append([{"text": f"✅ {self._tr.t('btn_select_all')}", "callback_data": f"pa:{pid}:da:1:{dpage}"}, {"text": f"⬜ {self._tr.t('btn_deselect_all')}", "callback_data": f"pa:{pid}:da:0:{dpage}"}])
         nav: list[dict[str, str]] = []
         if dpage > 0:
-            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"pa:{pid}:dr:{dpage - 1}"})
+            nav.append({"text": "⬅️", "callback_data": f"pa:{pid}:dr:{dpage - 1}"})
         nav.append({"text": f"📄 {self._tr.t('btn_files_list')}", "callback_data": f"pa:{pid}:fm:0"})
         if dpage + 1 < total_pages:
-            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"pa:{pid}:dr:{dpage + 1}"})
+            nav.append({"text": "➡️", "callback_data": f"pa:{pid}:dr:{dpage + 1}"})
         rows.append(nav)
-        rows.append([{"text": f"🚀 {self._tr.t('btn_confirm_add')}", "callback_data": f"pa:{pid}:ok"}, {"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"pa:{pid}:no"}])
+        rows.append([{"text": f"🚀 {self._tr.t('btn_confirm_add')}", "callback_data": f"pa:{pid}:ok"}, {"text": "❌", "callback_data": f"pa:{pid}:no"}])
         return "\n".join(lines), {"inline_keyboard": rows}
 
     def _render_preadd_categories(self, pid: str) -> tuple[str, dict[str, Any]]:
@@ -379,7 +379,7 @@ class PreaddMixin(RouterContext):
                 row = []
         if row:
             rows.append(row)
-        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"pa:{pid}:bk"}])
+        rows.append([{"text": "↩️", "callback_data": f"pa:{pid}:bk"}])
         return self._tr.t("preadd_cat_msg"), {"inline_keyboard": rows}
 
     def _wait_for_torrent_files(self, info_hash: str, timeout_sec: float = 4.0) -> tuple[str, list[dict[str, Any]]]:

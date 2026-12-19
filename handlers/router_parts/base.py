@@ -81,14 +81,51 @@ class RouterContext:
     def _btn(self, icon: str, key: str, data: str, **fmt: Any) -> dict[str, str]:
         return {"text": f"{icon} {self._tr.t(key, **fmt)}", "callback_data": data}
 
+    # Navigation buttons are icon-only (v2.33): everyone knows these glyphs, they need no translation
+    # and they fit one row on a phone. Order wherever several appear: ↩️ ⬅️ 🔄 ➡️ 🏠 (see _nav_row).
+    def _btn_icon(self, icon: str, data: str) -> dict[str, str]:
+        return {"text": icon, "callback_data": data}
+
     def _btn_back(self, data: str) -> dict[str, str]:
-        return self._btn("⬅️", "btn_back", data)
+        return self._btn_icon("↩️", data)
 
     def _btn_home(self) -> dict[str, str]:
-        return self._btn("🏠", "btn_menu", "mn:home")
+        return self._btn_icon("🏠", "mn:home")
 
     def _btn_cancel(self, data: str) -> dict[str, str]:
-        return self._btn("❌", "btn_cancel", data)
+        return self._btn_icon("❌", data)
 
     def _btn_refresh(self, data: str) -> dict[str, str]:
-        return self._btn("🔄", "btn_refresh", data)
+        return self._btn_icon("🔄", data)
+
+    def _btn_prev(self, data: str) -> dict[str, str]:
+        return self._btn_icon("⬅️", data)
+
+    def _btn_next(self, data: str) -> dict[str, str]:
+        return self._btn_icon("➡️", data)
+
+    def _nav_row(
+        self,
+        *,
+        back: str | None = None,
+        prev: str | None = None,
+        refresh: str | None = None,
+        next: str | None = None,
+        home: bool = True,
+    ) -> list[dict[str, str]]:
+        """One icon-only navigation row: ↩️ back · ⬅️ prev · 🔄 refresh · ➡️ next · 🏠 home.
+
+        Pass prev/next only when there is a previous/next page, so the first page shows no ⬅️ and the
+        last shows no ➡️ (a single page shows neither). back is the one-level-up target, never a page."""
+        row: list[dict[str, str]] = []
+        if back is not None:
+            row.append(self._btn_back(back))
+        if prev is not None:
+            row.append(self._btn_prev(prev))
+        if refresh is not None:
+            row.append(self._btn_refresh(refresh))
+        if next is not None:
+            row.append(self._btn_next(next))
+        if home:
+            row.append(self._btn_home())
+        return row

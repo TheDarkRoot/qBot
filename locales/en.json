@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "Set the qBittorrent restart command first.",
   "pin_ok_working": "🔓 PIN accepted. Working on it…",
   "pin_action_done": "✅ Done.",
-  "input_expired": "⌛ <b>Time is up.</b> This question was not answered within {minutes} minutes, so the reply was not used. Please tap the button again."
+  "input_expired": "⌛ <b>Time is up.</b> This question was not answered within {minutes} minutes, so the reply was not used. Please tap the button again.",
+  "btn_mp_rescan": "Rescan",
+  "mp_rescanned": "List rescanned."
 }

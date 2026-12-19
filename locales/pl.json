@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "Najpierw ustaw polecenie restartu qBittorrent.",
   "pin_ok_working": "🔓 PIN przyjęty. Trwa wykonywanie…",
   "pin_action_done": "✅ Gotowe.",
-  "input_expired": "⌛ <b>Czas minął.</b> Na to pytanie nie odpowiedziano w ciągu {minutes} min, więc odpowiedź nie została użyta. Naciśnij przycisk ponownie."
+  "input_expired": "⌛ <b>Czas minął.</b> Na to pytanie nie odpowiedziano w ciągu {minutes} min, więc odpowiedź nie została użyta. Naciśnij przycisk ponownie.",
+  "btn_mp_rescan": "Skanuj ponownie",
+  "mp_rescanned": "Lista przeskanowana."
 }

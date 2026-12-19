@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "先に qBittorrent の再起動コマンドを設定してください。",
   "pin_ok_working": "🔓 PINを確認しました。処理中…",
   "pin_action_done": "✅ 完了しました。",
-  "input_expired": "⌛ <b>時間切れです。</b>この質問に {minutes} 分以内に回答がなかったため、返信は使われませんでした。もう一度ボタンを押してください。"
+  "input_expired": "⌛ <b>時間切れです。</b>この質問に {minutes} 分以内に回答がなかったため、返信は使われませんでした。もう一度ボタンを押してください。",
+  "btn_mp_rescan": "再スキャン",
+  "mp_rescanned": "一覧を再スキャンしました。"
 }

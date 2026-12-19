@@ -156,7 +156,7 @@ class UpdateMixin(RouterContext):
         could not be reached (try again later); True when sent, or when Telegram refused it for good
         (for example the admin blocked the bot)."""
         status = str(result.get("status") or "") if isinstance(result, dict) else ""
-        mk = nb.with_nav(self._tr, [nb.UPDATE], {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:new"}]]})
+        mk = nb.with_nav(self._tr, [nb.UPDATE], {"inline_keyboard": [[{"text": "🏠", "callback_data": "mn:new"}]]})
         from_ver = str(pending.get("from_version") or "?").lstrip("vV")
         if status == "rolled_back" and isinstance(result, dict):
             text = self._tr.t(

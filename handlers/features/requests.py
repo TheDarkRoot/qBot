@@ -94,7 +94,7 @@ class RequestsMixin(FeatureBase):
         rows: list[list[dict[str, str]]] = []
         for i, (rid, _v) in enumerate(items[:LIST_LIMIT], 1):
             rows.append([{"text": f"✅ {i}", "callback_data": f"rq:ok:{rid}:l"}, {"text": f"❌ {i}", "callback_data": f"rq:no:{rid}:l"}])
-        rows.append([{"text": f"🔄 {t('btn_refresh')}", "callback_data": "rq:ls"}, self._btn_back("us:m"), self._btn_home()])
+        rows.append([{"text": "🔄", "callback_data": "rq:ls"}, self._btn_back("us:m"), self._btn_home()])
         return text, {"inline_keyboard": rows}
 
     def _cb_rq(self, ctx: CallbackCtx) -> None:

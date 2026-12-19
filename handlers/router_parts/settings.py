@@ -100,18 +100,16 @@ class SettingsMixin(RouterContext):
             self._btn_home(),
         ]
         if cat == "sec":
+            # PIN and Terminal were removed here (bug I, v2.33): PIN lives in Security & Connection
+            # (cf:sec) below, and Terminal is on the main menu, so both were duplicates on this page.
             rows = [
                 [
-                    {"text": f"🔐 {t('btn_pin')}", "callback_data": "cf:pin"},
+                    {"text": f"🔑 {t('settings_btn_security')}", "callback_data": "cf:sec"},
                     {"text": f"🧾 {t('btn_audit')}", "callback_data": "cf:aud"},
                 ],
                 [
-                    {"text": f"🔑 {t('settings_btn_security')}", "callback_data": "cf:sec"},
                     {"text": f"👥 {t('settings_btn_users')}", "callback_data": "us:m"},
-                ],
-                [
                     {"text": f"🖥 {t('menu_btn_profiles')}", "callback_data": "pf:m"},
-                    {"text": f"⌨️ {t('btn_terminal')}", "callback_data": "sh:m"},
                 ],
                 nav,
             ]
@@ -127,18 +125,16 @@ class SettingsMixin(RouterContext):
                     {"text": f"⚡ {t('btn_speed')}", "callback_data": "sp:m"},
                     {"text": turtle_txt, "callback_data": "cf:tu"},
                 ],
+                # The scheduler's own settings (ss:m) were removed here (bug K, v2.33): they open from the
+                # ⚙️ button inside the Scheduler panel (sc:rf), so a second "Scheduler" here was a duplicate.
                 [
                     {"text": f"⏰ {t('menu_btn_schedule')}", "callback_data": "sc:rf"},
-                    {"text": f"⚙️ {t('settings_btn_sched')}", "callback_data": "ss:m"},
+                    {"text": f"🛠 {t('settings_btn_general')}", "callback_data": "cf:gen"},
                 ],
                 [
-                    {"text": f"🛠 {t('settings_btn_general')}", "callback_data": "cf:gen"},
                     {"text": f"🧰 {t('btn_qbt_profile')}", "callback_data": "qp:m"},
                 ],
-                [
-                    self._btn_back("hb:tr"),
-                    self._btn_home(),
-                ],
+                self._nav_row(back="hb:tr"),
             ]
             return t("settings_cat_dl_msg"), {"inline_keyboard": rows}
         if cat == "aut":

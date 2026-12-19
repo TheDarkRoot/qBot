@@ -75,8 +75,8 @@ class TorrentManageMixin(FeatureBase):
                 {"text": f"⏬ {self._tr.t('btn_q_bottom')}", "callback_data": f"tm:qb:{short_hash}:{flt}:{page}"},
             ],
             [
-                {"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"},
-                {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"},
+                {"text": "↩️", "callback_data": f"dt:{short_hash}:{flt}:{page}"},
+                {"text": "🔄", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"},
             ],
         ]
         return text, {"inline_keyboard": rows}
@@ -111,7 +111,7 @@ class TorrentManageMixin(FeatureBase):
         if row:
             rows.append(row)
         rows.append(
-            [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"}]
+            [{"text": "↩️", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"}]
         )
         text = self._tr.t(
             "tm_cat_title",
@@ -150,7 +150,7 @@ class TorrentManageMixin(FeatureBase):
             [{"text": f"➕ {self._tr.t('btn_tm_add_tag')}", "callback_data": f"tm:ta:{short_hash}:{flt}:{page}"}]
         )
         rows.append(
-            [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"}]
+            [{"text": "↩️", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"}]
         )
         text = self._tr.t(
             "tm_tags_title",

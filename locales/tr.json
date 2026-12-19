@@ -379,7 +379,7 @@
   "dash_opkg_none": "📦 Entware: ✅ güncel <i>({checked})</i>",
   "dash_opkg_some": "📦 Entware: 🆕 <b>{count}</b> paket güncellenebilir <i>({checked})</i>",
   "dash_opkg_unknown": "📦 Entware: <i>kontrol ediliyor…</i>",
-  "dash_section_auto": "<b>Koruma ve Otomasyonlar</b>",
+  "dash_section_auto": "<b>Koruma &amp; Otomasyonlar</b>",
   "dash_auto_none": "<i>Açık koruma ya da otomasyon yok. Ayarlar → Otomasyonlar'dan açabilirsiniz.</i>",
   "dash_dg": "eşik {threshold}, boşta {free}",
   "dash_dg_paused": "⏸ {count} torrent duraklatıldı",
@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "Önce qBittorrent yeniden başlatma komutunu ayarlayın.",
   "pin_ok_working": "🔓 PIN doğrulandı. İşlem yapılıyor…",
   "pin_action_done": "✅ İşlem tamamlandı.",
-  "input_expired": "⌛ <b>Süre doldu.</b> Bu soru {minutes} dakika içinde yanıtlanmadığı için yanıtınız kullanılmadı. Lütfen düğmeye yeniden basın."
+  "input_expired": "⌛ <b>Süre doldu.</b> Bu soru {minutes} dakika içinde yanıtlanmadığı için yanıtınız kullanılmadı. Lütfen düğmeye yeniden basın.",
+  "btn_mp_rescan": "Yeniden Tara",
+  "mp_rescanned": "Liste yeniden tarandı."
 }

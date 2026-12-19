@@ -93,7 +93,7 @@ class OpkgMixin(FeatureBase):
             "inline_keyboard": [
                 [
                     self._btn_refresh("op:ck"),
-                    {"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:new"},
+                    {"text": "🏠", "callback_data": "mn:new"},
                 ]
             ]
         }

@@ -35,11 +35,13 @@ def _find_binary(candidates: tuple[str, ...], name: str) -> str | None:
 def _detect_status_subcmd(script_path: Path) -> str:
     """Detect whether an init script uses Entware rc.func ('check') or custom 'status'."""
     try:
-        head = script_path.read_text(encoding="utf-8", errors="ignore")[:4096]
-        if "rc.func" in head:
-            return "check"
-        if re.search(r"(?m)^\s*status\s*[\)|]", head):
+        # Read the whole script, not just the head: S99qbot defines its custom "status)" case near the
+        # end of the file, so a 4 KB head made qBot probe it with "check" and misread it as stopped.
+        body = script_path.read_text(encoding="utf-8", errors="ignore")
+        if re.search(r"(?m)^\s*status\s*[\)|]", body):
             return "status"
+        if "rc.func" in body:
+            return "check"
     except OSError:
         pass
     return "check"

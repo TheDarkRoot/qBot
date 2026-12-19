@@ -137,10 +137,10 @@ class SearchMixin(FeatureBase):
 
         nav: list[dict[str, str]] = []
         if page > 0:
-            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"sr:pg:{sid}:{page - 1}"})
+            nav.append({"text": "⬅️", "callback_data": f"sr:pg:{sid}:{page - 1}"})
         nav.append({"text": f"🔎 {self._tr.t('btn_sr_new')}", "callback_data": "sr:go"})
         if page + 1 < tp:
-            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"sr:pg:{sid}:{page + 1}"})
+            nav.append({"text": "➡️", "callback_data": f"sr:pg:{sid}:{page + 1}"})
         rows.append(nav)
         rows.append([
             {"text": f"⚙️ {self._tr.t('btn_sr_engines')}", "callback_data": "sr:eg"},

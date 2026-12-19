@@ -48,7 +48,7 @@ class PeersMixin(FeatureBase):
         if not plist:
             mk = {
                 "inline_keyboard": [
-                    [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{sh}:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"pr:ls:{sh}:{flt}:{page}:0"}]
+                    [{"text": "↩️", "callback_data": f"dt:{sh}:{flt}:{page}"}, {"text": "🔄", "callback_data": f"pr:ls:{sh}:{flt}:{page}:0"}]
                 ]
             }
             return self._tr.t("pr_empty", name=tname), mk
@@ -68,12 +68,12 @@ class PeersMixin(FeatureBase):
 
         nav: list[dict[str, str]] = []
         if ppage > 0:
-            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"pr:ls:{sh}:{flt}:{page}:{ppage - 1}"})
-        nav.append({"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{sh}:{flt}:{page}"})
+            nav.append({"text": "⬅️", "callback_data": f"pr:ls:{sh}:{flt}:{page}:{ppage - 1}"})
+        nav.append({"text": "↩️", "callback_data": f"dt:{sh}:{flt}:{page}"})
         if ppage + 1 < tp:
-            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"pr:ls:{sh}:{flt}:{page}:{ppage + 1}"})
+            nav.append({"text": "➡️", "callback_data": f"pr:ls:{sh}:{flt}:{page}:{ppage + 1}"})
         rows.append(nav)
-        rows.append([{"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"pr:ls:{sh}:{flt}:{page}:{ppage}"}])
+        rows.append([{"text": "🔄", "callback_data": f"pr:ls:{sh}:{flt}:{page}:{ppage}"}])
         return "\n".join(lines), {"inline_keyboard": rows}
 
     def _cb_pr(self, ctx: CallbackCtx) -> None:
@@ -105,7 +105,7 @@ class PeersMixin(FeatureBase):
                 self._ack(cb_id)
         elif sub == "rn":
             self._set_pending(chat_id, user_id, "pr:rn", msg_id, {"sh": sh, "flt": flt, "page": page})
-            mk = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"tm:m:{sh}:{flt}:{page}"}]]}
+            mk = {"inline_keyboard": [[{"text": "❌", "callback_data": f"tm:m:{sh}:{flt}:{page}"}]]}
             self._update_msg(chat_id, msg_id, self._tr.t("rn_prompt", current=escape_html(str(torrent.get("name", "")))), reply_markup=mk)
             self._ack(cb_id)
 

@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "请先设置 qBittorrent 的重启命令。",
   "pin_ok_working": "🔓 PIN 已验证，正在处理…",
   "pin_action_done": "✅ 已完成。",
-  "input_expired": "⌛ <b>已超时。</b>此问题未在 {minutes} 分钟内回复，因此未使用你的回复。请再次点击按钮。"
+  "input_expired": "⌛ <b>已超时。</b>此问题未在 {minutes} 分钟内回复，因此未使用你的回复。请再次点击按钮。",
+  "btn_mp_rescan": "重新扫描",
+  "mp_rescanned": "已重新扫描列表。"
 }

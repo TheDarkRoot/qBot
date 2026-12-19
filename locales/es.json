@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "Primero define el comando de reinicio de qBittorrent.",
   "pin_ok_working": "🔓 PIN aceptado. Procesando…",
   "pin_action_done": "✅ Hecho.",
-  "input_expired": "⌛ <b>Se acabó el tiempo.</b> Esta pregunta no se respondió en {minutes} minutos, así que la respuesta no se usó. Pulsa el botón de nuevo."
+  "input_expired": "⌛ <b>Se acabó el tiempo.</b> Esta pregunta no se respondió en {minutes} minutos, así que la respuesta no se usó. Pulsa el botón de nuevo.",
+  "btn_mp_rescan": "Volver a escanear",
+  "mp_rescanned": "Lista actualizada."
 }

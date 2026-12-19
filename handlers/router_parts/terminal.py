@@ -302,7 +302,7 @@ class TerminalMixin(RouterContext):
             term.touch(sess)
             markup = {"inline_keyboard": [
                 [{"text": f"⚠️ {t('btn_sh_run_anyway')}", "callback_data": f"sh:y:{token}"}],
-                [{"text": f"❌ {t('btn_cancel')}", "callback_data": f"sh:n:{token}"}],
+                [{"text": "❌", "callback_data": f"sh:n:{token}"}],
             ]}
             self._send_msg(chat_id, t("sh_danger_confirm", cmd=escape_html(text[:500])), reply_markup=markup)
             return True

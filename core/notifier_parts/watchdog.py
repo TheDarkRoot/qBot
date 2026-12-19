@@ -138,6 +138,6 @@ class WatchdogMixin(NotifierContext):
     def _send_watchdog_recovered(self) -> None:
         self._broadcast(
             self._tr.t("watchdog_recovered"),
-            reply_markup=nb.with_nav(self._tr, [nb.STATUS, nb.LIST_ERR]),
+            reply_markup=nb.with_nav(self._tr, [nb.STATUS, nb.LIST_ALL]),
             critical=True,
         )

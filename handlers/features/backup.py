@@ -89,7 +89,7 @@ class BackupMixin(FeatureBase):
         mk = {
             "inline_keyboard": [
                 [{"text": f"⚠️ {self._tr.t('btn_bk_restore_full')}", "callback_data": f"bk:ib:{bid}"}],
-                [{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"bk:cx:{bid}"}],
+                [{"text": "❌", "callback_data": f"bk:cx:{bid}"}],
             ]
         }
         if msg_id:
@@ -128,12 +128,12 @@ class BackupMixin(FeatureBase):
                 "inline_keyboard": [
                     [{"text": f"🚀 {self._tr.t('btn_bk_imp_start')}", "callback_data": f"bk:it:{bid}:0"}],
                     [{"text": f"⏸ {self._tr.t('btn_bk_imp_paused')}", "callback_data": f"bk:it:{bid}:1"}],
-                    [{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"bk:cx:{bid}"}],
+                    [{"text": "❌", "callback_data": f"bk:cx:{bid}"}],
                 ]
             }
             self._send_msg(chat_id, text, reply_markup=mk)
         elif parsed["kind"] == "bot_encrypted":
-            mk = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"bk:cx:{bid}"}]]}
+            mk = {"inline_keyboard": [[{"text": "❌", "callback_data": f"bk:cx:{bid}"}]]}
             mid = self._send_msg(
                 chat_id,
                 self._tr.t(
@@ -172,7 +172,7 @@ class BackupMixin(FeatureBase):
         )
         if res["errors"]:
             text += "\n\n<code>" + escape_html("\n".join(res["errors"])) + "</code>"
-        mk = {"inline_keyboard": [[{"text": f"🏠 {self._tr.t('btn_menu')}", "callback_data": "mn:new"}]]}
+        mk = {"inline_keyboard": [[{"text": "🏠", "callback_data": "mn:new"}]]}
         self._update_msg(chat_id, msg_id, text, reply_markup=mk)
 
     def _cb_bk(self, ctx: CallbackCtx) -> None:
@@ -269,7 +269,7 @@ class BackupMixin(FeatureBase):
                     self._update_msg(chat_id, panel_msg_id, self._tr.t("bk_dec_failed"))
                     return
                 self._set_pending(chat_id, int(entry["user_id"]), "bk:dec", panel_msg_id, {"bid": bid, "tries": tries})
-                mk = {"inline_keyboard": [[{"text": f"❌ {self._tr.t('btn_cancel')}", "callback_data": f"bk:cx:{bid}"}]]}
+                mk = {"inline_keyboard": [[{"text": "❌", "callback_data": f"bk:cx:{bid}"}]]}
                 self._update_msg(chat_id, panel_msg_id, self._tr.t("bk_dec_wrong", left=left), reply_markup=mk)
                 return
             with self._lock:

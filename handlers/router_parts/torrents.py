@@ -136,9 +136,9 @@ class TorrentViewMixin(RouterContext):
             rows.append([{"text": f"{idx}. {truncate(str(t.get('name', '')), 26)} ({fmt_pct_sign(pct, 1)})", "callback_data": f"dt:{short_hash}:all:0"}])
         nav: list[dict[str, str]] = []
         if page > 0:
-            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"fn:{sid}:{page - 1}"})
+            nav.append({"text": "⬅️", "callback_data": f"fn:{sid}:{page - 1}"})
         if page + 1 < total_pages:
-            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"fn:{sid}:{page + 1}"})
+            nav.append({"text": "➡️", "callback_data": f"fn:{sid}:{page + 1}"})
         if nav:
             rows.append(nav)
         rows.append([
@@ -162,7 +162,7 @@ class TorrentViewMixin(RouterContext):
                 row = []
         if row:
             rows.append(row)
-        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}])
+        rows.append([{"text": "↩️", "callback_data": f"ls:{flt}:{page}"}])
         return self._tr.t("sort_title", current=escape_html(self._tr.t(_SORT_MODES[cur][2]))), {"inline_keyboard": rows}
 
     def _handle_sort_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], is_admin: bool) -> None:
@@ -196,7 +196,7 @@ class TorrentViewMixin(RouterContext):
         ]
         for idx, cn in enumerate(cats[:8]):
             rows.append([{"text": f"⏸ 🏷 {truncate(cn, 14)}", "callback_data": f"ba:cp:{idx}:{flt}:{page}"}, {"text": f"▶️ 🏷 {truncate(cn, 14)}", "callback_data": f"ba:cr:{idx}:{flt}:{page}"}])
-        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}, self._btn_home()])
+        rows.append([{"text": "↩️", "callback_data": f"ls:{flt}:{page}"}, self._btn_home()])
         return self._tr.t("batch_title", total=len(torrents), seeding=len(comp), errored=len(errs)), {"inline_keyboard": rows}
 
     def _handle_batch_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str]) -> None:
@@ -335,7 +335,7 @@ class TorrentViewMixin(RouterContext):
         ]
         rows: list[list[dict[str, str]]] = [_flt_btns[:4], _flt_btns[4:]]
         if total == 0:
-            rows.append([self._btn_home(), {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:0"}])
+            rows.append(self._nav_row(back="hb:tr", refresh=f"ls:{flt}:0"))
             return self._tr.t("list_empty", title=title), {"inline_keyboard": rows}
         tp = max(1, math.ceil(total / self._per_page))
         page = max(0, min(page, tp - 1))
@@ -355,23 +355,18 @@ class TorrentViewMixin(RouterContext):
             lines.append(sp + "\n")
             sh = self._remember_hash(str(t.get("hash", "")))
             rows.append([{"text": f"{idx}. {truncate(str(t.get('name', '')), 26)} ({fmt_pct_sign(pct, 1)})", "callback_data": f"dt:{sh}:{flt}:{page}"}])
-        # row 1: Menu · Sort · Batch
-        ft = [
-            self._btn_home(),
-            {"text": f"🔀 {self._tr.t('btn_sort')}", "callback_data": f"so:m:{flt}:{page}"},
-        ]
+        # row 1: Sort · Batch
+        ft = [{"text": f"🔀 {self._tr.t('btn_sort')}", "callback_data": f"so:m:{flt}:{page}"}]
         if is_admin:
             ft.append({"text": f"⚙️ {self._tr.t('btn_batch')}", "callback_data": f"ba:m:{flt}:{page}"})
         rows.append(ft)
-        # row 2: Back (previous page; Torrents on the first page) · Refresh · Next
-        back_cb = f"ls:{flt}:{page - 1}" if page > 0 else "hb:tr"
-        nav: list[dict[str, str]] = [
-            self._btn_back(back_cb),
-            {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"ls:{flt}:{page}"},
-        ]
-        if page + 1 < tp:
-            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"ls:{flt}:{page + 1}"})
-        rows.append(nav)
+        # row 2 (G): ↩️ Torrents menu · ⬅️ prev page · 🔄 · ➡️ next page · 🏠. Back never pages.
+        rows.append(self._nav_row(
+            back="hb:tr",
+            prev=f"ls:{flt}:{page - 1}" if page > 0 else None,
+            refresh=f"ls:{flt}:{page}",
+            next=f"ls:{flt}:{page + 1}" if page + 1 < tp else None,
+        ))
         return "\n".join(lines).strip(), {"inline_keyboard": rows}
 
     def _wait_torrent_state(self, short_hash: str, pred: Callable[[dict[str, Any]], bool], timeout_sec: float = 2.0) -> dict[str, Any] | None:
@@ -440,7 +435,7 @@ class TorrentViewMixin(RouterContext):
             rows.append([self._sf_button(short_hash)])
         lb = {"text": f"⏹ {self._tr.t('btn_live_stop')}", "callback_data": f"lv:off:{short_hash}:{flt}:{page}"} if live_remaining is not None else {"text": f"📡 {self._tr.t('btn_live_start')}", "callback_data": f"lv:on:{short_hash}:{flt}:{page}"}
         rows.append([lb, {"text": f"🗑 {self._tr.t('btn_delete')}", "callback_data": f"ac:dl:{short_hash}:{flt}:{page}"}] if is_admin else [lb])
-        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"ls:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}])
+        rows.append([{"text": "↩️", "callback_data": f"ls:{flt}:{page}"}, {"text": "🔄", "callback_data": f"dt:{short_hash}:{flt}:{page}"}])
         return text, {"inline_keyboard": rows}
 
     def _handle_notify_action_callback(
@@ -552,7 +547,7 @@ class TorrentViewMixin(RouterContext):
         files = self._qbt.get_torrent_files(str(torrent["hash"]))
         tn = escape_html(truncate(str(torrent.get("name", "Unknown")), 44))
         if not files:
-            self._update_msg(chat_id, msg_id, self._tr.t("files_empty", name=tn), reply_markup={"inline_keyboard": [[{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"fl:{short_hash}:{flt}:{page}:0"}]]})
+            self._update_msg(chat_id, msg_id, self._tr.t("files_empty", name=tn), reply_markup={"inline_keyboard": [[{"text": "↩️", "callback_data": f"dt:{short_hash}:{flt}:{page}"}, {"text": "🔄", "callback_data": f"fl:{short_hash}:{flt}:{page}:0"}]]})
             self._ack(cb_id, toast)
             return
         tp = max(1, math.ceil(len(files) / _FILES_PER_PAGE))
@@ -571,10 +566,10 @@ class TorrentViewMixin(RouterContext):
             rows.append([{"text": f"✅ {self._tr.t('btn_select_all')}", "callback_data": f"fa:1:{short_hash}:{flt}:{page}:{fpage}"}, {"text": f"⬜ {self._tr.t('btn_deselect_all')}", "callback_data": f"fa:0:{short_hash}:{flt}:{page}:{fpage}"}])
         nav: list[dict[str, str]] = []
         if fpage > 0:
-            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"fl:{short_hash}:{flt}:{page}:{fpage - 1}"})
-        nav.append({"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"})
+            nav.append({"text": "⬅️", "callback_data": f"fl:{short_hash}:{flt}:{page}:{fpage - 1}"})
+        nav.append({"text": "↩️", "callback_data": f"dt:{short_hash}:{flt}:{page}"})
         if fpage + 1 < tp:
-            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"fl:{short_hash}:{flt}:{page}:{fpage + 1}"})
+            nav.append({"text": "➡️", "callback_data": f"fl:{short_hash}:{flt}:{page}:{fpage + 1}"})
         rows.append(nav)
         self._update_msg(chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
         self._ack(cb_id, toast)
@@ -626,7 +621,7 @@ class TorrentViewMixin(RouterContext):
             if is_admin
             else []
         )
-        rows.append([{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}, {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"tr:{short_hash}:{flt}:{page}"}])
+        rows.append([{"text": "↩️", "callback_data": f"dt:{short_hash}:{flt}:{page}"}, {"text": "🔄", "callback_data": f"tr:{short_hash}:{flt}:{page}"}])
         self._update_msg(chat_id, msg_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
         self._ack(cb_id)
 
@@ -640,7 +635,7 @@ class TorrentViewMixin(RouterContext):
         rows = [
             [{"text": f"⬇️ {self._preset_label(kb)}", "callback_data": f"ts:d:{kb}:{short_hash}:{flt}:{page}"} for kb in _TORRENT_PRESETS_KB],
             [{"text": f"⬆️ {self._preset_label(kb)}", "callback_data": f"ts:u:{kb}:{short_hash}:{flt}:{page}"} for kb in _TORRENT_PRESETS_KB],
-            [{"text": f"⬅️ {self._tr.t('btn_back')}", "callback_data": f"dt:{short_hash}:{flt}:{page}"}],
+            [{"text": "↩️", "callback_data": f"dt:{short_hash}:{flt}:{page}"}],
         ]
         self._update_msg(chat_id, msg_id, text, reply_markup={"inline_keyboard": rows})
         self._ack(cb_id, toast)

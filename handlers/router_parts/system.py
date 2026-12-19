@@ -79,7 +79,7 @@ class SystemMixin(RouterContext):
             shown = ("…\n" + tail[-3390:]) if len(tail) > 3400 else tail
             body = self._tr.t("logs_empty") if not tail else f"<pre>{escape_html(shown)}</pre>"
             text = self._tr.t("logs_header_qbot", path=escape_html(lp or "—")) + "\n\n" + body
-        markup = {"inline_keyboard": [[{"text": f"{'• ' if src == 'qbot' else ''}🤖 qBot", "callback_data": "lg:qbot"}, {"text": f"{'• ' if src == 'qbt' else ''}🌀 qBittorrent", "callback_data": "lg:qbt"}], [self._btn_back("hb:sy"), {"text": f"🔄 {self._tr.t('btn_refresh')}", "callback_data": f"lg:{src}"}, self._btn_home()]]}
+        markup = {"inline_keyboard": [[{"text": f"{'• ' if src == 'qbot' else ''}🤖 qBot", "callback_data": "lg:qbot"}, {"text": f"{'• ' if src == 'qbt' else ''}🌀 qBittorrent", "callback_data": "lg:qbt"}], [self._btn_back("hb:sy"), {"text": "🔄", "callback_data": f"lg:{src}"}, self._btn_home()]]}
         return text, markup
 
     def _resolve_cleanup_root(self) -> str:
@@ -125,10 +125,10 @@ class SystemMixin(RouterContext):
             rows.append([{"text": f"🗑 {idx + 1}. {truncate(e['name'], 24)} ({sz})", "callback_data": f"cl:cf:{sid}:{idx}:{page}"}])
         nav: list[dict[str, str]] = []
         if page > 0:
-            nav.append({"text": f"⬅️ {self._tr.t('btn_prev')}", "callback_data": f"cl:ls:{sid}:{page - 1}"})
+            nav.append({"text": "⬅️", "callback_data": f"cl:ls:{sid}:{page - 1}"})
         nav.append({"text": f"🔄 {self._tr.t('btn_rescan')}", "callback_data": "cl:sc"})
         if page + 1 < tp:
-            nav.append({"text": f"{self._tr.t('btn_next')} ➡️", "callback_data": f"cl:ls:{sid}:{page + 1}"})
+            nav.append({"text": "➡️", "callback_data": f"cl:ls:{sid}:{page + 1}"})
         rows.extend([nav, [self._btn_back("hb:sy"), self._btn_home()]])
         return "\n".join(lines), {"inline_keyboard": rows}
 
@@ -175,9 +175,8 @@ class SystemMixin(RouterContext):
 
     def _render_sysinfo(self, tab: str = "sum", chat_id: int = 0) -> tuple[str, dict[str, Any]]:
         snap = collect_system_snapshot(disk_paths=self._disk_paths, smart_devices=self._smart_devices, preferred_save_path=self._default_save_path, skip_standby=False)
-        disk_rows: list[list[dict[str, str]]] = []
         if tab == "dsk":
-            lines, disk_rows = self._sysinfo_disk_lines(snap, chat_id)
+            lines = self._sysinfo_disk_lines(snap)
         else:
             lines = self._sysinfo_summary_lines(snap) + self._sysinfo_network_lines() + self._sysinfo_storage_lines(snap)
         t = self._tr.t
@@ -185,14 +184,33 @@ class SystemMixin(RouterContext):
             {"text": f"{'• ' if tab == 'sum' else ''}📊 {t('sysinfo_tab_summary')}", "callback_data": "sy:sum"},
             {"text": f"{'• ' if tab == 'dsk' else ''}🩺 {t('sysinfo_tab_disks')}", "callback_data": "sy:dsk"},
         ]]
-        rows.extend(disk_rows)
-        bottom: list[dict[str, str]] = []
+        # bug E (v2.33): the Short test / Standby buttons show on BOTH tabs, not only on Disks.
+        rows.extend(self._disk_action_rows(snap, chat_id))
         if self._watcher is not None:
             on = self._watcher.enabled
-            bottom.append({"text": f"{'🔔' if on else '🔕'} {t('btn_alerts')}: {t('on_label' if on else 'off_label')}", "callback_data": f"sy:tg:{tab}"})
-        bottom.append(self._btn_refresh(f"sy:{tab}"))
-        rows.extend([bottom, [self._btn_home()]])
+            rows.append([{"text": f"{'🔔' if on else '🔕'} {t('btn_alerts')}: {t('on_label' if on else 'off_label')}", "callback_data": f"sy:tg:{tab}"}])
+        # bug E: this page had no Back button; it now returns to the System hub.
+        rows.append(self._nav_row(back="hb:sy", refresh=f"sy:{tab}"))
         return truncate_html("\n".join(lines)), {"inline_keyboard": rows}
+
+    def _disk_action_rows(self, snap: dict[str, Any], chat_id: int) -> list[list[dict[str, str]]]:
+        """Short test / Standby buttons per disk, and the device cache the sm:* callbacks index into.
+        Built the same way on both sysinfo tabs so the buttons never disappear (bug E, v2.33)."""
+        disks = snap.get("smart") or []
+        rows: list[list[dict[str, str]]] = []
+        devs: list[str] = []
+        for idx, disk in enumerate(disks):
+            dev_path = str(disk.get("device") or "")
+            devs.append(dev_path)
+            if disk.get("smart_supported") and idx < 6 and dev_path:
+                short = dev_path.split("/")[-1]
+                rows.append([
+                    {"text": f"🩺 {self._tr.t('btn_smart_test')} ({short})", "callback_data": f"sm:st:{idx}"},
+                    {"text": f"💤 {self._tr.t('btn_disk_standby')} ({short})", "callback_data": f"sm:sp:{idx}"},
+                ])
+        if chat_id:
+            self.set_smart_devices_cache(chat_id, devs)
+        return rows
 
     def _sysinfo_summary_lines(self, snap: dict[str, Any]) -> list[str]:
         t = self._tr.t
@@ -244,31 +262,21 @@ class SystemMixin(RouterContext):
             lines.append(t("sysinfo_usage_line", used=format_size(d["used"]), used_pct=fmt_num(d["used_pct"], 1), free=format_size(d["free"]), free_pct=fmt_num(d["free_pct"], 1)))
         return lines
 
-    def _sysinfo_disk_lines(self, snap: dict[str, Any], chat_id: int) -> tuple[list[str], list[list[dict[str, str]]]]:
-        """Disks tab: one block per disk (identity, S.M.A.R.T. health) plus test/standby buttons."""
+    def _sysinfo_disk_lines(self, snap: dict[str, Any]) -> list[str]:
+        """Disks tab text: one block per disk (identity, S.M.A.R.T. health). The test/standby buttons and
+        the device cache are built by _disk_action_rows so both tabs share one source of truth."""
         lines = [self._tr.t("sysinfo_disks_title")]
         disks = snap.get("smart") or []
         if not disks:
-            return lines + ["", self._tr.t("sysinfo_no_disks")], []
-        rows: list[list[dict[str, str]]] = []
-        devs: list[str] = []
-        for idx, disk in enumerate(disks):
+            return lines + ["", self._tr.t("sysinfo_no_disks")]
+        for disk in disks:
             dev_path = str(disk.get("device") or "")
-            devs.append(dev_path)
             lines.extend(self._sysinfo_disk_identity(disk, dev_path))
             if not disk.get("smart_supported"):
                 lines.append(f"   • {self._tr.t('sysinfo_smart_unsupported')}")
                 continue
             lines.extend(self._sysinfo_disk_health(disk))
-            if idx < 6 and dev_path:
-                short = dev_path.split("/")[-1]
-                rows.append([
-                    {"text": f"🩺 {self._tr.t('btn_smart_test')} ({short})", "callback_data": f"sm:st:{idx}"},
-                    {"text": f"💤 {self._tr.t('btn_disk_standby')} ({short})", "callback_data": f"sm:sp:{idx}"},
-                ])
-        if chat_id:
-            self.set_smart_devices_cache(chat_id, devs)
-        return lines, rows
+        return lines
 
     def _sysinfo_disk_identity(self, s: dict[str, Any], dev_path: str) -> list[str]:
         t = self._tr.t

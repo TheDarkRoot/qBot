@@ -2,6 +2,23 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.33.0] — 2026-12
+
+Interface and navigation step (first of two). Navigation buttons are now icon-only, the torrent-list paging was fixed, and several duplicated or hard-to-reach menu buttons were cleaned up.
+
+### Changed
+- **Navigation buttons are icon-only** everywhere: ↩️ back · ⬅️ previous · 🔄 refresh · ➡️ next · 🏠 menu. They need no translation and fit one row on a phone (enh M).
+- "Protection and Automations" is now written "Protection & Automations" (enh I).
+
+### Fixed
+- **Torrent list paging (bug G):** on pages after the first, Back (↩️) used to page backwards instead of leaving the list. The row is now ↩️ (to Torrents) · ⬅️ previous page · 🔄 · ➡️ next page · 🏠, with no ⬅️ on the first page and no ➡️ on the last; Back always returns to the Torrents menu.
+- **Service status (bug A):** S99qbot showed red although the bot was running. qBot read only the first 4 KB of each init script to pick its status command, missing S99qbot's own status handler near the end; it now reads the whole script.
+- **"qBittorrent back online" (bug B):** the notice offered an "Errored" button; it now offers "All" and lists every torrent.
+- **System & Disk (bug E):** the Short test and Standby buttons appeared only on the Disks tab, and the page had no Back button. Both buttons now show on the Summary tab too, and the page returns to the System hub.
+- **Security & Access (bug I):** removed the duplicated PIN and Terminal buttons (PIN stays in Security & Connection, Terminal on the main menu).
+- **Download & Speed (bug K):** removed the duplicated Scheduler-settings button; it opens from the ⚙️ button inside the Scheduler panel.
+- **Menu shortcuts (bug J):** the list is now built from the shortcut registry, sorted alphabetically by name, with a 🔄 Rescan button that refreshes it and drops shortcuts whose menu no longer exists.
+
 ## [2.32.1] — 2026-12
 
 ### Fixed

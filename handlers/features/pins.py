@@ -23,9 +23,13 @@ class PinsMixin(FeatureBase):
         pinned = self.get_pinned_shortcuts()
         pset = set(pinned)
         text = self._tr.t("mp_panel_msg", count=len(pinned), max_count=_MAX_PINNED_SHORTCUTS)
+        # bug J (v2.33): the list is built from the shortcut registry, sorted alphabetically by the
+        # translated name, so a menu added to the registry shows up here on its own and the order does
+        # not depend on the code. "Rescan" re-reads the registry and drops any pin no longer in it.
+        items = sorted(PINNABLE_SHORTCUTS, key=lambda e: self._tr.t(e[2]).lower())
         rows: list[list[dict[str, str]]] = []
         row: list[dict[str, str]] = []
-        for code, emoji, lkey, _cb in PINNABLE_SHORTCUTS:
+        for code, emoji, lkey, _cb in items:
             on = code in pset
             row.append({"text": f"{'✅' if on else '⬜'} {emoji} {self._tr.t(lkey)}", "callback_data": f"mp:tg:{code}"})
             if len(row) == 2:
@@ -33,8 +37,11 @@ class PinsMixin(FeatureBase):
                 row = []
         if row:
             rows.append(row)
-        rows.append([{"text": f"♻️ {self._tr.t('btn_mp_reset')}", "callback_data": "mp:rs"}])
-        rows.append([self._btn_back("cf:c:mnt"), self._btn_home()])
+        rows.append([
+            {"text": f"🔄 {self._tr.t('btn_mp_rescan')}", "callback_data": "mp:rescan"},
+            {"text": f"♻️ {self._tr.t('btn_mp_reset')}", "callback_data": "mp:rs"},
+        ])
+        rows.append(self._nav_row(back="cf:c:mnt"))
         return text, {"inline_keyboard": rows}
 
     def _cb_mp(self, ctx: CallbackCtx) -> None:
@@ -49,6 +56,13 @@ class PinsMixin(FeatureBase):
             t, mk = self.render_menu_pins_panel()
             self._update_msg(chat_id, msg_id, t, reply_markup=mk)
             self._ack(cb_id, self._tr.t("mp_updated"))
+        elif sub == "rescan":
+            # Re-read the registry: newly added shortcuts appear, and pins whose menu no longer exists
+            # are pruned (get_pinned_shortcuts already drops codes missing from the registry).
+            self._save_cfg({("menu", "pinned"): self.get_pinned_shortcuts()})
+            t, mk = self.render_menu_pins_panel()
+            self._update_msg(chat_id, msg_id, t, reply_markup=mk)
+            self._ack(cb_id, self._tr.t("mp_rescanned"))
         elif sub == "tg" and len(parts) >= 3:
             code = parts[2]
             cur = list(self.get_pinned_shortcuts())

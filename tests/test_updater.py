@@ -32,7 +32,10 @@ class UpdaterEndToEnd(unittest.TestCase):
             "[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n"
             f'[url "{self.bare}"]\n\tinsteadOf = https://github.com/test/qbot\n'
         )
-        self.env = dict(os.environ, HOME=str(self.home), GIT_CONFIG_NOSYSTEM="1", QBOT_SKIP_INIT_COPY="1")
+        # Use the test's own gitconfig: point GIT_CONFIG_GLOBAL at it so the push rewrite (insteadOf ->
+        # the local bare repo) applies even when the host sets GIT_CONFIG_GLOBAL in the environment.
+        self.env = dict(os.environ, HOME=str(self.home), GIT_CONFIG_GLOBAL=str(self.home / ".gitconfig"),
+                        GIT_CONFIG_NOSYSTEM="1", QBOT_SKIP_INIT_COPY="1")
         self.git("init", "-q", "--bare", str(self.bare))
         self.src = self.base / "src"
         shutil.copytree(ROOT, self.src, ignore=IGNORE)
@@ -128,7 +131,10 @@ class SignedUpdaterEndToEnd(UpdaterEndToEnd):
             "[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n"
             f'[url "{self.bare}"]\n\tinsteadOf = https://github.com/test/qbot\n'
         )
-        self.env = dict(os.environ, HOME=str(self.home), GIT_CONFIG_NOSYSTEM="1", QBOT_SKIP_INIT_COPY="1")
+        # Use the test's own gitconfig: point GIT_CONFIG_GLOBAL at it so the push rewrite (insteadOf ->
+        # the local bare repo) applies even when the host sets GIT_CONFIG_GLOBAL in the environment.
+        self.env = dict(os.environ, HOME=str(self.home), GIT_CONFIG_GLOBAL=str(self.home / ".gitconfig"),
+                        GIT_CONFIG_NOSYSTEM="1", QBOT_SKIP_INIT_COPY="1")
         self.git("init", "-q", "--bare", str(self.bare))
         self.src = self.base / "src"
         shutil.copytree(ROOT, self.src, ignore=IGNORE)

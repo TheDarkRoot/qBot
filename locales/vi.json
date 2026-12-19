@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "Hãy đặt lệnh khởi động lại qBittorrent trước.",
   "pin_ok_working": "🔓 Đã xác nhận PIN. Đang xử lý…",
   "pin_action_done": "✅ Xong.",
-  "input_expired": "⌛ <b>Hết thời gian.</b> Câu hỏi này không được trả lời trong {minutes} phút nên câu trả lời không được dùng. Vui lòng nhấn lại nút."
+  "input_expired": "⌛ <b>Hết thời gian.</b> Câu hỏi này không được trả lời trong {minutes} phút nên câu trả lời không được dùng. Vui lòng nhấn lại nút.",
+  "btn_mp_rescan": "Quét lại",
+  "mp_rescanned": "Đã quét lại danh sách."
 }

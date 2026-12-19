@@ -100,14 +100,20 @@ class DashboardTests(unittest.TestCase):
     def test_list_footer_rows(self):
         r = self._router()
         r._per_page = 1  # 3 torrents -> 3 pages
+        # v2.33 (bugs G/M): actions row has no Home; the nav row is ↩️ Torrents · ⬅️ prev · 🔄 · ➡️ next · 🏠,
+        # icon-only, with no ⬅️ on the first page and no ➡️ on the last. Back (↩️) always goes to Torrents.
         _t, mk = r._render_list("all", 0, is_admin=True)
         rows = [[b["callback_data"] for b in row] for row in mk["inline_keyboard"]]
-        self.assertEqual(rows[-2], ["mn:home", "so:m:all:0", "ba:m:all:0"])
-        self.assertEqual(rows[-1], ["hb:tr", "ls:all:0", "ls:all:1"])
-        _t, mk = r._render_list("all", 2, is_admin=True)  # last page: Back to the previous page, no Next
-        self.assertEqual([b["callback_data"] for b in mk["inline_keyboard"][-1]], ["ls:all:1", "ls:all:2"])
+        labels = [[b["text"] for b in row] for row in mk["inline_keyboard"]]
+        self.assertEqual(rows[-2], ["so:m:all:0", "ba:m:all:0"])
+        self.assertEqual(rows[-1], ["hb:tr", "ls:all:0", "ls:all:1", "mn:home"])  # first page: no prev
+        self.assertEqual(labels[-1], ["↩️", "🔄", "➡️", "🏠"])                      # icon-only
+        _t, mk = r._render_list("all", 1, is_admin=True)  # middle page: both prev and next
+        self.assertEqual([b["callback_data"] for b in mk["inline_keyboard"][-1]], ["hb:tr", "ls:all:0", "ls:all:1", "ls:all:2", "mn:home"])
+        _t, mk = r._render_list("all", 2, is_admin=True)  # last page: prev but no next
+        self.assertEqual([b["callback_data"] for b in mk["inline_keyboard"][-1]], ["hb:tr", "ls:all:1", "ls:all:2", "mn:home"])
         _t, mk = r._render_list("all", 0, is_admin=False)
-        self.assertEqual([b["callback_data"] for b in mk["inline_keyboard"][-2]], ["mn:home", "so:m:all:0"])
+        self.assertEqual([b["callback_data"] for b in mk["inline_keyboard"][-2]], ["so:m:all:0"])
 
     def test_refresh_button_forces_update_check(self):
         import time

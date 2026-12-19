@@ -1141,5 +1141,7 @@
   "wd_auto_needs_cmd": "Defina primeiro o comando de reinício do qBittorrent.",
   "pin_ok_working": "🔓 PIN aceito. Processando…",
   "pin_action_done": "✅ Concluído.",
-  "input_expired": "⌛ <b>Tempo esgotado.</b> Esta pergunta não foi respondida em {minutes} minutos, então a resposta não foi usada. Toque no botão novamente."
+  "input_expired": "⌛ <b>Tempo esgotado.</b> Esta pergunta não foi respondida em {minutes} minutos, então a resposta não foi usada. Toque no botão novamente.",
+  "btn_mp_rescan": "Reescanear",
+  "mp_rescanned": "Lista reescaneada."
 }
