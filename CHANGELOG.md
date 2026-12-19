@@ -2,6 +2,22 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.33.2] — 2026-12
+
+Interface and navigation step, part three: the S.M.A.R.T. report is translated, there is a per-disk panel with more tests, re-announce is on the detail, and the System panel shows a short summary.
+
+### Fixed
+- **S.M.A.R.T. test report was in English (bug C).** The health, test type and status values that come from smartctl are now translated (health PASSED/FAILED, test type short/long/conveyance, status completed/in progress/interrupted/aborted/failed), with the raw text kept as a fallback for anything unexpected.
+
+### Added
+- **Disk panel with more tests (enh G/H).** Each disk in System & Disk now opens a panel showing a colored capacity bar (green/yellow/orange/red by fill), identity and S.M.A.R.T. health, and the test choices: Short, Long (extended) and Conveyance, plus Standby. Long and conveyance tests are started in the background without holding a worker, since they can run for hours.
+- **Re-announce on the torrent detail (enh N).** The 📡 Re-announce button is now on the detail view itself, next to Recheck, not only on the Trackers page.
+- **System panel summary (enh J).** The System panel now shows a short line for today's traffic, the WAN/outage state and the number of services, above the updates section.
+
+### Notes
+- This package also contains the v2.32.1, v2.33.0 and v2.33.1 changes, so it upgrades cleanly from any v2.32.x or v2.33.x.
+- 508 tests, 17 languages with 1,167 keys each.
+
 ## [2.33.1] — 2026-12
 
 Interface and navigation step, part two: the reboot false-notification fixes, the delete-list refill, downloadable logs and the real-folders view.

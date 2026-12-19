@@ -1151,5 +1151,19 @@
   "folder_incomplete": "Unvollständig",
   "folder_torrent_copy": ".torrent-Kopie",
   "folder_torrent_done": ".torrent (fertig)",
-  "folder_watched": "Überwacht"
+  "folder_watched": "Überwacht",
+  "smart_health_passed": "BESTANDEN",
+  "smart_health_failed": "FEHLGESCHLAGEN",
+  "smart_type_short": "Kurztest",
+  "smart_type_extended": "Langer (erweiterter) Test",
+  "smart_type_conveyance": "Transporttest",
+  "smart_status_ok": "Ohne Fehler abgeschlossen",
+  "smart_status_progress": "Läuft",
+  "smart_status_interrupted": "Unterbrochen",
+  "smart_status_aborted": "Abgebrochen",
+  "smart_status_failed": "Mit Fehlern abgeschlossen",
+  "hub_services_count": "{count} Dienste",
+  "disk_panel_title": "💿 <b>Festplatte: {device}</b>",
+  "btn_smart_long": "Langer Test",
+  "btn_smart_conveyance": "Transport"
 }

@@ -1151,5 +1151,19 @@
   "folder_incomplete": "ناتمام",
   "folder_torrent_copy": "کپی .torrent",
   "folder_torrent_done": ".torrent (پایان‌یافته)",
-  "folder_watched": "پایش‌شده"
+  "folder_watched": "پایش‌شده",
+  "smart_health_passed": "قبول",
+  "smart_health_failed": "ناموفق",
+  "smart_type_short": "آزمون کوتاه",
+  "smart_type_extended": "آزمون بلند (گسترده)",
+  "smart_type_conveyance": "آزمون انتقال",
+  "smart_status_ok": "بدون خطا کامل شد",
+  "smart_status_progress": "در حال انجام",
+  "smart_status_interrupted": "قطع شد",
+  "smart_status_aborted": "لغو شد",
+  "smart_status_failed": "با خطا کامل شد",
+  "hub_services_count": "{count} سرویس",
+  "disk_panel_title": "💿 <b>دیسک: {device}</b>",
+  "btn_smart_long": "آزمون بلند",
+  "btn_smart_conveyance": "انتقال"
 }

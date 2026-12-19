@@ -1151,5 +1151,19 @@
   "folder_incomplete": "Chưa hoàn tất",
   "folder_torrent_copy": "Bản sao .torrent",
   "folder_torrent_done": ".torrent (hoàn tất)",
-  "folder_watched": "Được theo dõi"
+  "folder_watched": "Được theo dõi",
+  "smart_health_passed": "ĐẠT",
+  "smart_health_failed": "THẤT BẠI",
+  "smart_type_short": "Kiểm tra ngắn",
+  "smart_type_extended": "Kiểm tra dài (mở rộng)",
+  "smart_type_conveyance": "Kiểm tra vận chuyển",
+  "smart_status_ok": "Hoàn tất không lỗi",
+  "smart_status_progress": "Đang chạy",
+  "smart_status_interrupted": "Bị gián đoạn",
+  "smart_status_aborted": "Đã hủy",
+  "smart_status_failed": "Hoàn tất có lỗi",
+  "hub_services_count": "{count} dịch vụ",
+  "disk_panel_title": "💿 <b>Ổ đĩa: {device}</b>",
+  "btn_smart_long": "Kiểm tra dài",
+  "btn_smart_conveyance": "Vận chuyển"
 }

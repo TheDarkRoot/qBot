@@ -1151,5 +1151,19 @@
   "folder_incomplete": "Tamamlanmayan",
   "folder_torrent_copy": ".torrent kopyası",
   "folder_torrent_done": ".torrent (bitince)",
-  "folder_watched": "İzlenen"
+  "folder_watched": "İzlenen",
+  "smart_health_passed": "GEÇTİ",
+  "smart_health_failed": "KALDI",
+  "smart_type_short": "Kısa test",
+  "smart_type_extended": "Uzun (kapsamlı) test",
+  "smart_type_conveyance": "Taşıma testi",
+  "smart_status_ok": "Hatasız tamamlandı",
+  "smart_status_progress": "Sürüyor",
+  "smart_status_interrupted": "Kesildi",
+  "smart_status_aborted": "İptal edildi",
+  "smart_status_failed": "Hatalarla tamamlandı",
+  "hub_services_count": "{count} servis",
+  "disk_panel_title": "💿 <b>Disk: {device}</b>",
+  "btn_smart_long": "Uzun Test",
+  "btn_smart_conveyance": "Taşıma"
 }

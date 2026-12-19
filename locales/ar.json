@@ -1151,5 +1151,19 @@
   "folder_incomplete": "غير المكتمل",
   "folder_torrent_copy": "نسخة .torrent",
   "folder_torrent_done": ".torrent (منتهٍ)",
-  "folder_watched": "مراقَب"
+  "folder_watched": "مراقَب",
+  "smart_health_passed": "ناجح",
+  "smart_health_failed": "فاشل",
+  "smart_type_short": "اختبار قصير",
+  "smart_type_extended": "اختبار طويل (موسّع)",
+  "smart_type_conveyance": "اختبار النقل",
+  "smart_status_ok": "اكتمل دون أخطاء",
+  "smart_status_progress": "قيد التنفيذ",
+  "smart_status_interrupted": "تمت المقاطعة",
+  "smart_status_aborted": "أُلغي",
+  "smart_status_failed": "اكتمل مع أخطاء",
+  "hub_services_count": "{count} خدمات",
+  "disk_panel_title": "💿 <b>القرص: {device}</b>",
+  "btn_smart_long": "اختبار طويل",
+  "btn_smart_conveyance": "النقل"
 }

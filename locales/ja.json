@@ -1151,5 +1151,19 @@
   "folder_incomplete": "未完了",
   "folder_torrent_copy": ".torrent のコピー",
   "folder_torrent_done": ".torrent（完了）",
-  "folder_watched": "監視中"
+  "folder_watched": "監視中",
+  "smart_health_passed": "合格",
+  "smart_health_failed": "不合格",
+  "smart_type_short": "短時間テスト",
+  "smart_type_extended": "長時間（拡張）テスト",
+  "smart_type_conveyance": "搬送テスト",
+  "smart_status_ok": "エラーなしで完了",
+  "smart_status_progress": "実行中",
+  "smart_status_interrupted": "中断",
+  "smart_status_aborted": "中止",
+  "smart_status_failed": "エラーありで完了",
+  "hub_services_count": "{count} 個のサービス",
+  "disk_panel_title": "💿 <b>ディスク: {device}</b>",
+  "btn_smart_long": "長時間テスト",
+  "btn_smart_conveyance": "搬送"
 }

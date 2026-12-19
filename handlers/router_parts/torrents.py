@@ -417,8 +417,11 @@ class TorrentViewMixin(RouterContext):
             rows.extend(
                 [
                     [pb, fb],
-                    [{"text": f"🔍 {self._tr.t('btn_recheck')}", "callback_data": f"ac:rc:{short_hash}:{flt}:{page}"}, {"text": f"🎚 {self._tr.t('btn_limit')}", "callback_data": f"tl:{short_hash}:{flt}:{page}"}],
-                    [{"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"}],
+                    # Re-announce straight from the detail (enh N, v2.33.2), next to recheck.
+                    [{"text": f"🔍 {self._tr.t('btn_recheck')}", "callback_data": f"ac:rc:{short_hash}:{flt}:{page}"},
+                     {"text": f"📡 {self._tr.t('btn_reannounce')}", "callback_data": f"ac:ra:{short_hash}:{flt}:{page}"}],
+                    [{"text": f"🎚 {self._tr.t('btn_limit')}", "callback_data": f"tl:{short_hash}:{flt}:{page}"},
+                     {"text": f"🧰 {self._tr.t('btn_manage')}", "callback_data": f"tm:m:{short_hash}:{flt}:{page}"}],
                 ]
             )
         export_row: list[dict[str, Any]] = [

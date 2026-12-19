@@ -39,7 +39,8 @@ def _qbt_log_icon(log_type: int) -> str:
 def _storage_usage_bar(used_pct: float, width: int = 8) -> str:
     pct = max(0.0, min(100.0, float(used_pct or 0.0)))
     filled = int(round((pct / 100.0) * width))
-    ch = "🟥" if pct >= 90.0 else ("🟨" if pct >= 75.0 else "🟩")
+    # Four steps by fill (enh H, v2.33.2): green < 60 %, yellow < 80 %, orange < 90 %, red otherwise.
+    ch = "🟥" if pct >= 90.0 else ("🟧" if pct >= 80.0 else ("🟨" if pct >= 60.0 else "🟩"))
     return ch * filled + "⬜" * (width - filled)
 
 
@@ -218,8 +219,9 @@ class SystemMixin(RouterContext):
         return truncate_html("\n".join(lines)), {"inline_keyboard": rows}
 
     def _disk_action_rows(self, snap: dict[str, Any], chat_id: int) -> list[list[dict[str, str]]]:
-        """Short test / Standby buttons per disk, and the device cache the sm:* callbacks index into.
-        Built the same way on both sysinfo tabs so the buttons never disappear (bug E, v2.33)."""
+        """One button per disk that opens its panel (capacity + tests), and the device cache the sm:*
+        callbacks index into. Built the same way on both sysinfo tabs (bug E), and the panel adds the
+        extra tests and the colored capacity bar (enh G/H, v2.33.2)."""
         disks = snap.get("smart") or []
         rows: list[list[dict[str, str]]] = []
         devs: list[str] = []
@@ -228,13 +230,56 @@ class SystemMixin(RouterContext):
             devs.append(dev_path)
             if disk.get("smart_supported") and idx < 6 and dev_path:
                 short = dev_path.split("/")[-1]
-                rows.append([
-                    {"text": f"🩺 {self._tr.t('btn_smart_test')} ({short})", "callback_data": f"sm:st:{idx}"},
-                    {"text": f"💤 {self._tr.t('btn_disk_standby')} ({short})", "callback_data": f"sm:sp:{idx}"},
-                ])
+                rows.append([{"text": f"💿 {short}", "callback_data": f"sm:d:{idx}"}])
         if chat_id:
             self.set_smart_devices_cache(chat_id, devs)
         return rows
+
+    def _disk_capacity_for(self, snap: dict[str, Any], dev_path: str) -> dict[str, Any] | None:
+        """Match a S.M.A.R.T. device (e.g. /dev/sdb) to a mounted filesystem for the capacity bar."""
+        base = dev_path.split("/")[-1]
+        if not base:
+            return None
+        for d in snap.get("disks") or []:
+            dd = str(d.get("device") or "")
+            if d.get("exists") and (dd == dev_path or dd.split("/")[-1].startswith(base)):
+                return d
+        return None
+
+    def render_disk_panel(self, chat_id: int, idx: int) -> tuple[str, dict[str, Any]]:
+        """Disk detail panel (enh H): colored capacity bar, identity and health, then the test buttons."""
+        snap = collect_system_snapshot(disk_paths=self._disk_paths, smart_devices=self._smart_devices,
+                                       preferred_save_path=self._default_save_path, skip_standby=True)
+        disks = snap.get("smart") or []
+        self._disk_action_rows(snap, chat_id)   # refresh the device cache so sm:* indexes stay valid
+        if not (0 <= idx < len(disks)):
+            return self._render_sysinfo("dsk", chat_id)
+        t = self._tr.t
+        disk = disks[idx]
+        dev_path = str(disk.get("device") or "")
+        short = dev_path.split("/")[-1] or "?"
+        lines = [t("disk_panel_title", device=escape_html(short))]
+        cap = self._disk_capacity_for(snap, dev_path)
+        if cap is not None:
+            lines.append(f"{_storage_usage_bar(float(cap['used_pct']), 10)} <b>{fmt_pct_sign(cap['used_pct'], 1)}</b>")
+            lines.append(t("sysinfo_usage_line", used=format_size(cap["used"]), used_pct=fmt_num(cap["used_pct"], 1),
+                          free=format_size(cap["free"]), free_pct=fmt_num(cap["free_pct"], 1)))
+        lines.extend(self._sysinfo_disk_identity(disk, dev_path))
+        supported = bool(disk.get("smart_supported"))
+        if supported:
+            lines.extend(self._sysinfo_disk_health(disk))
+        else:
+            lines.append(f"   • {t('sysinfo_smart_unsupported')}")
+        rows: list[list[dict[str, str]]] = []
+        if supported:
+            rows = [
+                [{"text": f"🩺 {t('btn_smart_test')}", "callback_data": f"sm:st:{idx}"},
+                 {"text": f"🔬 {t('btn_smart_long')}", "callback_data": f"sm:lt:{idx}"}],
+                [{"text": f"🚚 {t('btn_smart_conveyance')}", "callback_data": f"sm:ct:{idx}"},
+                 {"text": f"💤 {t('btn_disk_standby')}", "callback_data": f"sm:sp:{idx}"}],
+            ]
+        rows.append(self._nav_row(back="sy:dsk", refresh=f"sm:d:{idx}"))
+        return "\n".join(lines), {"inline_keyboard": rows}
 
     def _sysinfo_summary_lines(self, snap: dict[str, Any]) -> list[str]:
         t = self._tr.t

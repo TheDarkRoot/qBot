@@ -1151,5 +1151,19 @@
   "folder_incomplete": "미완료",
   "folder_torrent_copy": ".torrent 사본",
   "folder_torrent_done": ".torrent(완료)",
-  "folder_watched": "감시 중"
+  "folder_watched": "감시 중",
+  "smart_health_passed": "통과",
+  "smart_health_failed": "실패",
+  "smart_type_short": "짧은 검사",
+  "smart_type_extended": "긴(확장) 검사",
+  "smart_type_conveyance": "운반 검사",
+  "smart_status_ok": "오류 없이 완료",
+  "smart_status_progress": "진행 중",
+  "smart_status_interrupted": "중단됨",
+  "smart_status_aborted": "취소됨",
+  "smart_status_failed": "오류와 함께 완료",
+  "hub_services_count": "서비스 {count}개",
+  "disk_panel_title": "💿 <b>디스크: {device}</b>",
+  "btn_smart_long": "긴 검사",
+  "btn_smart_conveyance": "운반"
 }

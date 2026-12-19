@@ -447,8 +447,28 @@ class MenuMixin(RouterContext):
             [self._btn_home(), self._btn_refresh("hb:sy")],
         ]
         lines = [t("hub_system_msg"), ""]
+        lines.extend(self._system_hub_summary_lines())
         lines.extend(self._dash_updates_section())
         return "\n".join(lines), {"inline_keyboard": rows}
+
+    def _system_hub_summary_lines(self) -> list[str]:
+        """A short traffic / outages / services summary on the System panel (enh J, v2.33.2)."""
+        from monitor.entware_ops import count_entware_services
+        t = self._tr.t
+        lines: list[str] = []
+        auto = self._automation
+        if auto is not None:
+            today = auto.traffic.summary()["today"]
+            lines.append("📶 " + t("dash_traffic", dl=format_size(today[0]), ul=format_size(today[1])))
+            since = auto.wan.outage_since()
+            if since is not None:
+                lines.append("🌐 " + t("dash_wan_offline", since=datetime.fromtimestamp(since).strftime("%d.%m %H:%M")))
+            else:
+                lines.append("🌐 " + t("dash_wan_online", count=auto.wan.stats(30)[0]))
+        svc = count_entware_services()
+        if svc:
+            lines.append("🧩 " + t("hub_services_count", count=svc))
+        return ([*lines, ""] if lines else [])
 
     def _handle_hub_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], is_admin: bool, can_control: bool | None = None) -> None:
         if parts[1] == "tr":

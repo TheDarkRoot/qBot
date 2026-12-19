@@ -260,5 +260,85 @@ class DownloadFoldersTests(unittest.TestCase):
         self.assertEqual(saved[("qbittorrent", "default_save_path")], "")          # "-" still clears
 
 
+class DiskPanelTests(unittest.TestCase):
+    """Bug/enh G & H: a disk panel with a colored capacity bar and the extra S.M.A.R.T. tests."""
+
+    def _snap(self):
+        return {"os_name": "Linux", "uptime_sec": 1, "load": "0", "mem_total": 0, "swap_total": 0,
+                "bot_rss": 0, "qbt_rss": 0, "thermals": [],
+                "disks": [{"device": "/dev/sdb1", "exists": True, "used_pct": 82.0, "free_pct": 18.0,
+                           "used": 820, "free": 180, "total": 1000}],
+                "smart": [{"device": "/dev/sdb", "smart_supported": True, "passed": True,
+                           "model": "WD Red", "media_type": "HDD"}]}
+
+    def _router(self):
+        from unittest import mock
+
+        from tests.helpers import bare_router
+        r = bare_router()
+        r._disk_paths = []
+        r._smart_devices = []
+        r._default_save_path = "/tmp"
+        r._smart_devs_cache = {}
+        return r, mock.patch("handlers.router_parts.system.collect_system_snapshot", return_value=self._snap())
+
+    def test_panel_has_capacity_bar_and_all_tests(self) -> None:
+        r, patch = self._router()
+        with patch:
+            text, mk = r.render_disk_panel(5, 0)
+        cbs = [b["callback_data"] for row in mk["inline_keyboard"] for b in row]
+        self.assertIn("sm:st:0", cbs)   # short
+        self.assertIn("sm:lt:0", cbs)   # long
+        self.assertIn("sm:ct:0", cbs)   # conveyance
+        self.assertIn("sm:sp:0", cbs)   # standby
+        self.assertIn("sy:dsk", cbs)    # back
+        self.assertIn("🟧", text)       # 82% -> orange bar step (enh H)
+        self.assertIn("WD Red", text)
+
+    def test_colored_bar_four_steps(self) -> None:
+        from handlers.router_parts.system import _storage_usage_bar
+        self.assertIn("🟩", _storage_usage_bar(30))
+        self.assertIn("🟨", _storage_usage_bar(70))
+        self.assertIn("🟧", _storage_usage_bar(85))
+        self.assertIn("🟥", _storage_usage_bar(95))
+
+    def test_test_kind_mapping(self) -> None:
+        from handlers.routing import CallbackCtx
+        from tests.helpers import bare_router
+        r = bare_router()
+        r._smart_devs_cache = {5: ["/dev/sdb"]}
+        calls = []
+        r._run_bg = lambda fn, *a: calls.append(a)
+        r._ack = lambda *a, **k: None
+        for sub, kind in (("st", "short"), ("lt", "long"), ("ct", "conveyance")):
+            calls.clear()
+            ctx = CallbackCtx(cb={}, cb_id="c", chat_id=5, msg_id=1, user_id=1, parts=["sm", sub, "0"], role="admin")
+            r._cb_sm(ctx)
+            self.assertEqual(calls[0], (5, "/dev/sdb", kind))
+
+
+class SmartReportLocalizationTests(unittest.TestCase):
+    """Bug C: the S.M.A.R.T. report values are translated, not raw English from smartctl."""
+
+    def _router(self, lang="tr"):
+        from tests.helpers import bare_router
+        return bare_router(lang=lang)
+
+    def test_health_type_status_are_localized(self) -> None:
+        r = self._router("tr")
+        self.assertIn("GEÇTİ", r._smart_health_label("PASSED"))
+        self.assertIn("KALDI", r._smart_health_label("FAILED"))
+        self.assertEqual(r._smart_test_type_label("Short offline"), "Kısa test")
+        self.assertEqual(r._smart_test_type_label("Extended offline"), "Uzun (kapsamlı) test")
+        self.assertEqual(r._smart_test_type_label("Conveyance offline"), "Taşıma testi")
+        self.assertEqual(r._smart_status_label("Completed without error"), "Hatasız tamamlandı")
+        self.assertEqual(r._smart_status_label("Self-test routine in progress"), "Sürüyor")
+        self.assertEqual(r._smart_status_label("Interrupted (host reset)"), "Kesildi")
+
+    def test_unknown_values_fall_back_to_raw(self) -> None:
+        r = self._router("tr")
+        self.assertEqual(r._smart_test_type_label("Weird vendor test"), "Weird vendor test")
+
+
 if __name__ == "__main__":
     unittest.main()

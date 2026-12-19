@@ -1151,5 +1151,19 @@
   "folder_incomplete": "Belum selesai",
   "folder_torrent_copy": "Salinan .torrent",
   "folder_torrent_done": ".torrent (selesai)",
-  "folder_watched": "Dipantau"
+  "folder_watched": "Dipantau",
+  "smart_health_passed": "LULUS",
+  "smart_health_failed": "GAGAL",
+  "smart_type_short": "Tes singkat",
+  "smart_type_extended": "Tes panjang (diperluas)",
+  "smart_type_conveyance": "Tes pengangkutan",
+  "smart_status_ok": "Selesai tanpa kesalahan",
+  "smart_status_progress": "Sedang berjalan",
+  "smart_status_interrupted": "Terputus",
+  "smart_status_aborted": "Dibatalkan",
+  "smart_status_failed": "Selesai dengan kesalahan",
+  "hub_services_count": "{count} layanan",
+  "disk_panel_title": "💿 <b>Disk: {device}</b>",
+  "btn_smart_long": "Tes Panjang",
+  "btn_smart_conveyance": "Pengangkutan"
 }

@@ -121,7 +121,8 @@ class SysinfoDiskButtonTests(unittest.TestCase):
         return {"os_name": "Linux", "uptime_sec": 10, "load": "0", "mem_total": 0, "swap_total": 0,
                 "bot_rss": 0, "qbt_rss": 0, "disks": [], "smart": [disk], "thermals": []}
 
-    def test_short_test_and_standby_on_both_tabs_with_back(self) -> None:
+    def test_disk_button_on_both_tabs_with_back(self) -> None:
+        # v2.33.2: each disk is one button that opens its panel; both tabs show it, both have Back.
         r = bare_router()
         r._disk_paths = []
         r._smart_devices = []
@@ -133,8 +134,7 @@ class SysinfoDiskButtonTests(unittest.TestCase):
             for tab in ("sum", "dsk"):
                 _t, mk = r._render_sysinfo(tab, chat_id=5)
                 cbs = [b["callback_data"] for row in mk["inline_keyboard"] for b in row]
-                self.assertIn("sm:st:0", cbs, f"no short-test button on {tab}")
-                self.assertIn("sm:sp:0", cbs, f"no standby button on {tab}")
+                self.assertIn("sm:d:0", cbs, f"no disk button on {tab}")
                 self.assertIn("hb:sy", cbs, f"no Back button on {tab}")
 
 

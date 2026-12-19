@@ -1151,5 +1151,19 @@
   "folder_incomplete": "Незавершённые",
   "folder_torrent_copy": "Копия .torrent",
   "folder_torrent_done": ".torrent (готово)",
-  "folder_watched": "Отслеживаемая"
+  "folder_watched": "Отслеживаемая",
+  "smart_health_passed": "ПРОЙДЕНО",
+  "smart_health_failed": "СБОЙ",
+  "smart_type_short": "Короткий тест",
+  "smart_type_extended": "Длинный (расширенный) тест",
+  "smart_type_conveyance": "Тест транспортировки",
+  "smart_status_ok": "Завершено без ошибок",
+  "smart_status_progress": "Выполняется",
+  "smart_status_interrupted": "Прервано",
+  "smart_status_aborted": "Отменено",
+  "smart_status_failed": "Завершено с ошибками",
+  "hub_services_count": "{count} служб",
+  "disk_panel_title": "💿 <b>Диск: {device}</b>",
+  "btn_smart_long": "Длинный тест",
+  "btn_smart_conveyance": "Транспорт"
 }

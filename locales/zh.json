@@ -1151,5 +1151,19 @@
   "folder_incomplete": "未完成",
   "folder_torrent_copy": ".torrent 副本",
   "folder_torrent_done": ".torrent（已完成）",
-  "folder_watched": "监视"
+  "folder_watched": "监视",
+  "smart_health_passed": "通过",
+  "smart_health_failed": "失败",
+  "smart_type_short": "短测试",
+  "smart_type_extended": "长（扩展）测试",
+  "smart_type_conveyance": "传输测试",
+  "smart_status_ok": "完成，无错误",
+  "smart_status_progress": "进行中",
+  "smart_status_interrupted": "已中断",
+  "smart_status_aborted": "已中止",
+  "smart_status_failed": "完成，有错误",
+  "hub_services_count": "{count} 个服务",
+  "disk_panel_title": "💿 <b>磁盘：{device}</b>",
+  "btn_smart_long": "长测试",
+  "btn_smart_conveyance": "传输"
 }

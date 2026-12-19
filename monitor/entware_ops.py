@@ -47,6 +47,16 @@ def _detect_status_subcmd(script_path: Path) -> str:
     return "check"
 
 
+def count_entware_services(init_dir: Path = _INIT_DIR) -> int:
+    """How many S* init scripts exist, without probing their status (cheap; for the System summary)."""
+    if not init_dir.is_dir():
+        return 0
+    try:
+        return sum(1 for p in init_dir.iterdir() if p.is_file() and _SERVICE_NAME_RE.match(p.name))
+    except OSError:
+        return 0
+
+
 def _parse_service_running(returncode: int, output: str) -> str:
     low = output.lower()
     if any(tok in low for tok in ("alive", "is running", "running (", "running.")):
@@ -328,10 +338,15 @@ def _run_smartctl(
     return last_proc, True, ""
 
 
-def start_smart_short_test(device: str) -> dict[str, Any]:
-    """Start a S.M.A.R.T. short self-test and return start time & estimated wait duration."""
+_SMART_TEST_KINDS = ("short", "long", "conveyance")
+
+
+def start_smart_short_test(device: str, kind: str = "short") -> dict[str, Any]:
+    """Start a S.M.A.R.T. self-test (short, long or conveyance) and return start time & estimated wait."""
+    if kind not in _SMART_TEST_KINDS:
+        kind = "short"
     started_ts = time.time()
-    proc, used_sat, err = _run_smartctl(device, ["-t", "short"], timeout=20)
+    proc, used_sat, err = _run_smartctl(device, ["-t", kind], timeout=20)
     if err or proc is None:
         return {"ok": False, "device": device, "error": err or "smartctl failed"}
 
@@ -354,14 +369,16 @@ def start_smart_short_test(device: str) -> dict[str, Any]:
         short_err = " | ".join(line.strip() for line in combined.splitlines()[-4:] if line.strip())
         return {"ok": False, "device": device, "error": short_err[:220] or f"exit {proc.returncode}"}
 
-    est_min = 2
+    est_min = 2 if kind == "short" else 60
     m_wait = re.search(r"please wait\s+(\d+)\s+minute", low)
     if m_wait:
-        est_min = max(1, min(30, int(m_wait.group(1))))
+        cap = 30 if kind == "short" else 600   # long/conveyance can legitimately take hours
+        est_min = max(1, min(cap, int(m_wait.group(1))))
 
     return {
         "ok": True,
         "already_running": False,
+        "kind": kind,
         "device": device,
         "used_sat": used_sat,
         "started_ts": started_ts,
