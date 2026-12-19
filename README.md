@@ -1,5 +1,5 @@
 <p align="center"><a href="https://github.com/TheDarkRoot"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.34.0</b></h2>
+<h2 align="center"><b>qBot v2.34.1</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -85,7 +85,7 @@
 | **PIN & audit log** | A 6–12 digit PIN guards critical actions. Five wrong entries lock the user out for 15 minutes, doubling each time (kept across restarts), and the other admins are told. After the PIN, the action's result (or its error) takes the prompt's place, so the prompt never stays on the screen. The audit log (`/audit`) records every critical action. Private chats only by default. |
 | **Survives power cuts, crashes and hangs** | On Entware a supervisor restarts qBot after a crash, and qBot restarts itself if it ever stops responding; the next start tells you why in **one message** (with the last log lines) or that the router rebooted (told by the kernel's boot id, so a wrong clock cannot fool it). `config.json` and `state.json` are written atomically and keep a `.bak` copy that is used automatically if a power cut damages them. If qBittorrent rejects the password or is down, qBot still starts so you can fix it from Telegram. Buttons pressed and commands sent while it was offline are not replayed. After a reboot, torrents that were already reported are **never reported again**, even while qBittorrent is still loading them; when the router's clock is not set yet, schedules and daily tasks wait for it. An update interrupted by a power cut is undone at the next start, and stopping takes seconds (the Telegram wait is cut short). |
 | **Responsive** | Chats are handled in parallel (in order within each chat), so a slow action never blocks the others. Buttons answer at once, and the notifier reads qBittorrent's incremental `sync/maindata`. |
-| **Quality gate** | 528 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,400+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
+| **Quality gate** | 547 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,400+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
 
 # Commands
 

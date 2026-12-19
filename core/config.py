@@ -75,6 +75,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "timeout": 15,
         "default_save_path": "",
     },
+    "transmission": {
+        # Used only when torrent.backend is "transmission" (v2.34). The URL points at the RPC endpoint;
+        # qBot appends /transmission/rpc if it is missing.
+        "url": "http://127.0.0.1:9091/transmission/rpc",
+        "username": "",
+        "password": "",
+        "verify_ssl": True,
+        "timeout": 15,
+        "default_save_path": "",
+    },
     "servers": {
         "active": "default",
         "profiles": [],

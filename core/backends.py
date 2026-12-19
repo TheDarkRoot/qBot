@@ -138,6 +138,14 @@ def build_backend(cfg: dict[str, Any]) -> Any:
             timeout=qc["timeout"],
         )
     if name == "transmission":
-        # Wired up in v2.34.1 once the Transmission client is complete; the client module already exists.
-        raise BackendError("the Transmission backend is not wired in yet (v2.34.1)")
+        from api.transmission import TransmissionClient
+
+        tc = cfg.get("transmission") or {}
+        return TransmissionClient(
+            base_url=tc.get("url", "http://127.0.0.1:9091/transmission/rpc"),
+            username=tc.get("username", ""),
+            password=tc.get("password", ""),
+            verify_ssl=tc.get("verify_ssl", True),
+            timeout=tc.get("timeout", 15),
+        )
     raise BackendError(f"unsupported backend: {name}")

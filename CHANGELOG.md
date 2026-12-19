@@ -2,6 +2,19 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.34.1] — 2026-12
+
+Second step of Transmission support: the Transmission RPC client.
+
+### Added
+- **Transmission RPC client (`api/transmission.py`).** A zero-dependency client that speaks Transmission's JSON-RPC (session-id handshake, basic auth) and returns data shaped exactly like the qBittorrent client's, so the handlers do not care which client runs. It maps Transmission's fields and status codes to qBot's (state, progress, ratio, seeding time, labels → category/tags, files, trackers, session stats) and covers the core operations: list/detail, add (magnet & file), start/stop, remove, verify, reannounce, start-now, rename, set-location, labels, queue priority, per-file wanted/priority, and global/per-torrent speed limits. Features Transmission lacks (categories as such, native RSS/search, .torrent export, peer listing) are reported through its capability set and are not faked.
+- The factory now builds Transmission when `torrent.backend` is `transmission` (new `transmission` config section with the RPC URL, credentials and timeout).
+
+### Notes
+- qBittorrent stays the default and is untouched. Transmission can already run the core flows via config, but the interface is not capability-aware yet, so a few qBittorrent-only buttons may be absent or error under Transmission until the next step.
+- This package also contains the v2.32.1 … v2.34.0 changes, so it upgrades cleanly from any v2.32.x–v2.34.x.
+- 547 tests (19 new for the Transmission client). Next (v2.34.2): wiring polish + the multi-source interface (source labels, a client picker on add, split settings, services).
+
 ## [2.34.0] — 2026-12
 
 First step of Transmission support: the internal torrent-backend layer. No visible change yet — this is the foundation the Transmission client will slot into.

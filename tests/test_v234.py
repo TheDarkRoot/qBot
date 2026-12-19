@@ -64,9 +64,13 @@ class FactoryTests(unittest.TestCase):
         client = build_backend(_cfg("qbittorrent"))
         self.assertEqual(client.capabilities.label, "qBittorrent")
 
-    def test_transmission_not_wired_yet(self) -> None:
-        with self.assertRaises(BackendError):
-            build_backend(_cfg("transmission"))
+    def test_transmission_builds(self) -> None:
+        cfg = _cfg("transmission")
+        cfg["transmission"] = {"url": "http://127.0.0.1:9091/transmission/rpc", "username": "", "password": "",
+                               "verify_ssl": True, "timeout": 15}
+        client = build_backend(cfg)
+        self.assertEqual(client.BACKEND_NAME, "transmission")
+        self.assertEqual(client.capabilities.name, "transmission")
 
     def test_unknown_backend_raises(self) -> None:
         with self.assertRaises(BackendError):
