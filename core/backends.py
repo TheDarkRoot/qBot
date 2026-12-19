@@ -119,13 +119,44 @@ def capabilities_for(name: str) -> Capabilities:
     return _CAPS_BY_NAME[normalize_backend_name(name)]
 
 
-def build_backend(cfg: dict[str, Any]) -> Any:
-    """Build the torrent client chosen by cfg['torrent']['backend'] (default qBittorrent).
+def enabled_backends(cfg: dict[str, Any]) -> list[str]:
+    """The backend names qBot should run, in order; the first is the primary. Honors the legacy single
+    `torrent.backend` and the newer `torrent.backends` list, de-duplicated."""
+    torrent = cfg.get("torrent", {}) or {}
+    raw = torrent.get("backends")
+    if not raw:
+        raw = [torrent.get("backend", "qbittorrent")]
+    names: list[str] = []
+    for item in raw:
+        name = normalize_backend_name(item)
+        if name not in names:
+            names.append(name)
+    primary = torrent.get("primary")
+    if primary:
+        pname = normalize_backend_name(primary)
+        if pname in names:
+            names.remove(pname)
+            names.insert(0, pname)
+    return names or ["qbittorrent"]
 
-    Returns an object exposing the methods qBot uses (the same surface as QBittorrentClient) and a
-    ``capabilities`` attribute. Imports are lazy so this module stays free of client import cycles.
-    """
-    name = normalize_backend_name(cfg.get("torrent", {}).get("backend", "qbittorrent"))
+
+def build_backends(cfg: dict[str, Any]) -> Any:
+    """Build the torrent client(s) qBot will use: a single client when one backend is enabled, or a
+    MultiBackend wrapping them when two or more are. Single-client setups are unaffected (v2.34.2)."""
+    names = enabled_backends(cfg)
+    if len(names) == 1:
+        return build_backend(cfg, names[0])
+    from core.multi_backend import MultiBackend
+
+    clients = {name: build_backend(cfg, name) for name in names}
+    return MultiBackend(clients, primary=names[0])
+
+
+def build_backend(cfg: dict[str, Any], name: str | None = None) -> Any:
+    """Build one torrent client (the qBittorrent one by default). Returns an object exposing the methods
+    qBot uses (the same surface as QBittorrentClient) and a ``capabilities`` attribute. Imports are lazy
+    so this module stays free of client import cycles."""
+    name = normalize_backend_name(name if name is not None else cfg.get("torrent", {}).get("backend", "qbittorrent"))
     if name == "qbittorrent":
         from api.qbittorrent import QBittorrentClient
 

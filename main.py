@@ -20,7 +20,7 @@ from api.qbittorrent import (
 from core import clock, crash, deps, push
 from core.auth import AuthManager
 from core.automation import AutomationService
-from core.backends import build_backend
+from core.backends import build_backends
 from core.config import CONFIG_RESTORED_WARNING, ConfigError, load_config, update_config_values
 from core.dispatcher import ChatDispatcher, update_chat_key
 from core.formatters import set_translator
@@ -42,7 +42,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.34.1"
+APP_VERSION = "2.34.2"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -293,7 +293,7 @@ def build_services(
 
     # Built through the backend factory (v2.34): today this returns the qBittorrent client; a Transmission
     # client slots in here once it is wired, chosen by cfg["torrent"]["backend"].
-    qbt = build_backend(cfg)
+    qbt = build_backends(cfg)
     qbt_ver, qbt_problem, qbt_error = _connect_qbt_with_retry(qbt, stop_event, logger)
     if qbt_problem == "stopped":
         return None

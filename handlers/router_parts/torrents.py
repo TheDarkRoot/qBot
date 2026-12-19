@@ -48,6 +48,14 @@ _LIVE_DURATION_SEC = 60
 _LIVE_INTERVAL_SEC = 8.0
 
 
+_SOURCE_TAGS = {"qbittorrent": " 🔵", "transmission": " 🟠"}
+
+
+def _source_tag(source: Any) -> str:
+    """A small colored marker shown only when several torrent clients run at once (v2.34.2)."""
+    return _SOURCE_TAGS.get(str(source or ""), "")
+
+
 def _is_forced_state(torrent: dict[str, Any]) -> bool:
     return bool(torrent.get("force_start")) or str(torrent.get("state", "")).startswith("forced")
 
@@ -345,7 +353,8 @@ class TorrentViewMixin(RouterContext):
         for idx, t in enumerate(chunk, start=st + 1):
             p = float(t.get("progress", 0.0))
             pct, srw = p * 100.0, str(t.get("state", ""))
-            lines.append(f"<b>{idx}.</b> {escape_html(truncate(str(t.get('name', 'Unknown')), 48))}")
+            src_tag = _source_tag(t.get("source"))
+            lines.append(f"<b>{idx}.</b>{src_tag} {escape_html(truncate(str(t.get('name', 'Unknown')), 46))}")
             lines.append(f"   {format_state(srw)} | {_colored_torrent_bar(p, srw, 8)} <b>{fmt_pct_sign(pct, 1)}</b> ({format_size(t.get('size', 0))})")
             sp = f"   ⬇️ {format_speed(t.get('dlspeed', 0))}  ⬆️ {format_speed(t.get('upspeed', 0))}"
             if sort_code == "sd":
@@ -382,8 +391,9 @@ class TorrentViewMixin(RouterContext):
     def _build_detail_view(self, torrent: dict[str, Any], short_hash: str, flt: str, page: int, is_admin: bool, live_remaining: int | None = None) -> tuple[str, dict[str, Any]]:
         state, progress = str(torrent.get("state", "")), float(torrent.get("progress", 0.0))
         full_hash = str(torrent.get("hash", ""))
+        src_tag = _source_tag(torrent.get("source"))
         text = self._tr.t(
-            "detail_msg", name=escape_html(str(torrent.get("name", "Unknown"))), state=format_state(state), bar=_colored_torrent_bar(progress, state, 10),
+            "detail_msg", name=escape_html(str(torrent.get("name", "Unknown"))) + src_tag, state=format_state(state), bar=_colored_torrent_bar(progress, state, 10),
             progress=fmt_num(progress * 100.0, 1), downloaded=format_size(torrent.get("completed", 0)), size=format_size(torrent.get("size", 0)),
             dl=format_speed(torrent.get("dlspeed", 0)), ul=format_speed(torrent.get("upspeed", 0)), eta=format_eta(int(torrent.get("eta", -1))),
             ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2), seeds=f"{torrent.get('num_seeds', 0)}/{torrent.get('num_complete', 0)}",

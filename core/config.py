@@ -64,8 +64,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "allow_groups": False,
     },
     "torrent": {
-        # Which torrent client qBot drives: "qbittorrent" (default) or "transmission" (v2.34).
+        # Which torrent client(s) qBot drives (v2.34). Keep "backend" for a single client; set "backends"
+        # to a list to run several at once (e.g. ["qbittorrent", "transmission"]); "primary" picks the
+        # default source for new torrents. qBittorrent alone by default.
         "backend": "qbittorrent",
+        "backends": ["qbittorrent"],
+        "primary": "qbittorrent",
     },
     "qbittorrent": {
         "url": "http://127.0.0.1:9080",

@@ -2,6 +2,22 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.34.2] — 2026-12
+
+Third step of Transmission support: qBittorrent and Transmission running **at the same time**.
+
+### Added
+- **Multi-source core (`core/multi_backend.py`).** When two or more clients are enabled, qBot drives them together through one `MultiBackend` object. It merges the torrent lists from every client, tags each torrent with its `source`, and routes every per-torrent operation (start/stop, remove, verify, rename, set-location, labels, queue priority, per-file priority, trackers, export, per-torrent limits) to the client that actually holds it. Global actions (transfer totals, turtle mode, global speed limits, categories, tags) are aggregated across clients; `login` connects them all.
+- **Source labels in the torrent list and detail.** Each torrent now shows a small marker for its client (🔵 qBittorrent, 🟠 Transmission) whenever more than one client is running, so it is obvious where each torrent lives.
+- **Config: `torrent.backends` (list) and `torrent.primary`.** Set `backends` to e.g. `["qbittorrent", "transmission"]` to run both; `primary` picks the default source for new torrents. The old single `torrent.backend` still works.
+
+### Notes
+- **Nothing changes for single-client setups.** With one backend enabled, qBot uses that client directly — the `MultiBackend` wrapper is never constructed, so behavior and performance are identical to before.
+- Incremental sync (`sync_maindata`) is used only in single-client mode; with two clients qBot does a merged full refresh, which keeps both lists correct.
+- The add-source picker, split per-source settings, a Transmission entry in the services panel, and source-labelled notifications land next (v2.34.3).
+- This package also contains the v2.32.1 … v2.34.1 changes, so it upgrades cleanly from any v2.32.x–v2.34.x.
+- 575 tests (28 new for the multi-source core).
+
 ## [2.34.1] — 2026-12
 
 Second step of Transmission support: the Transmission RPC client.
