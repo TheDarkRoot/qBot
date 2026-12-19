@@ -75,7 +75,6 @@
 | **💻 My Computer** (`/pc`, `/wake`) | Up to six Windows PCs: Wake-on-LAN, plus shutdown / sleep / restart over key-based SSH using four fixed commands. Includes **scheduled** wake / shutdown / sleep (every day, weekdays or weekends) and "turned on / off" notifications. |
 | **⌨️ Terminal** | A PIN-protected Entware shell in the chat. It closes when idle, limits each command's time, asks before dangerous commands, blocks interactive programs and writes every command to the audit log. |
 | **System & Entware** | `/sysinfo` (RAM, swap, zRAM, storage, S.M.A.R.T., temperatures), `/services`, `/opkg` with old → new version report, logs and orphan file cleanup. |
-| **📁 File Manager** (System → 📁) | Browse the filesystem from the chat: open folders, download files to Telegram (up to 50 MB), and — admin-only — rename, move, create folders and delete (with confirmation). An optional **web interface** reachable through KeenDNS mirrors it with upload too (see Optional Features). Paths are confined to the configured roots and symlink escapes are blocked; read-only mode leaves only browse + download. |
 | **Backups** | Torrent list export, Safe Full Backup (no secrets) and Encrypted Full Backup (scrypt, HMAC-SHA512). Upload the `.json` file to restore. |
 
 ### 🔏 Security & reliability
@@ -86,7 +85,7 @@
 | **PIN & audit log** | A 6–12 digit PIN guards critical actions. Five wrong entries lock the user out for 15 minutes, doubling each time (kept across restarts), and the other admins are told. After the PIN, the action's result (or its error) takes the prompt's place, so the prompt never stays on the screen. The audit log (`/audit`) records every critical action. Private chats only by default. |
 | **Survives power cuts, crashes and hangs** | On Entware a supervisor restarts qBot after a crash, and qBot restarts itself if it ever stops responding; the next start tells you why in **one message** (with the last log lines) or that the router rebooted (told by the kernel's boot id, so a wrong clock cannot fool it). `config.json` and `state.json` are written atomically and keep a `.bak` copy that is used automatically if a power cut damages them. If qBittorrent rejects the password or is down, qBot still starts so you can fix it from Telegram. Buttons pressed and commands sent while it was offline are not replayed. After a reboot, torrents that were already reported are **never reported again**, even while qBittorrent is still loading them; when the router's clock is not set yet, schedules and daily tasks wait for it. An update interrupted by a power cut is undone at the next start, and stopping takes seconds (the Telegram wait is cut short). |
 | **Responsive** | Chats are handled in parallel (in order within each chat), so a slow action never blocks the others. Buttons answer at once, and the notifier reads qBittorrent's incremental `sync/maindata`. |
-| **Quality gate** | 632 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,400+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
+| **Quality gate** | 547 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses 1,400+ buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
 
 # Commands
 
@@ -236,20 +235,6 @@ Only four fixed commands can ever be sent to a PC (shutdown, restart, sleep, `wh
 3. Send commands as normal messages (`df -h`, `opkg list-upgradable`, `cd /opt`, …). Bot commands such as `/menu` keep working; send `/exit` or tap **Close** to leave.
 
 The session closes after 5 idle minutes (5/10/15 selectable), each command is limited to 60 s (30–300 s selectable), dangerous commands need an extra confirmation and interactive programs are blocked.
-</details>
-
-<details>
-<summary><b>📁 File Manager — browse, download and manage files from Telegram and the web</b></summary>
-
-**In Telegram** (always on, admin-only): **System → 📁 File Manager**. Open folders, download a file to your chat (up to 50 MB), rename, move (mark an item, open the target folder, **Paste**), create folders and delete (with confirmation; deleting a folder removes its contents). By default it can reach the whole filesystem (`filemanager.roots = ["/"]`); narrow it to your download folders by listing them there, or set `filemanager.allow_write = false` for browse + download only.
-
-**On the web, through KeenDNS** (off by default): a password-protected page with the same actions plus **upload**.
-
-1. In `config.json`, set `web.enabled = true` and a strong `web.password`, then restart qBot. The server listens on `127.0.0.1:7268` (change with `web.host` / `web.port`), so it is **not** exposed on your LAN directly.
-2. In KeenDNS, forward your domain (e.g. `qbot.thedarkroot.keenetic.pro`) to **this Keenetic device**, port **7268**. Choose the **HTTPS** option KeenDNS offers — TLS is terminated at KeenDNS's edge, so the local server stays plain HTTP on loopback.
-3. Open the domain, sign in with the password.
-
-It never starts without a password. Access needs a session cookie issued only after login (HttpOnly, SameSite=Strict); every change carries a CSRF token embedded only in the signed-in page; failed logins are rate-limited and then locked out (`web.max_login_attempts`); sessions expire after `web.session_ttl_min` minutes. Both front-ends share one core that confines paths to the roots, blocks symlink escapes, refuses to overwrite and refuses to delete a root. Set `web.allow_write = false` to make the web page read-only (browse + download) while Telegram stays full.
 </details>
 
 <details>
@@ -428,7 +413,6 @@ The backup was made on a device with more free RAM (stronger scrypt setting) tha
 - PINs have 6–12 digits. Five wrong entries lock the user out for 15 minutes, doubling with each further lock-out up to 24 hours; the lock-out survives restarts and the other admins are told.
 - The SSH key qBot uses for your PCs is restricted on the PC to four power commands and to the router's address.
 - Watchdog / OOM restart commands are allow-listed; custom commands are possible only by editing `config.json` on the device.
-- The optional web File Manager is off until you set `web.enabled` **and** a `web.password`; it never starts without a password. It binds to `127.0.0.1` so it is not exposed on the LAN (KeenDNS proxies the public domain to it), uses HttpOnly + SameSite=Strict session cookies, a CSRF token on every change, and per-address login rate-limiting with lock-out. Use a long, unique password and KeenDNS's HTTPS option.
 - Safe Full Backups contain no secrets. Encrypted backups use format v2:
   - **scrypt** (N=2¹⁷, r=8, p=1 — 128 MiB — sized down to the free RAM along the OWASP parameter sets) or PBKDF2-HMAC-SHA512 (600,000 iterations);
   - a random 32-byte salt and nonce, an HMAC-SHA512 counter-mode stream and encrypt-then-MAC over every header field.
