@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} layanan",
   "disk_panel_title": "💿 <b>Disk: {device}</b>",
   "btn_smart_long": "Tes Panjang",
-  "btn_smart_conveyance": "Pengangkutan"
+  "btn_smart_conveyance": "Pengangkutan",
+  "btn_tm_autoreannounce": "Auto re-announce",
+  "tm_autore_title": "📡 <b>Re-announce otomatis</b>\n{name}\nStatus: {status}",
+  "tm_autore_warn": "<i>Terlalu sering re-announce bisa membuat kamu diperingatkan atau diblokir di beberapa tracker (terutama privat).</i>",
+  "tm_autore_status_off": "mati",
+  "tm_autore_status_forever": "tiap {every} mnt, sampai dibatalkan",
+  "tm_autore_status_until": "tiap {every} mnt, sisa {left} mnt",
+  "tm_autore_p0": "Tiap 30 mnt selama 24 jam",
+  "tm_autore_p1": "Tiap 10 mnt selama 12 jam",
+  "tm_autore_p2": "Tiap 30 mnt, sampai dibatalkan",
+  "btn_tm_autore_cancel": "Hentikan",
+  "tm_autore_on": "Re-announce otomatis aktif.",
+  "tm_autore_off": "Re-announce otomatis dihentikan.",
+  "btn_active_tasks": "Tugas Aktif",
+  "active_tasks_title": "⚡ <b>Tugas Aktif</b>"
 }

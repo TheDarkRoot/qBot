@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} خدمات",
   "disk_panel_title": "💿 <b>القرص: {device}</b>",
   "btn_smart_long": "اختبار طويل",
-  "btn_smart_conveyance": "النقل"
+  "btn_smart_conveyance": "النقل",
+  "btn_tm_autoreannounce": "إعادة إعلان تلقائية",
+  "tm_autore_title": "📡 <b>إعادة الإعلان التلقائية</b>\n{name}\nالحالة: {status}",
+  "tm_autore_warn": "<i>قد تؤدي إعادة الإعلان المتكررة جدًا إلى تحذيرات أو حظر على بعض المتعقّبات (خاصة الخاصة).</i>",
+  "tm_autore_status_off": "مُعطّلة",
+  "tm_autore_status_forever": "كل {every} دقيقة، حتى الإلغاء",
+  "tm_autore_status_until": "كل {every} دقيقة، تبقّى {left} دقيقة",
+  "tm_autore_p0": "كل 30 دقيقة لمدة 24 ساعة",
+  "tm_autore_p1": "كل 10 دقائق لمدة 12 ساعة",
+  "tm_autore_p2": "كل 30 دقيقة، حتى الإلغاء",
+  "btn_tm_autore_cancel": "إيقاف",
+  "tm_autore_on": "إعادة الإعلان التلقائية مفعّلة.",
+  "tm_autore_off": "تم إيقاف إعادة الإعلان التلقائية.",
+  "btn_active_tasks": "المهام النشطة",
+  "active_tasks_title": "⚡ <b>المهام النشطة</b>"
 }

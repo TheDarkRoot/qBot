@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} 个服务",
   "disk_panel_title": "💿 <b>磁盘：{device}</b>",
   "btn_smart_long": "长测试",
-  "btn_smart_conveyance": "传输"
+  "btn_smart_conveyance": "传输",
+  "btn_tm_autoreannounce": "自动重新汇报",
+  "tm_autore_title": "📡 <b>自动重新汇报</b>\n{name}\n状态: {status}",
+  "tm_autore_warn": "<i>过于频繁地重新汇报可能会在某些（尤其是私有）Tracker 上导致警告或封禁。</i>",
+  "tm_autore_status_off": "关闭",
+  "tm_autore_status_forever": "每 {every} 分钟，直到取消",
+  "tm_autore_status_until": "每 {every} 分钟，剩余 {left} 分钟",
+  "tm_autore_p0": "每 30 分钟，持续 24 小时",
+  "tm_autore_p1": "每 10 分钟，持续 12 小时",
+  "tm_autore_p2": "每 30 分钟，直到取消",
+  "btn_tm_autore_cancel": "停止",
+  "tm_autore_on": "已开启自动重新汇报。",
+  "tm_autore_off": "已停止自动重新汇报。",
+  "btn_active_tasks": "活动任务",
+  "active_tasks_title": "⚡ <b>活动任务</b>"
 }

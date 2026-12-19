@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
-from core import adders, push, user_prefs
+from core import adders, clock, push, user_prefs
 from core.formatters import fmt_num, format_size, is_paused_state
 from core.i18n import Translator
 from core.localize import recipients
@@ -179,9 +179,22 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
             else {}
         )
 
+        # Auto re-announce (enh N, v2.33.3): per torrent {interval_sec, until_ts (None = until cancelled),
+        # next_ts}. The poll loop re-announces each due torrent and drops entries that are over or gone.
+        raw_ra = self._state.get("auto_reannounce", {}) if self._state is not None else {}
+        self._auto_reannounce: dict[str, dict[str, float | None]] = {}
+        if isinstance(raw_ra, dict):
+            for k, v in raw_ra.items():
+                if k and isinstance(v, dict) and v.get("interval_sec"):
+                    self._auto_reannounce[str(k)] = {
+                        "interval_sec": float(v["interval_sec"]),
+                        "until_ts": (float(v["until_ts"]) if v.get("until_ts") else None),
+                        "next_ts": float(v.get("next_ts") or 0.0),
+                    }
+
         # Torrents remembered in state.json count as known (and as missing until listed): a first list
         # that is still incomplete after a restart does not make qBot forget them.
-        remembered = (self._seed_watch | self._seed_notified | set(self._auto_pause_map)
+        remembered = (self._seed_watch | self._seed_notified | set(self._auto_pause_map) | set(self._auto_reannounce)
                       | {k.split(":", 1)[1] for k in self._smart_notified if ":" in k})
         started = time.monotonic()
         self._known_hashes = set(remembered)
@@ -313,6 +326,67 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
         cur = self.is_auto_pause_enabled(torrent_hash)
         return self.set_torrent_auto_pause(torrent_hash, not cur)
 
+    # ---- Auto re-announce (enh N, v2.33.3) ----
+    _REANNOUNCE_MIN_INTERVAL = 600.0   # never faster than every 10 minutes (tracker-friendly)
+
+    def set_auto_reannounce(self, torrent_hash: str, interval_sec: float, duration_sec: float | None) -> None:
+        """Re-announce this torrent every interval_sec, until duration_sec has passed (None = until cancelled)."""
+        interval = max(self._REANNOUNCE_MIN_INTERVAL, float(interval_sec))
+        now = time.time()
+        entry = {
+            "interval_sec": interval,
+            "until_ts": (now + float(duration_sec)) if duration_sec else None,
+            "next_ts": now + interval,
+        }
+        with self._lock:
+            self._auto_reannounce[str(torrent_hash)] = entry
+        self._persist_reannounce()
+
+    def cancel_auto_reannounce(self, torrent_hash: str) -> None:
+        with self._lock:
+            self._auto_reannounce.pop(str(torrent_hash), None)
+        self._persist_reannounce()
+
+    def get_auto_reannounce(self, torrent_hash: str) -> dict[str, float | None] | None:
+        with self._lock:
+            entry = self._auto_reannounce.get(str(torrent_hash))
+            return dict(entry) if entry else None
+
+    def _persist_reannounce(self) -> None:
+        if self._state is None:
+            return
+        with self._lock:
+            snapshot = {k: dict(v) for k, v in self._auto_reannounce.items()}
+        self._state.set("auto_reannounce", snapshot)
+
+    def _process_auto_reannounce(self, present: set[str]) -> None:
+        """Re-announce due torrents; drop entries that are finished or whose torrent is gone."""
+        if not self._auto_reannounce or not clock.time_trusted():
+            return
+        now = time.time()
+        due: list[str] = []
+        changed = False
+        with self._lock:
+            for h, e in list(self._auto_reannounce.items()):
+                if h not in present:
+                    continue   # not in this (possibly partial) listing: leave it, prune when truly gone
+                until = e["until_ts"]
+                if until is not None and now >= until:
+                    del self._auto_reannounce[h]
+                    changed = True
+                    continue
+                if now >= float(e["next_ts"] or 0.0):
+                    due.append(h)
+                    e["next_ts"] = now + float(e["interval_sec"] or 0.0)
+                    changed = True
+        for h in due:
+            try:
+                self._qbt.reannounce_torrents(h)
+            except Exception as exc:
+                self._logger.warning("Auto re-announce failed for %s: %s", h[:12], exc)
+        if changed:
+            self._persist_reannounce()
+
     def set_seed_target_hours(self, hours: float) -> None:
         with self._lock:
             self._seed_target_hours = max(0.0, float(hours or 0.0))
@@ -379,6 +453,7 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
             if smart_cfg["enabled"] and not is_paused_state(str(item.get("state", ""))):
                 self._check_smart_rules(item, t_hash, completed, smart_cfg, run, warming)
         self._send_events(run, seed_target[1])
+        self._process_auto_reannounce(current_hashes)
         self._finish_poll(torrents, current_hashes, run)
 
     def _new_window(self) -> float:
@@ -624,6 +699,12 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
                 run.smart_dirty = True
             for h in [h for h in self._activity_obs if h not in remembered]:
                 del self._activity_obs[h]
+            with self._lock:
+                ra_stale = [h for h in self._auto_reannounce if h not in remembered]
+                for h in ra_stale:
+                    del self._auto_reannounce[h]
+            if ra_stale:
+                self._persist_reannounce()
             with self._lock:
                 stale = [h for h in self._auto_pause_map if h not in remembered]
                 for h in stale:

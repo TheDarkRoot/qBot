@@ -156,6 +156,12 @@ class CoreCallbacksMixin(RouterContext):
         cb_id, chat_id, msg_id, parts, is_admin = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts, ctx.is_admin
         self._handle_hub_callback(cb_id, chat_id, msg_id, parts, is_admin, can_control=ctx.can_control)
 
+    def _cb_az(self, ctx: CallbackCtx) -> None:
+        """Active Tasks screen (enh I, v2.33.3)."""
+        text, markup = self.render_active_tasks()
+        self._update_msg(ctx.chat_id, ctx.msg_id, text, reply_markup=markup)
+        self._ack(ctx.cb_id)
+
     def _cb_gl(self, ctx: CallbackCtx) -> None:
         cb_id, chat_id, msg_id, parts = ctx.cb_id, ctx.chat_id, ctx.msg_id, ctx.parts
         notice = ""

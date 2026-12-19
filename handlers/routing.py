@@ -84,6 +84,7 @@ CORE_ROUTES: dict[str, Route] = {
     "pc": Route(admin=True, min_parts=2),
     "sh": Route(admin=True, min_parts=2),
     "hb": Route(admin=False, min_parts=2),
+    "az": Route(admin=True, min_parts=2),
     "gl": Route(admin=True, min_parts=2, operator=True),
     "sp": Route(admin=True, min_parts=2, operator=True),
     "sc": Route(admin=True, min_parts=2),

@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} dịch vụ",
   "disk_panel_title": "💿 <b>Ổ đĩa: {device}</b>",
   "btn_smart_long": "Kiểm tra dài",
-  "btn_smart_conveyance": "Vận chuyển"
+  "btn_smart_conveyance": "Vận chuyển",
+  "btn_tm_autoreannounce": "Tự thông báo lại",
+  "tm_autore_title": "📡 <b>Tự động thông báo lại</b>\n{name}\nTrạng thái: {status}",
+  "tm_autore_warn": "<i>Thông báo lại quá thường xuyên có thể khiến bạn bị cảnh báo hoặc chặn trên một số tracker (nhất là tracker riêng).</i>",
+  "tm_autore_status_off": "tắt",
+  "tm_autore_status_forever": "mỗi {every} phút, đến khi hủy",
+  "tm_autore_status_until": "mỗi {every} phút, còn {left} phút",
+  "tm_autore_p0": "Mỗi 30 phút trong 24 giờ",
+  "tm_autore_p1": "Mỗi 10 phút trong 12 giờ",
+  "tm_autore_p2": "Mỗi 30 phút, đến khi hủy",
+  "btn_tm_autore_cancel": "Dừng",
+  "tm_autore_on": "Đã bật tự động thông báo lại.",
+  "tm_autore_off": "Đã dừng tự động thông báo lại.",
+  "btn_active_tasks": "Tác vụ đang chạy",
+  "active_tasks_title": "⚡ <b>Tác vụ đang chạy</b>"
 }

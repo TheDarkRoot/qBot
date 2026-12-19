@@ -65,6 +65,10 @@ class TorrentManageMixin(FeatureBase):
                 {"text": f"➕ {self._tr.t('btn_tm_inject_trk')}", "callback_data": f"tm:tk:{short_hash}:{flt}:{page}"},
             ],
             [
+                {"text": f"{'✅' if self._auto_reannounce_active(torrent) else '📡'} {self._tr.t('btn_tm_autoreannounce')}",
+                 "callback_data": f"tm:ra:{short_hash}:{flt}:{page}"},
+            ],
+            [
                 {"text": f"✏️ {self._tr.t('btn_tm_rename')}", "callback_data": f"pr:rn:{short_hash}:{flt}:{page}"},
                 {"text": f"👥 {self._tr.t('btn_peers')}", "callback_data": f"pr:ls:{short_hash}:{flt}:{page}:0"},
             ],
@@ -192,9 +196,12 @@ class TorrentManageMixin(FeatureBase):
         self, cb_id: str, chat_id: int, msg_id: int, user_id: int, parts: list[str]
     ) -> None:
         sub = parts[1]
-        if sub in ("cs", "tt"):  # tm:<cs|tt>:<index>:<short hash>:<filter>:<page>
+        if sub in ("cs", "tt", "ras"):  # tm:<cs|tt|ras>:<index>:<short hash>:<filter>:<page>
             if len(parts) < 6:
                 self._ack(cb_id)
+                return
+            if sub == "ras":
+                self._tm_set_reannounce(cb_id, chat_id, msg_id, parts[2], parts[3], parts[4], _page(parts[5]))
                 return
             self._tm_pick(cb_id, chat_id, msg_id, sub, parts[2], parts[3], parts[4], _page(parts[5]))
             return
@@ -229,8 +236,65 @@ class TorrentManageMixin(FeatureBase):
         elif sub == "tk":
             self._ack(cb_id, self._tr.t("tm_trackers_fetching"))
             self._run_bg(self._inject_trackers_bg, chat_id, msg_id, sh, flt, page)
+        elif sub == "ra":   # auto re-announce submenu (enh N, v2.33.3)
+            text, markup = self._render_tm_reannounce(torrent, sh, flt, page)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._ack(cb_id)
+        elif sub == "rax":  # cancel auto re-announce
+            if self._notifier is not None:
+                self._notifier.cancel_auto_reannounce(fh)
+            text, markup = self._render_tm_reannounce(torrent, sh, flt, page)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+            self._ack(cb_id, self._tr.t("tm_autore_off"))
         else:
             self._ack(cb_id)
+
+    # Auto re-announce presets: (interval_seconds, duration_seconds | None for "until cancelled").
+    _REANNOUNCE_PRESETS: tuple[tuple[int, int | None], ...] = (
+        (1800, 86400),   # every 30 min for 24 h
+        (600, 43200),    # every 10 min for 12 h
+        (1800, None),    # every 30 min until cancelled
+    )
+
+    def _auto_reannounce_active(self, torrent: dict[str, Any]) -> bool:
+        if self._notifier is None:
+            return False
+        return self._notifier.get_auto_reannounce(str(torrent.get("hash", ""))) is not None
+
+    def _render_tm_reannounce(self, torrent: dict[str, Any], sh: str, flt: str, page: int) -> tuple[str, dict[str, Any]]:
+        t = self._tr.t
+        entry = self._notifier.get_auto_reannounce(str(torrent.get("hash", ""))) if self._notifier is not None else None
+        if entry is None:
+            status = t("tm_autore_status_off")
+        else:
+            every = int(float(entry["interval_sec"]) // 60)
+            if entry["until_ts"] is None:
+                status = t("tm_autore_status_forever", every=every)
+            else:
+                left = max(0, int((float(entry["until_ts"]) - time.time()) // 60))
+                status = t("tm_autore_status_until", every=every, left=left)
+        text = t("tm_autore_title", name=escape_html(truncate(str(torrent.get("name", "")), 46)), status=status) + "\n\n" + t("tm_autore_warn")
+        labels = (t("tm_autore_p0"), t("tm_autore_p1"), t("tm_autore_p2"))
+        rows = [[{"text": f"⏱ {labels[i]}", "callback_data": f"tm:ras:{i}:{sh}:{flt}:{page}"}] for i in range(len(self._REANNOUNCE_PRESETS))]
+        if entry is not None:
+            rows.append([{"text": f"🛑 {t('btn_tm_autore_cancel')}", "callback_data": f"tm:rax:{sh}:{flt}:{page}"}])
+        rows.append([{"text": "↩️", "callback_data": f"tm:m:{sh}:{flt}:{page}"}])
+        return text, {"inline_keyboard": rows}
+
+    def _tm_set_reannounce(self, cb_id: str, chat_id: int, msg_id: int, idx_raw: str, sh: str, flt: str, page: int) -> None:
+        torrent = self._find_by_short_hash(sh)
+        if not torrent:
+            self._ack(cb_id, self._tr.t("torrent_not_found"), alert=True)
+            return
+        if not idx_raw.isdigit() or not (0 <= int(idx_raw) < len(self._REANNOUNCE_PRESETS)):
+            self._ack(cb_id)
+            return
+        interval, duration = self._REANNOUNCE_PRESETS[int(idx_raw)]
+        if self._notifier is not None:
+            self._notifier.set_auto_reannounce(str(torrent["hash"]), interval, duration)
+        text, markup = self._render_tm_reannounce(torrent, sh, flt, page)
+        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+        self._ack(cb_id, self._tr.t("tm_autore_on"))
 
     def _tm_redraw(
         self, cb_id: str, chat_id: int, msg_id: int, view: tuple[dict[str, Any], str, str, int],

@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} 個のサービス",
   "disk_panel_title": "💿 <b>ディスク: {device}</b>",
   "btn_smart_long": "長時間テスト",
-  "btn_smart_conveyance": "搬送"
+  "btn_smart_conveyance": "搬送",
+  "btn_tm_autoreannounce": "自動再通知",
+  "tm_autore_title": "📡 <b>自動再アナウンス</b>\n{name}\n状態: {status}",
+  "tm_autore_warn": "<i>再アナウンスが頻繁すぎると、一部（特にプライベート）のトラッカーで警告や制限を受けることがあります。</i>",
+  "tm_autore_status_off": "オフ",
+  "tm_autore_status_forever": "{every} 分ごと、解除まで",
+  "tm_autore_status_until": "{every} 分ごと、残り {left} 分",
+  "tm_autore_p0": "24時間、30分ごと",
+  "tm_autore_p1": "12時間、10分ごと",
+  "tm_autore_p2": "30分ごと、解除まで",
+  "btn_tm_autore_cancel": "停止",
+  "tm_autore_on": "自動再アナウンスをオンにしました。",
+  "tm_autore_off": "自動再アナウンスを停止しました。",
+  "btn_active_tasks": "アクティブなタスク",
+  "active_tasks_title": "⚡ <b>アクティブなタスク</b>"
 }

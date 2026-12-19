@@ -80,15 +80,25 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("🟢 Bağlı", text)
         for gone in ("DHT", "🐢", "Port", "AÇIK", "KAPALI", "⚪ <b>"):
             self.assertNotIn(gone, text)  # no port/DHT/turtle; enabled systems only, without labels
+        # v2.33.3: Protection & Automation moved to the Active Tasks screen; the dashboard no longer lists it.
+        self.assertNotIn("Disk Koruması", text)
+        self.assertNotIn("Watchdog", text)
+        self.assertLess(len(text), 4096)
+        cbs = [b["callback_data"] for row in markup["inline_keyboard"] for b in row]
+        self.assertEqual(cbs[:6], ["pc:m", "hb:sy", "sh:m", "hb:tr", "az:m", "cf:m"])
+        self.assertNotIn("st:ref", cbs)
+
+    def test_active_tasks_screen_has_the_automation_overview(self):
+        r = self._router()
+        text, markup = r.render_active_tasks()
+        self.assertIn("Aktif Görevler", text)
         self.assertIn("🟢 <b>Disk Koruması</b> — eşik 5,00 GB", text)
         self.assertIn("🟢 <b>Otomatik Kurtarma</b> — şu an 1 hatalı", text)
         self.assertIn("🟢 <b>Watchdog</b> — komut: <code>S89qbittorrent</code>", text)
         self.assertIn("🟢 <b>Sessiz Saatler</b> — 00:00–08:00", text)
-        self.assertNotIn("OOM", text)
-        self.assertLess(len(text), 4096)
         cbs = [b["callback_data"] for row in markup["inline_keyboard"] for b in row]
-        self.assertEqual(cbs[:5], ["pc:m", "hb:sy", "sh:m", "hb:tr", "cf:m"])
-        self.assertNotIn("st:ref", cbs)
+        self.assertIn("mn:home", cbs)
+        self.assertIn("az:m", cbs)
 
     def test_dashboard_system_section(self):
         text, _mk = self._router()._render_menu(is_admin=True)

@@ -1165,5 +1165,19 @@
   "hub_services_count": "서비스 {count}개",
   "disk_panel_title": "💿 <b>디스크: {device}</b>",
   "btn_smart_long": "긴 검사",
-  "btn_smart_conveyance": "운반"
+  "btn_smart_conveyance": "운반",
+  "btn_tm_autoreannounce": "자동 재공지",
+  "tm_autore_title": "📡 <b>자동 리어나운스</b>\n{name}\n상태: {status}",
+  "tm_autore_warn": "<i>너무 자주 리어나운스하면 일부(특히 사설) 트래커에서 경고를 받거나 차단될 수 있습니다.</i>",
+  "tm_autore_status_off": "꺼짐",
+  "tm_autore_status_forever": "{every}분마다, 취소할 때까지",
+  "tm_autore_status_until": "{every}분마다, {left}분 남음",
+  "tm_autore_p0": "24시간 동안 30분마다",
+  "tm_autore_p1": "12시간 동안 10분마다",
+  "tm_autore_p2": "30분마다, 취소할 때까지",
+  "btn_tm_autore_cancel": "중지",
+  "tm_autore_on": "자동 리어나운스를 켰습니다.",
+  "tm_autore_off": "자동 리어나운스를 중지했습니다.",
+  "btn_active_tasks": "활성 작업",
+  "active_tasks_title": "⚡ <b>활성 작업</b>"
 }

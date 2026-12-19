@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} usług",
   "disk_panel_title": "💿 <b>Dysk: {device}</b>",
   "btn_smart_long": "Test długi",
-  "btn_smart_conveyance": "Transport"
+  "btn_smart_conveyance": "Transport",
+  "btn_tm_autoreannounce": "Auto-reannounce",
+  "tm_autore_title": "📡 <b>Automatyczny reannounce</b>\n{name}\nStatus: {status}",
+  "tm_autore_warn": "<i>Zbyt częsty reannounce może skutkować ostrzeżeniami lub blokadą na niektórych (zwłaszcza prywatnych) trackerach.</i>",
+  "tm_autore_status_off": "wył.",
+  "tm_autore_status_forever": "co {every} min, do anulowania",
+  "tm_autore_status_until": "co {every} min, pozostało {left} min",
+  "tm_autore_p0": "Co 30 min przez 24 h",
+  "tm_autore_p1": "Co 10 min przez 12 h",
+  "tm_autore_p2": "Co 30 min, do anulowania",
+  "btn_tm_autore_cancel": "Zatrzymaj",
+  "tm_autore_on": "Automatyczny reannounce włączony.",
+  "tm_autore_off": "Automatyczny reannounce zatrzymany.",
+  "btn_active_tasks": "Aktywne zadania",
+  "active_tasks_title": "⚡ <b>Aktywne zadania</b>"
 }

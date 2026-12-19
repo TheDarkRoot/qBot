@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} servis",
   "disk_panel_title": "💿 <b>Disk: {device}</b>",
   "btn_smart_long": "Uzun Test",
-  "btn_smart_conveyance": "Taşıma"
+  "btn_smart_conveyance": "Taşıma",
+  "btn_tm_autoreannounce": "Oto. Duyuru",
+  "tm_autore_title": "📡 <b>Otomatik Yeniden Duyur</b>\n{name}\nDurum: {status}",
+  "tm_autore_warn": "<i>Çok sık yeniden duyurmak bazı (özellikle özel) tracker'larda uyarı almana ya da engellenmene yol açabilir.</i>",
+  "tm_autore_status_off": "kapalı",
+  "tm_autore_status_forever": "her {every} dk, iptal edilene kadar",
+  "tm_autore_status_until": "her {every} dk, {left} dk kaldı",
+  "tm_autore_p0": "24 saat boyunca 30 dk'da bir",
+  "tm_autore_p1": "12 saat boyunca 10 dk'da bir",
+  "tm_autore_p2": "İptal edene kadar 30 dk'da bir",
+  "btn_tm_autore_cancel": "Durdur",
+  "tm_autore_on": "Otomatik yeniden duyur açık.",
+  "tm_autore_off": "Otomatik yeniden duyur durduruldu.",
+  "btn_active_tasks": "Aktif Görevler",
+  "active_tasks_title": "⚡ <b>Aktif Görevler</b>"
 }

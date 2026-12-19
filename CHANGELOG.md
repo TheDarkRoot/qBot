@@ -2,6 +2,19 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.33.3] — 2026-12
+
+Interface and navigation step, final part: automatic re-announce and the Active Tasks screen. This completes the v2.33 round.
+
+### Added
+- **Automatic re-announce (enh N).** Under a torrent's Manage menu, 📡 Auto re-announce lets you re-announce a torrent on a schedule: every 30 min for 24 h, every 10 min for 12 h, or every 30 min until you cancel. The interval is capped at 10 minutes to stay tracker-friendly, the state survives restarts, and the entry is dropped when the duration ends or the torrent is removed. A note warns that re-announcing too often can get you warned or blocked on some (especially private) trackers.
+- **Active Tasks screen (enh I).** The Protection & Automation overview moved off the main panel into its own ⚡ Active Tasks screen (disk guard, auto recovery, watchdog, OOM, scheduler, smart rules, seed target, quiet hours, digest, auto tasks, monitor, traffic, outages, PIN). The main panel is shorter as a result.
+
+### Notes
+- This package also contains the v2.32.1 … v2.33.2 changes, so it upgrades cleanly from any v2.32.x or v2.33.x.
+- 518 tests, 17 languages with 1,181 keys each.
+- This finishes the v2.33 round (fixes + interface + disk). Next is the big one: v2.34, Transmission support.
+
 ## [2.33.2] — 2026-12
 
 Interface and navigation step, part three: the S.M.A.R.T. report is translated, there is a per-disk panel with more tests, re-announce is on the detail, and the System panel shows a short summary.

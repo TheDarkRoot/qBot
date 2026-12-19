@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} servizi",
   "disk_panel_title": "💿 <b>Disco: {device}</b>",
   "btn_smart_long": "Test lungo",
-  "btn_smart_conveyance": "Trasporto"
+  "btn_smart_conveyance": "Trasporto",
+  "btn_tm_autoreannounce": "Riannuncio auto",
+  "tm_autore_title": "📡 <b>Riannuncio automatico</b>\n{name}\nStato: {status}",
+  "tm_autore_warn": "<i>Riannunciare troppo spesso può causare avvisi o blocchi su alcuni tracker (soprattutto privati).</i>",
+  "tm_autore_status_off": "spento",
+  "tm_autore_status_forever": "ogni {every} min, fino all'annullamento",
+  "tm_autore_status_until": "ogni {every} min, {left} min rimasti",
+  "tm_autore_p0": "Ogni 30 min per 24 h",
+  "tm_autore_p1": "Ogni 10 min per 12 h",
+  "tm_autore_p2": "Ogni 30 min, fino all'annullamento",
+  "btn_tm_autore_cancel": "Ferma",
+  "tm_autore_on": "Riannuncio automatico attivo.",
+  "tm_autore_off": "Riannuncio automatico fermato.",
+  "btn_active_tasks": "Attività attive",
+  "active_tasks_title": "⚡ <b>Attività attive</b>"
 }

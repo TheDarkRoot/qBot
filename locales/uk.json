@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} служб",
   "disk_panel_title": "💿 <b>Диск: {device}</b>",
   "btn_smart_long": "Довгий тест",
-  "btn_smart_conveyance": "Транспорт"
+  "btn_smart_conveyance": "Транспорт",
+  "btn_tm_autoreannounce": "Автоанонс",
+  "tm_autore_title": "📡 <b>Автоматичний реанонс</b>\n{name}\nСтатус: {status}",
+  "tm_autore_warn": "<i>Надто частий реанонс може призвести до попереджень або блокування на деяких (особливо приватних) трекерах.</i>",
+  "tm_autore_status_off": "вимк",
+  "tm_autore_status_forever": "кожні {every} хв, до скасування",
+  "tm_autore_status_until": "кожні {every} хв, лишилось {left} хв",
+  "tm_autore_p0": "Кожні 30 хв протягом 24 год",
+  "tm_autore_p1": "Кожні 10 хв протягом 12 год",
+  "tm_autore_p2": "Кожні 30 хв, до скасування",
+  "btn_tm_autore_cancel": "Стоп",
+  "tm_autore_on": "Автоанонс увімкнено.",
+  "tm_autore_off": "Автоанонс зупинено.",
+  "btn_active_tasks": "Активні завдання",
+  "active_tasks_title": "⚡ <b>Активні завдання</b>"
 }

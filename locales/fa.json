@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} سرویس",
   "disk_panel_title": "💿 <b>دیسک: {device}</b>",
   "btn_smart_long": "آزمون بلند",
-  "btn_smart_conveyance": "انتقال"
+  "btn_smart_conveyance": "انتقال",
+  "btn_tm_autoreannounce": "اعلام خودکار",
+  "tm_autore_title": "📡 <b>اعلام مجدد خودکار</b>\n{name}\nوضعیت: {status}",
+  "tm_autore_warn": "<i>اعلام مجدد بیش از حد مکرر می‌تواند در برخی ترکرها (به‌ویژه خصوصی) به اخطار یا مسدودسازی منجر شود.</i>",
+  "tm_autore_status_off": "خاموش",
+  "tm_autore_status_forever": "هر {every} دقیقه، تا لغو",
+  "tm_autore_status_until": "هر {every} دقیقه، {left} دقیقه مانده",
+  "tm_autore_p0": "هر ۳۰ دقیقه به مدت ۲۴ ساعت",
+  "tm_autore_p1": "هر ۱۰ دقیقه به مدت ۱۲ ساعت",
+  "tm_autore_p2": "هر ۳۰ دقیقه، تا لغو",
+  "btn_tm_autore_cancel": "توقف",
+  "tm_autore_on": "اعلام مجدد خودکار روشن شد.",
+  "tm_autore_off": "اعلام مجدد خودکار متوقف شد.",
+  "btn_active_tasks": "وظایف فعال",
+  "active_tasks_title": "⚡ <b>وظایف فعال</b>"
 }

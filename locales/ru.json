@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} служб",
   "disk_panel_title": "💿 <b>Диск: {device}</b>",
   "btn_smart_long": "Длинный тест",
-  "btn_smart_conveyance": "Транспорт"
+  "btn_smart_conveyance": "Транспорт",
+  "btn_tm_autoreannounce": "Автоанонс",
+  "tm_autore_title": "📡 <b>Автоматический реанонс</b>\n{name}\nСтатус: {status}",
+  "tm_autore_warn": "<i>Слишком частый реанонс может привести к предупреждениям или блокировке на некоторых (особенно приватных) трекерах.</i>",
+  "tm_autore_status_off": "выкл",
+  "tm_autore_status_forever": "каждые {every} мин, до отмены",
+  "tm_autore_status_until": "каждые {every} мин, осталось {left} мин",
+  "tm_autore_p0": "Каждые 30 мин в течение 24 ч",
+  "tm_autore_p1": "Каждые 10 мин в течение 12 ч",
+  "tm_autore_p2": "Каждые 30 мин, до отмены",
+  "btn_tm_autore_cancel": "Стоп",
+  "tm_autore_on": "Автоанонс включён.",
+  "tm_autore_off": "Автоанонс остановлен.",
+  "btn_active_tasks": "Активные задачи",
+  "active_tasks_title": "⚡ <b>Активные задачи</b>"
 }

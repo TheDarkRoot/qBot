@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} services",
   "disk_panel_title": "💿 <b>Disk: {device}</b>",
   "btn_smart_long": "Long Test",
-  "btn_smart_conveyance": "Conveyance"
+  "btn_smart_conveyance": "Conveyance",
+  "btn_tm_autoreannounce": "Auto re-announce",
+  "tm_autore_title": "📡 <b>Auto re-announce</b>\n{name}\nStatus: {status}",
+  "tm_autore_warn": "<i>Re-announcing too often can get you warned or blocked on some (especially private) trackers.</i>",
+  "tm_autore_status_off": "off",
+  "tm_autore_status_forever": "every {every} min, until cancelled",
+  "tm_autore_status_until": "every {every} min, {left} min left",
+  "tm_autore_p0": "Every 30 min for 24 h",
+  "tm_autore_p1": "Every 10 min for 12 h",
+  "tm_autore_p2": "Every 30 min, until cancelled",
+  "btn_tm_autore_cancel": "Stop",
+  "tm_autore_on": "Auto re-announce on.",
+  "tm_autore_off": "Auto re-announce stopped.",
+  "btn_active_tasks": "Active Tasks",
+  "active_tasks_title": "⚡ <b>Active Tasks</b>"
 }

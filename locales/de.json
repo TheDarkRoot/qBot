@@ -1165,5 +1165,19 @@
   "hub_services_count": "{count} Dienste",
   "disk_panel_title": "💿 <b>Festplatte: {device}</b>",
   "btn_smart_long": "Langer Test",
-  "btn_smart_conveyance": "Transport"
+  "btn_smart_conveyance": "Transport",
+  "btn_tm_autoreannounce": "Auto-Reannounce",
+  "tm_autore_title": "📡 <b>Automatisches Reannounce</b>\n{name}\nStatus: {status}",
+  "tm_autore_warn": "<i>Zu häufiges Reannounce kann bei manchen (vor allem privaten) Trackern zu Warnungen oder Sperren führen.</i>",
+  "tm_autore_status_off": "aus",
+  "tm_autore_status_forever": "alle {every} min, bis zum Abbruch",
+  "tm_autore_status_until": "alle {every} min, noch {left} min",
+  "tm_autore_p0": "Alle 30 min für 24 h",
+  "tm_autore_p1": "Alle 10 min für 12 h",
+  "tm_autore_p2": "Alle 30 min, bis zum Abbruch",
+  "btn_tm_autore_cancel": "Stopp",
+  "tm_autore_on": "Auto-Reannounce an.",
+  "tm_autore_off": "Auto-Reannounce gestoppt.",
+  "btn_active_tasks": "Aktive Aufgaben",
+  "active_tasks_title": "⚡ <b>Aktive Aufgaben</b>"
 }

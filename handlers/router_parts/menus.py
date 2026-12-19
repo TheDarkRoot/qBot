@@ -341,8 +341,8 @@ class MenuMixin(RouterContext):
             parts.extend(system_lines)
         parts.append("")
         parts.extend(self._dash_updates_section())
-        parts.append("")
-        parts.extend(self._dash_automation_section(torrents))
+        # The Protection & Automation block moved to its own "Active Tasks" screen (enh I, v2.33.3),
+        # to keep the main panel short; open it from the ⚡ button.
         if clock.supported() and clock.system_clock_is_utc():
             parts.extend(["", self._tr.t("dash_tz_warning")])
         if self._status_caches_stale():
@@ -364,6 +364,7 @@ class MenuMixin(RouterContext):
             {"text": f"🖥 {t('btn_system')}", "callback_data": "hb:sy"},
             {"text": f"⌨️ {t('btn_terminal')}", "callback_data": "sh:m"},
             {"text": f"📋 {t('menu_btn_list')}", "callback_data": "hb:tr"},
+            {"text": f"⚡ {t('btn_active_tasks')}", "callback_data": "az:m"},
         ]
         main.append({"text": f"⚙️ {t('menu_btn_settings')}", "callback_data": "cf:m"})
         rows: list[list[dict[str, str]]] = [main[i:i + 2] for i in range(0, len(main), 2)]
@@ -380,6 +381,18 @@ class MenuMixin(RouterContext):
         from handlers.features._shared import PINNABLE_MAP
 
         return PINNABLE_MAP
+
+    def render_active_tasks(self) -> tuple[str, dict[str, Any]]:
+        """The Active Tasks screen (enh I, v2.33.3): the Protection & Automation overview on its own page."""
+        t = self._tr.t
+        try:
+            torrents = self._qbt.get_torrents()
+        except QBittorrentError:
+            torrents = []
+        lines = [t("active_tasks_title"), ""]
+        lines.extend(self._dash_automation_section(torrents))
+        markup = {"inline_keyboard": [self._nav_row(back="mn:home", refresh="az:m")]}
+        return "\n".join(lines), markup
 
     # ------------------------------------------------------------------ #
     # Hub pages                                                           #
