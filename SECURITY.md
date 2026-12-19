@@ -28,7 +28,7 @@ Verify a release yourself:
 ```sh
 git clone https://github.com/TheDarkRoot/qBot.git && cd qBot
 git config gpg.ssh.allowedSignersFile deploy/allowed_signers
-git tag -v v2.33.3     # Good "git" signature for … with ED25519 key SHA256:L8+Z+pQ6hG5c6rY4693fS/x2u82YSJo2JnmovC2KLoQ
+git tag -v v2.34.0     # Good "git" signature for … with ED25519 key SHA256:L8+Z+pQ6hG5c6rY4693fS/x2u82YSJo2JnmovC2KLoQ
 awk '!/^#/ && NF {print $3" "$4}' deploy/allowed_signers | ssh-keygen -lf -     # fingerprints of the trusted keys
 ```
 

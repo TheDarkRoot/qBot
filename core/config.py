@@ -63,6 +63,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "poll_timeout": 30,
         "allow_groups": False,
     },
+    "torrent": {
+        # Which torrent client qBot drives: "qbittorrent" (default) or "transmission" (v2.34).
+        "backend": "qbittorrent",
+    },
     "qbittorrent": {
         "url": "http://127.0.0.1:9080",
         "username": "admin",

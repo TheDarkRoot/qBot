@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
+from core.backends import QBITTORRENT_CAPS, Capabilities
+
 
 def add_succeeded(raw: bytes) -> bool:
     """Whether torrents/add added something. Up to qBittorrent 5.1 the answer is "Ok." or "Fails.";
@@ -111,6 +113,13 @@ def _join_hashes(hashes: str | Iterable[str]) -> str:
 
 class QBittorrentClient:
     """Zero-dependency, thread-safe qBittorrent WebUI API v2 client."""
+
+    BACKEND_NAME = "qbittorrent"
+    CAPABILITIES = QBITTORRENT_CAPS
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return self.CAPABILITIES
 
     def __init__(
         self,

@@ -2,6 +2,18 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.34.0] — 2026-12
+
+First step of Transmission support: the internal torrent-backend layer. No visible change yet — this is the foundation the Transmission client will slot into.
+
+### Added
+- **Torrent-backend abstraction.** qBot now talks to its torrent client through one contract (`core/backends.py`) and builds it with a factory chosen by `torrent.backend` in the config (default `qbittorrent`). Each backend declares a `Capabilities` set, so the UI can later hide what a client cannot do instead of faking it. qBittorrent is unchanged and declares full capabilities; the Transmission capabilities are defined ready for the client.
+
+### Notes
+- Nothing changes for existing users: the default backend is qBittorrent and every flow behaves exactly as before (all 528 tests pass, behaviour-preserving).
+- This package also contains the v2.32.1 … v2.33.3 changes, so it upgrades cleanly from any v2.32.x or v2.33.x.
+- Next (v2.34.1): the Transmission RPC client; then wiring + multi-source UI; then the automated installer.
+
 ## [2.33.3] — 2026-12
 
 Interface and navigation step, final part: automatic re-announce and the Active Tasks screen. This completes the v2.33 round.
