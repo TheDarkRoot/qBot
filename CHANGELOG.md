@@ -2,6 +2,20 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.34.4] — 2026-12
+
+Fifth step of Transmission support: the **installer and setup wizard** can set up both clients.
+
+### Added
+- **Transmission in the setup wizard.** After the qBittorrent step, setup asks whether to also manage Transmission. If you say yes, it discovers Transmission's RPC settings (reads `settings.json`, or probes port 9091), signs in to verify, and writes `torrent.backends = ["qbittorrent", "transmission"]` with qBittorrent as primary plus the `transmission` connection details. Saying no (the default) leaves the single-client setup exactly as before.
+- **Optional Transmission install.** With `QBOT_TRANSMISSION=1`, `install.sh` installs `transmission-daemon` on Entware/OpenWrt before the wizard runs, so one command can set up a dual-client box unattended: `curl -fsSL …/install.sh | QBOT_TOKEN=… QBOT_TRANSMISSION=1 QBOT_TR_PASS=… sh`.
+- **Transmission discovery/login helpers** (`parse_transmission_settings`, `discover_transmission`, `try_transmission_login`) mirroring the qBittorrent ones, and a setup report that records whether Transmission was enabled and its version.
+
+### Notes
+- The core required-package list is unchanged; Transmission installs on a separate optional line (like smartmontools), so default installs are untouched.
+- This package also contains the v2.32.1 … v2.34.3 changes, so it upgrades cleanly from any v2.32.x–v2.34.x.
+- 598 tests (8 new for the installer's Transmission support).
+
 ## [2.34.3] — 2026-12
 
 Fourth step of Transmission support: the dual-client **interface** — picking where a torrent goes, per-client settings, and a capability-aware UI.

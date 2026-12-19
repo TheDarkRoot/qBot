@@ -1,0 +1,6 @@
+﻿qBot v2.34.4 — kurulum sihirbazi iki istemciyi de kurabiliyor
+
+- Sihirbaza Transmission adimi: kesif (settings.json / port 9091), giris dogrulamasi,
+  torrent.backends + transmission ayarlarinin yazilmasi. Hayir dersen tek istemci aynen kalir.
+- install.sh: QBOT_TRANSMISSION=1 ile transmission-daemon opsiyonel kurulumu.
+- Cekirdek paket listesi degismedi. 598 test, kapsam %87.9.

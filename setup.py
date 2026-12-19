@@ -133,6 +133,21 @@ _MSG: dict[str, tuple[str, str]] = {
              "Kurulum tamamlandı. Telegram'da @{bot} size bir 'qBot hazır' mesajı gönderecek."),
     "cancelled": ("Setup cancelled.", "Kurulum iptal edildi."),
     "ask_lang": ("Language / Dil:  1) English   2) Türkçe  [1]", "Language / Dil:  1) English   2) Türkçe  [1]"),
+    "s_tr": ("[+] Transmission (optional)", "[+] Transmission (isteğe bağlı)"),
+    "tr_intro": ("  qBot can also manage Transmission alongside qBittorrent (both at once).",
+                 "  qBot, qBittorrent ile birlikte Transmission'ı da yönetebilir (ikisi aynı anda)."),
+    "ask_tr": ("  Also manage Transmission? (y/N)", "  Transmission da yönetilsin mi? (e/H)"),
+    "tr_found": ("  Detected: {url} (user: {user})", "  Algılandı: {url} (kullanıcı: {user})"),
+    "tr_none": ("  No Transmission detected; enter its RPC address.", "  Transmission bulunamadı; RPC adresini girin."),
+    "ask_tr_url": ("  Transmission RPC address", "  Transmission RPC adresi"),
+    "ask_tr_user": ("  Transmission user name (blank if none)", "  Transmission kullanıcı adı (yoksa boş bırakın)"),
+    "ask_tr_pw": ("  Transmission RPC password (blank if none)", "  Transmission RPC parolası (yoksa boş bırakın)"),
+    "tr_ok": ("  [OK] Connected to Transmission {ver}", "  [OK] Transmission {ver} bağlandı"),
+    "tr_down": ("  [!] Transmission is not reachable ({url}).", "  [!] Transmission'a ulaşılamadı ({url})."),
+    "tr_later": ("  [!] Could not connect to Transmission; qBittorrent stays the only client (change it later in config).",
+                 "  [!] Transmission'a bağlanılamadı; tek istemci qBittorrent kalıyor (sonra config'ten değiştirebilirsiniz)."),
+    "tr_skip": ("  Skipped; qBittorrent only.", "  Atlandı; yalnızca qBittorrent."),
+    "tr_dual": ("  [OK] Both clients enabled (primary: qBittorrent).", "  [OK] İki istemci de etkin (birincil: qBittorrent)."),
 }
 _UI: dict[str, str] = {"lang": "en"}
 
@@ -254,6 +269,66 @@ def discover_qbt(candidates: Sequence[Path] = _QBT_CONF_CANDIDATES) -> dict[str,
                 break
     info["url"] = info["url"] or "http://127.0.0.1:9080"
     return info
+
+
+_TR_CONF_CANDIDATES: tuple[Path, ...] = (
+    Path("/opt/etc/transmission/settings.json"),
+    Path("/opt/var/transmission/settings.json"),
+    Path("/opt/var/lib/transmission-daemon/settings.json"),
+    Path("/etc/transmission-daemon/settings.json"),
+)
+
+
+def parse_transmission_settings(text: str) -> dict[str, Any]:
+    """Pull the RPC address and whether auth is on from Transmission's settings.json. The stored password
+    is hashed, so it is never read back — only whether a user name is set and auth is required."""
+    out: dict[str, Any] = {"url": "", "username": "", "auth_required": False}
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return out
+    if not isinstance(data, dict):
+        return out
+    port = int(data.get("rpc-port", 9091) or 9091)
+    out["url"] = f"http://127.0.0.1:{port}/transmission/rpc"
+    out["username"] = str(data.get("rpc-username", "") or "")
+    out["auth_required"] = bool(data.get("rpc-authentication-required", False))
+    return out
+
+
+def discover_transmission(candidates: Sequence[Path] = _TR_CONF_CANDIDATES) -> dict[str, Any]:
+    info: dict[str, Any] = {"url": "", "username": "", "auth_required": False, "conf": ""}
+    for conf in candidates:
+        try:
+            if conf.is_file():
+                info.update({k: v for k, v in parse_transmission_settings(conf.read_text(encoding="utf-8", errors="replace")).items() if v not in ("", None)})
+                info["conf"] = str(conf)
+                if info["url"]:
+                    break
+        except OSError:
+            continue
+    if not info["url"] and _tcp_open("127.0.0.1", 9091):
+        info["url"] = "http://127.0.0.1:9091/transmission/rpc"
+    return info
+
+
+def try_transmission_login(url: str, username: str, passwords: Sequence[str]) -> tuple[str, str | None, str]:
+    """(status: ok|auth|down, working_password, version). An empty password is tried too (open RPC)."""
+    from api.transmission import TransmissionClient
+    seen: list[str] = []
+    for pw in passwords:
+        if pw in seen:
+            continue
+        seen.append(pw)
+        client = TransmissionClient(base_url=url, username=username, password=pw, verify_ssl=False, timeout=8)
+        try:
+            client.login()
+            return "ok", pw, client.get_app_version()
+        except QBittorrentAuthError:
+            continue
+        except QBittorrentError:
+            return "down", None, ""
+    return "auth", None, ""
 
 
 def find_qbt_init_script(init_dir: Path = _INIT_DIR) -> Path | None:
@@ -511,6 +586,39 @@ def step_qbittorrent(cfg: dict[str, Any]) -> dict[str, Any]:
             "version": ver, "verify_ssl": not url.startswith("https://127.0.0.1")}
 
 
+def step_transmission(cfg: dict[str, Any]) -> dict[str, Any] | None:
+    """Optional: also manage Transmission. Returns its config dict when enabled, else None (qBittorrent
+    only). Default is off, so an installer that just presses Enter keeps the single-client setup."""
+    print("\n" + _m("s_tr"))
+    print(_m("tr_intro"))
+    env = os.environ.get("QBOT_TRANSMISSION", "")
+    answer = env if env else (_prompt(_m("ask_tr")) if _interactive() else "n")
+    if not _yes(answer):
+        print(_m("tr_skip"))
+        return None
+    det = discover_transmission()
+    url = det["url"] or ""
+    if url:
+        print(_m("tr_found", url=url, user=det["username"] or "-"))
+    else:
+        print(_m("tr_none"))
+        url = _prompt(_m("ask_tr_url"), default="http://127.0.0.1:9091/transmission/rpc").rstrip("/")
+    user = det["username"]
+    pw_env = os.environ.get("QBOT_TR_PASS", "")
+    if _interactive():
+        user = _prompt(_m("ask_tr_user"), default=user)
+        pw = _prompt_secret(_m("ask_tr_pw"))
+    else:
+        pw = pw_env
+    status, working_pw, ver = try_transmission_login(url, user, [pw, pw_env, ""])
+    if status != "ok":
+        print(_m("tr_down", url=url) if status == "down" else _m("tr_later"))
+        return None
+    print(_m("tr_ok", ver=ver))
+    return {"url": url, "username": user, "password": working_pw or "",
+            "verify_ssl": not url.startswith("https://127.0.0.1"), "version": ver}
+
+
 def protection_pack(cfg: dict[str, Any], save_path: str, wd_cmd: str) -> list[str]:
     """Enable the recommended protections; return the list of what was enabled."""
     enabled = []
@@ -610,6 +718,7 @@ def run_wizard(config_path: Path, token_arg: str = "", no_start: bool = False) -
     tg, token, username = step_telegram(cfg, token_arg)
     admins, lang, _name = step_admin(cfg, tg, username)
     qbt = step_qbittorrent(cfg)
+    tr = step_transmission(cfg)
     wd_cmd = discover_watchdog_command()
     enabled, wait = step_protection(cfg, qbt["save_path"], wd_cmd)
 
@@ -619,13 +728,21 @@ def run_wizard(config_path: Path, token_arg: str = "", no_start: bool = False) -
         cfg["qbittorrent"][k] = qbt[k]
     if qbt["save_path"]:
         cfg["qbittorrent"]["default_save_path"] = qbt["save_path"]
+    if tr is not None:
+        for k in ("url", "username", "password", "verify_ssl"):
+            cfg["transmission"][k] = tr[k]
+        cfg["torrent"]["backends"] = ["qbittorrent", "transmission"]
+        cfg["torrent"]["primary"] = "qbittorrent"
+        cfg["torrent"]["backend"] = "qbittorrent"
+        print(_m("tr_dual"))
     if lang:
         cfg["bot"]["language"] = lang
     if wd_cmd and not cfg["watchdog"].get("restart_command"):
         cfg["watchdog"]["restart_command"] = wd_cmd
     save_json_atomic(config_path, cfg)
     report = {"qbt_version": qbt["version"], "qbt_ok": bool(qbt["version"]), "save_path": qbt["save_path"],
-              "protection": enabled, "wait_mount": wait, "at": int(time.time())}
+              "protection": enabled, "wait_mount": wait, "at": int(time.time()),
+              "transmission": bool(tr), "tr_version": (tr or {}).get("version", "")}
     write_state(config_path.parent / "state.json", lang, report)
     print("\n" + _m("saved", path=config_path))
     if not no_start:

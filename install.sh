@@ -57,6 +57,14 @@ case "$PLATFORM" in
         # keep in step with deploy/entware-packages.txt (tests/test_v230.py checks it)
         "$OPKG" install python3-light python3-urllib python3-openssl python3-email python3-logging python3-codecs python3-uuid python3-xml ca-bundle
         "$OPKG" install smartmontools >/dev/null 2>&1 || true
+        # Optional second client: install Transmission only when asked (QBOT_TRANSMISSION=1); the setup
+        # wizard then detects it and offers to run both clients at once.
+        case "${QBOT_TRANSMISSION:-}" in
+            1|y|Y|yes|true|e|E)
+                msg "    Installing Transmission..." "    Transmission kuruluyor..."
+                "$OPKG" install transmission-daemon transmission-web >/dev/null 2>&1 || msg "    (Transmission could not be installed; skipping)" "    (Transmission kurulamadı; atlanıyor)"
+                ;;
+        esac
         "$OPKG" install git git-http >/dev/null 2>&1 || msg "    (git could not be installed; installing from an archive, /update will not work)" "    (git kurulamadı; arşivden kurulacak, /update çalışmaz)"
         ;;
     systemd)
