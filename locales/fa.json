@@ -1179,5 +1179,11 @@
   "tm_autore_on": "اعلام مجدد خودکار روشن شد.",
   "tm_autore_off": "اعلام مجدد خودکار متوقف شد.",
   "btn_active_tasks": "وظایف فعال",
-  "active_tasks_title": "⚡ <b>وظایف فعال</b>"
+  "active_tasks_title": "⚡ <b>وظایف فعال</b>",
+  "btn_preadd_source": "منبع",
+  "preadd_source_line": "📡 منبع: {icon} {source}",
+  "preadd_source_set": "منبع: {source}",
+  "svc_qbot_backend": "⭐ این کلاینت تورنت فعال qBot است.",
+  "speed_scope_all": "همه",
+  "speed_scope_line": "🎯 دامنه: {scope}"
 }

@@ -1179,5 +1179,11 @@
   "tm_autore_on": "自動再アナウンスをオンにしました。",
   "tm_autore_off": "自動再アナウンスを停止しました。",
   "btn_active_tasks": "アクティブなタスク",
-  "active_tasks_title": "⚡ <b>アクティブなタスク</b>"
+  "active_tasks_title": "⚡ <b>アクティブなタスク</b>",
+  "btn_preadd_source": "ソース",
+  "preadd_source_line": "📡 ソース: {icon} {source}",
+  "preadd_source_set": "ソース: {source}",
+  "svc_qbot_backend": "⭐ これは qBot のアクティブなトレントクライアントです。",
+  "speed_scope_all": "すべて",
+  "speed_scope_line": "🎯 対象: {scope}"
 }

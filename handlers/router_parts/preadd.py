@@ -17,6 +17,7 @@ from urllib.parse import unquote_plus
 from api.qbittorrent import QBittorrentError
 from core import adders
 from core.auth import Role
+from core.backends import source_icon, source_label
 from core.bencode import BencodeError, parse_torrent_bytes
 from core.formatters import format_size, truncate
 from core.magnet import build_magnet
@@ -172,8 +173,23 @@ class PreaddMixin(RouterContext):
                 "fetching": False, "files": files, "folders": folders, "selected": selected, "category": assigned,
                 "category_locked": bool(assigned), "categories": cats[:16], "cat_paths": cat_paths,
                 "sequential": False, "paused": False, "trackers": trackers, "created_at": time.monotonic(),
+                "source": self._primary_source(),
             }
         return pid
+
+    def _torrent_sources(self) -> list[str]:
+        """The enabled client names when several run at once, else [] (single-client: no picker)."""
+        multi = self._multi()
+        return list(multi.sources) if multi is not None else []
+
+    def _primary_source(self) -> str:
+        srcs = self._torrent_sources()
+        return srcs[0] if srcs else ""
+
+    def _source_kwarg(self, item: dict[str, Any]) -> dict[str, str]:
+        """Pass source= to add_* only in multi-client mode; a single client takes no such argument."""
+        src = item.get("source") or ""
+        return {"source": src} if (src and self._torrent_sources()) else {}
 
     def _open_preadd_for_links(self, chat_id: int, user_id: int, links: list[str], approved: bool = False,
                                label: str = "", request: dict[str, Any] | None = None) -> None:
@@ -267,11 +283,19 @@ class PreaddMixin(RouterContext):
                 text += "\n" + self._tr.t("preadd_low_space_warn", needed=format_size(sel_b), free=format_size(free_b))
         if item.get("is_duplicate"):
             text += "\n" + self._tr.t("preadd_duplicate_warn")
+        src_now = item.get("source") or ""
+        if len(self._torrent_sources()) > 1 and src_now:
+            text += "\n" + self._tr.t("preadd_source_line", icon=source_icon(src_now), source=source_label(src_now))
 
         rows: list[list[dict[str, str]]] = [
             [{"text": f"{'🔒' if item.get('category_locked') else '🏷'} {self._tr.t('btn_category')}: {item['category'] or '—'}",
               "callback_data": f"pa:{pid}:cm"}]
         ]
+        srcs = self._torrent_sources()
+        if len(srcs) > 1:
+            cur = item.get("source") or srcs[0]
+            rows.insert(0, [{"text": f"{source_icon(cur)} {self._tr.t('btn_preadd_source')}: {source_label(cur)}",
+                             "callback_data": f"pa:{pid}:sc"}])
         if len(files) > 1:
             pr = [{"text": f"📂 {self._tr.t('btn_preadd_files')} ({len(selected)}/{len(files)})", "callback_data": f"pa:{pid}:fm:0"}]
             if item["folders"]:
@@ -449,8 +473,9 @@ class PreaddMixin(RouterContext):
             if not item:
                 return
             info_hash, links, cat, seq = item["info_hash"], list(item["links"]), item["category"], item["sequential"]
+            src_kw = self._source_kwarg(item)
         msg_id = self._update_msg(chat_id, msg_id, self._tr.t("preadd_fetching_meta"))
-        ok = self._qbt.add_magnet(urls="\n".join(links), save_path="" if cat else self._default_save_path, category=cat, paused=False, sequential=seq, first_last_piece_prio=seq)
+        ok = self._qbt.add_magnet(urls="\n".join(links), save_path="" if cat else self._default_save_path, category=cat, paused=False, sequential=seq, first_last_piece_prio=seq, **src_kw)
         if not ok:
             with self._lock:
                 self._pending_adds.pop(pid, None)
@@ -503,6 +528,7 @@ class PreaddMixin(RouterContext):
         "sq": ("_preadd_toggle_sequential", 3),
         "ps": ("_preadd_toggle_paused", 3),
         "cm": ("_preadd_category_menu", 3),
+        "sc": ("_preadd_cycle_source", 3),
         "cs": ("_preadd_category_set", 4),
         "fm": ("_preadd_files_page", 4),
         "ft": ("_preadd_file_toggle", 5),
@@ -563,6 +589,15 @@ class PreaddMixin(RouterContext):
     def _preadd_toggle_paused(self, call: _PreaddCall, args: list[str]) -> _View:
         call.item["paused"] = not call.item["paused"]
         return ("main", 0, None)
+
+    def _preadd_cycle_source(self, call: _PreaddCall, args: list[str]) -> _View:
+        srcs = self._torrent_sources()
+        if len(srcs) < 2:
+            return ("main", 0, None)
+        cur = call.item.get("source") or srcs[0]
+        nxt = srcs[(srcs.index(cur) + 1) % len(srcs)] if cur in srcs else srcs[0]
+        call.item["source"] = nxt
+        return ("main", 0, self._tr.t("preadd_source_set", source=source_label(nxt)))
 
     def _preadd_category_menu(self, call: _PreaddCall, args: list[str]) -> _View:
         return ("cats", 0, None)
@@ -715,6 +750,7 @@ class PreaddMixin(RouterContext):
             paused=item["paused"],
             sequential=item["sequential"],
             first_last_piece_prio=item["sequential"],
+            **self._source_kwarg(item),
         )
         return ok, (self._tr.t("added_magnet", count=len(item["links"])) if ok else self._tr.t("add_failed"))
 
@@ -729,6 +765,7 @@ class PreaddMixin(RouterContext):
             paused=True if partial else item["paused"],  # partial: start only after the selection is applied
             sequential=item["sequential"],
             first_last_piece_prio=item["sequential"],
+            **self._source_kwarg(item),
         )
         if not ok:
             return False, self._tr.t("add_failed")

@@ -1179,5 +1179,11 @@
   "tm_autore_on": "Otomatik yeniden duyur açık.",
   "tm_autore_off": "Otomatik yeniden duyur durduruldu.",
   "btn_active_tasks": "Aktif Görevler",
-  "active_tasks_title": "⚡ <b>Aktif Görevler</b>"
+  "active_tasks_title": "⚡ <b>Aktif Görevler</b>",
+  "btn_preadd_source": "Kaynak",
+  "preadd_source_line": "📡 Kaynak: {icon} {source}",
+  "preadd_source_set": "Kaynak: {source}",
+  "svc_qbot_backend": "⭐ Bu, qBot'un aktif torrent istemcisidir.",
+  "speed_scope_all": "Tümü",
+  "speed_scope_line": "🎯 Kapsam: {scope}"
 }

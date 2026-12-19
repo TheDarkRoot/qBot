@@ -9,6 +9,7 @@ from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core import adders, clock, push, user_prefs
+from core.backends import source_icon
 from core.formatters import fmt_num, format_size, is_paused_state
 from core.i18n import Translator
 from core.localize import recipients
@@ -531,8 +532,10 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
             enabled = self._notify_adders
         if uid is None or not enabled or uid in self._chat_ids or not user_prefs.notify_done(self._state, uid):
             return
+        icon = source_icon(item.get("source"))
+        disp_name = (f"{icon} " if icon else "") + escape_html(str(item.get("name") or ""))
         with self._tr.for_user(uid):
-            text = self._tr.t("adder_done", name=escape_html(str(item.get("name") or "")),
+            text = self._tr.t("adder_done", name=disp_name,
                               size=format_size(item.get("size", 0)))
             if moved_to:
                 text += "\n" + self._tr.t("cg_moved", path=escape_html(moved_to))

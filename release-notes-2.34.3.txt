@@ -1,0 +1,8 @@
+﻿qBot v2.34.3 — cift istemci arayuzu
+
+- Eklerken kaynak secici (qBittorrent / Transmission).
+- Kaynak basina hiz ayarlari: hiz panelinde kapsam satiri (Tumu / her istemci).
+- Servis panelinde torrent istemcileri isaretli; aktif istemci yildizli.
+- Bildirimlerde kaynak simgesi.
+- Yetenege duyarli butonlar: her torrentte kaynaginin destekledigi islemler.
+- Tek istemci kullananlar icin degisiklik yok. 590 test, kapsam %87.9.

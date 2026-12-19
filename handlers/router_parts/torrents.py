@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from api.qbittorrent import QBittorrentError
+from core.backends import source_icon, source_label
 from core.formatters import (
     fmt_num,
     fmt_pct_sign,
@@ -48,12 +49,10 @@ _LIVE_DURATION_SEC = 60
 _LIVE_INTERVAL_SEC = 8.0
 
 
-_SOURCE_TAGS = {"qbittorrent": " 🔵", "transmission": " 🟠"}
-
-
 def _source_tag(source: Any) -> str:
     """A small colored marker shown only when several torrent clients run at once (v2.34.2)."""
-    return _SOURCE_TAGS.get(str(source or ""), "")
+    icon = source_icon(source)
+    return f" {icon}" if icon else ""
 
 
 def _is_forced_state(torrent: dict[str, Any]) -> bool:
@@ -263,31 +262,75 @@ class TorrentViewMixin(RouterContext):
     def _preset_label(self, kb: int) -> str:
         return "∞" if kb == 0 else (f"{kb // 1024}M" if kb >= 1024 else f"{kb}K")
 
-    def _render_speed_panel(self, admin: bool = True) -> tuple[str, dict[str, Any]]:
-        """Global speed limits. Operators come from the torrents hub, admins from Settings → Downloads & Speed."""
-        trf, t_on, unlim = self._qbt.get_transfer_info(), self._qbt.get_speed_limits_mode(), self._tr.t("unlimited")
+    def _speed_sources(self) -> list[str]:
+        multi = self._multi()
+        return list(multi.sources) if multi is not None else []
+
+    def _render_speed_panel(self, admin: bool = True, scope: str = "*") -> tuple[str, dict[str, Any]]:
+        """Global speed limits. Operators come from the torrents hub, admins from Settings → Downloads & Speed.
+        With several clients, ``scope`` is "*" (all) or a source name, and the limits act on that scope only."""
+        multi = self._multi()
+        sources = list(multi.sources) if multi is not None else []
+        if scope != "*" and scope not in sources:
+            scope = "*"
+        if scope == "*" or multi is None:
+            trf, t_on = self._qbt.get_transfer_info(), self._qbt.get_speed_limits_mode()
+        else:
+            trf, t_on = multi.source_transfer_info(scope), multi.source_speed_limits_mode(scope)
+        unlim = self._tr.t("unlimited")
         ts = self._tr.t("turtle_on" if t_on else "turtle_off")
         text = self._tr.t("speed_msg", dl=format_speed(trf.get("dl_info_speed", 0)), ul=format_speed(trf.get("up_info_speed", 0)), dl_limit=format_limit(trf.get("dl_rate_limit", 0), unlim), ul_limit=format_limit(trf.get("up_rate_limit", 0), unlim), turtle=ts)
-        rows = [
-            [{"text": f"⬇️ {self._preset_label(kb)}", "callback_data": f"sp:dl:{kb}"} for kb in _GLOBAL_DL_PRESETS_KB],
-            [{"text": f"⬆️ {self._preset_label(kb)}", "callback_data": f"sp:ul:{kb}"} for kb in _GLOBAL_UL_PRESETS_KB],
-            [{"text": f"🐢 {self._tr.t('btn_turtle_toggle')}: {ts}", "callback_data": "sp:tu"}],
-            [self._btn_back("cf:c:dl" if admin else "hb:tr"), self._btn_refresh("sp:m"), self._btn_home()],
+        suffix = "" if scope == "*" else f":{scope}"
+        rows = []
+        if sources:
+            scope_lbl = self._tr.t("speed_scope_all") if scope == "*" else source_label(scope)
+            text += "\n" + self._tr.t("speed_scope_line", scope=scope_lbl)
+            scope_row = [{"text": (f"{'•' if scope == '*' else ''} {self._tr.t('speed_scope_all')}").strip(), "callback_data": "sp:m"}]
+            for s in sources:
+                mark = "•" if scope == s else ""
+                scope_row.append({"text": f"{mark} {source_icon(s)}".strip(), "callback_data": f"sp:m:{s}"})
+            rows.append(scope_row)
+        rows += [
+            [{"text": f"⬇️ {self._preset_label(kb)}", "callback_data": f"sp:dl:{kb}{suffix}"} for kb in _GLOBAL_DL_PRESETS_KB],
+            [{"text": f"⬆️ {self._preset_label(kb)}", "callback_data": f"sp:ul:{kb}{suffix}"} for kb in _GLOBAL_UL_PRESETS_KB],
+            [{"text": f"🐢 {self._tr.t('btn_turtle_toggle')}: {ts}", "callback_data": f"sp:tu{suffix}"}],
+            [self._btn_back("cf:c:dl" if admin else "hb:tr"), self._btn_refresh(f"sp:m{suffix}"), self._btn_home()],
         ]
         return text, {"inline_keyboard": rows}
 
     def _handle_speed_callback(self, cb_id: str, chat_id: int, msg_id: int, parts: list[str], admin: bool = True) -> None:
         toast = self._tr.t("callback_refreshed")
-        if parts[1] == "dl" and len(parts) >= 3 and parts[2].isdigit():
-            self._qbt.set_global_download_limit(int(parts[2]) * 1024)
+        act = parts[1]
+        # Optional trailing source scope: sp:m:<src>, sp:dl:<kb>:<src>, sp:ul:<kb>:<src>, sp:tu:<src>.
+        if act == "m":
+            scope = parts[2] if len(parts) >= 3 else "*"
+        elif act in ("dl", "ul"):
+            scope = parts[3] if len(parts) >= 4 else "*"
+        else:  # tu
+            scope = parts[2] if len(parts) >= 3 else "*"
+        multi = self._multi()
+        scoped = multi is not None and scope != "*"
+        if act == "dl" and len(parts) >= 3 and parts[2].isdigit():
+            if scoped and multi is not None:
+                multi.source_set_download_limit(scope, int(parts[2]) * 1024)
+            else:
+                self._qbt.set_global_download_limit(int(parts[2]) * 1024)
             toast = self._tr.t("speed_updated")
-        elif parts[1] == "ul" and len(parts) >= 3 and parts[2].isdigit():
-            self._qbt.set_global_upload_limit(int(parts[2]) * 1024)
+        elif act == "ul" and len(parts) >= 3 and parts[2].isdigit():
+            if scoped and multi is not None:
+                multi.source_set_upload_limit(scope, int(parts[2]) * 1024)
+            else:
+                self._qbt.set_global_upload_limit(int(parts[2]) * 1024)
             toast = self._tr.t("speed_updated")
-        elif parts[1] == "tu":
-            self._qbt.toggle_speed_limits_mode()
-            toast = self._tr.t("turtle_toggled_on" if self._qbt.get_speed_limits_mode() else "turtle_toggled_off")
-        text, markup = self._render_speed_panel(admin)
+        elif act == "tu":
+            if scoped and multi is not None:
+                multi.source_toggle_speed_limits_mode(scope)
+                on = multi.source_speed_limits_mode(scope)
+            else:
+                self._qbt.toggle_speed_limits_mode()
+                on = self._qbt.get_speed_limits_mode()
+            toast = self._tr.t("turtle_toggled_on" if on else "turtle_toggled_off")
+        text, markup = self._render_speed_panel(admin, scope)
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, toast)
 
@@ -417,8 +460,9 @@ class TorrentViewMixin(RouterContext):
         if live_remaining is not None:
             tl_lines.extend(["", self._tr.t("live_tracking_banner", sec=max(1, int(live_remaining)))])
         text += "\n" + "\n".join(tl_lines)
+        caps = self._caps_for_torrent(torrent)
         top_row = [{"text": f"📂 {self._tr.t('btn_files')}", "callback_data": f"fl:{short_hash}:{flt}:{page}:0"}, {"text": f"📡 {self._tr.t('btn_trackers')}", "callback_data": f"tr:{short_hash}:{flt}:{page}"}]
-        if is_admin:
+        if is_admin and self._cap(caps, "peer_management"):
             top_row.append({"text": f"👥 {self._tr.t('btn_peers')}", "callback_data": f"pr:ls:{short_hash}:{flt}:{page}:0"})
         rows: list[list[dict[str, str]]] = [top_row]
         if is_admin:
@@ -436,8 +480,9 @@ class TorrentViewMixin(RouterContext):
             )
         export_row: list[dict[str, Any]] = [
             {"text": f"🧲 {self._tr.t('btn_magnet')}", "callback_data": f"mx:{short_hash}"},
-            {"text": f"📦 {self._tr.t('btn_torrent_file')}", "callback_data": f"tx:{short_hash}"},
         ]
+        if self._cap(caps, "export_torrent"):
+            export_row.append({"text": f"📦 {self._tr.t('btn_torrent_file')}", "callback_data": f"tx:{short_hash}"})
         try:  # one tap copies a short magnet (hash + name) without sending a message
             copy_val = short_magnet(full_hash, str(torrent.get("name") or ""))
             export_row.insert(0, {"text": f"📋 {self._tr.t('btn_copy_magnet')}", "copy_text": {"text": copy_val}})

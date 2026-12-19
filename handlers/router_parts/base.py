@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from core.auth import AuthManager
     from core.computer import ComputerManager
     from core.i18n import Translator
+    from core.multi_backend import MultiBackend
     from core.security import AuditLog, PinGuard
     from core.settings_store import SettingsStore
     from core.state import StateStore
@@ -97,6 +98,27 @@ class RouterContext:
 
     def _btn_refresh(self, data: str) -> dict[str, str]:
         return self._btn_icon("🔄", data)
+
+    def _multi(self) -> MultiBackend | None:
+        """The torrent client as a MultiBackend when several clients run at once, else None."""
+        from core.multi_backend import MultiBackend as _MB
+        qbt = getattr(self, "_qbt", None)
+        return qbt if isinstance(qbt, _MB) else None
+
+    def _caps_for_torrent(self, torrent: dict[str, Any]) -> Any:
+        """Capabilities of the client that holds this torrent, for UI gating. In multi-client mode it is
+        resolved per source; with a single client it is that client's caps (None if the client predates
+        the capability system)."""
+        multi = self._multi()
+        if multi is not None:
+            return multi.source_caps(str(torrent.get("hash", "")))
+        return getattr(getattr(self, "_qbt", None), "capabilities", None)
+
+    @staticmethod
+    def _cap(caps: Any, flag: str) -> bool:
+        """True when the capability is present, or unknown (no caps object) — so single-client qBittorrent
+        behaves exactly as before."""
+        return bool(getattr(caps, flag, True)) if caps is not None else True
 
     def _btn_prev(self, data: str) -> dict[str, str]:
         return self._btn_icon("⬅️", data)

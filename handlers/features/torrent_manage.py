@@ -39,6 +39,7 @@ class TorrentManageMixin(FeatureBase):
             else False
         )
         ap_lbl = self._tr.t("on_label" if ap_on else "off_label")
+        caps = self._caps_for_torrent(torrent)
 
         text = self._tr.t(
             "tm_panel_msg",
@@ -62,16 +63,16 @@ class TorrentManageMixin(FeatureBase):
             ],
             [
                 {"text": f"📂 {self._tr.t('btn_tm_move')}", "callback_data": f"tm:mv:{short_hash}:{flt}:{page}"},
-                {"text": f"➕ {self._tr.t('btn_tm_inject_trk')}", "callback_data": f"tm:tk:{short_hash}:{flt}:{page}"},
-            ],
+            ] + ([{"text": f"➕ {self._tr.t('btn_tm_inject_trk')}", "callback_data": f"tm:tk:{short_hash}:{flt}:{page}"}]
+                 if self._cap(caps, "tracker_edit") else []),
             [
                 {"text": f"{'✅' if self._auto_reannounce_active(torrent) else '📡'} {self._tr.t('btn_tm_autoreannounce')}",
                  "callback_data": f"tm:ra:{short_hash}:{flt}:{page}"},
             ],
             [
                 {"text": f"✏️ {self._tr.t('btn_tm_rename')}", "callback_data": f"pr:rn:{short_hash}:{flt}:{page}"},
-                {"text": f"👥 {self._tr.t('btn_peers')}", "callback_data": f"pr:ls:{short_hash}:{flt}:{page}:0"},
-            ],
+            ] + ([{"text": f"👥 {self._tr.t('btn_peers')}", "callback_data": f"pr:ls:{short_hash}:{flt}:{page}:0"}]
+                 if self._cap(caps, "peer_management") else []),
             [
                 {"text": f"⏫ {self._tr.t('btn_q_top')}", "callback_data": f"tm:qt:{short_hash}:{flt}:{page}"},
                 {"text": "🔼", "callback_data": f"tm:qu:{short_hash}:{flt}:{page}"},

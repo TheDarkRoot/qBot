@@ -232,6 +232,23 @@ class MultiBackend:
         for client in self._clients.values():
             client.set_global_upload_limit(limit_bytes_per_sec)
 
+    # ---- per-source global settings (A.5): act on one client, not all ----
+
+    def source_set_download_limit(self, source: str, limit_bytes_per_sec: int) -> None:
+        self._clients[source].set_global_download_limit(limit_bytes_per_sec)
+
+    def source_set_upload_limit(self, source: str, limit_bytes_per_sec: int) -> None:
+        self._clients[source].set_global_upload_limit(limit_bytes_per_sec)
+
+    def source_speed_limits_mode(self, source: str) -> bool:
+        return bool(self._clients[source].get_speed_limits_mode())
+
+    def source_toggle_speed_limits_mode(self, source: str) -> None:
+        self._clients[source].toggle_speed_limits_mode()
+
+    def source_transfer_info(self, source: str) -> dict[str, Any]:
+        return self._clients[source].get_transfer_info()
+
     def get_categories(self) -> dict[str, Any]:
         merged: dict[str, Any] = {}
         for client in self._clients.values():

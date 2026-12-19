@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from core import notify_buttons as nb
+from core.backends import source_icon
 from core.formatters import fmt_num, format_hours_total, format_size, safe_category
 from core.localize import per_recipient_language
 from core.notifier_parts.context import NotifierContext
@@ -29,6 +30,14 @@ def _format_hours_duration(seconds: Any) -> str:
     return format_hours_total(seconds)
 
 
+def _named(torrent: dict[str, Any]) -> str:
+    """Escaped torrent name, prefixed with its client icon when several clients run (merged listings carry
+    a ``source`` key; single-client torrents do not, so nothing is added there)."""
+    name = escape_html(torrent.get("name", "Unknown"))
+    icon = source_icon(torrent.get("source"))
+    return f"{icon} {name}" if icon else name
+
+
 class NotifierMessagesMixin(NotifierContext):
     @per_recipient_language
     def _send_delete_proposal(self, torrent: dict[str, Any], delete_files: bool) -> None:
@@ -36,7 +45,7 @@ class NotifierMessagesMixin(NotifierContext):
         short_hash = str(torrent.get("hash", "")).strip()[:12]
         text = self._tr.t(
             "cg_delete_ask",
-            name=escape_html(torrent.get("name", "Unknown")),
+            name=_named(torrent),
             category=escape_html(str(torrent.get("category") or "")),
             ratio=fmt_num(float(torrent.get("ratio", 0.0) or 0.0), 2),
             files=self._tr.t("cg_with_files" if delete_files else "cg_keep_files"),
@@ -52,7 +61,7 @@ class NotifierMessagesMixin(NotifierContext):
         short_hash = str(torrent.get("hash", "")).strip()[:12]
         text = self._tr.t(
             "notify_completed",
-            name=escape_html(torrent.get("name", "Unknown")),
+            name=_named(torrent),
             size=format_size(torrent.get("size", 0)),
             ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2),
             save_path=escape_html(torrent.get("save_path", "")),
@@ -84,7 +93,7 @@ class NotifierMessagesMixin(NotifierContext):
         text = self._tr.t(
             "smart_rule_alert_msg",
             reason=reason_txt,
-            name=escape_html(torrent.get("name", "Unknown")),
+            name=_named(torrent),
             size=format_size(torrent.get("size", 0)),
             ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2),
             action=self._tr.t("smart_rule_action_paused" if auto_paused else "smart_rule_action_notified"),
@@ -123,7 +132,7 @@ class NotifierMessagesMixin(NotifierContext):
         text = self._tr.t(
             "notify_seed_target",
             hours=hours_lbl,
-            name=escape_html(torrent.get("name", "Unknown")),
+            name=_named(torrent),
             size=format_size(torrent.get("size", 0)),
             uploaded=format_size(torrent.get("uploaded", 0)),
             ratio=fmt_num(float(torrent.get('ratio', 0.0)), 2),

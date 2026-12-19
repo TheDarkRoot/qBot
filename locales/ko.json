@@ -1179,5 +1179,11 @@
   "tm_autore_on": "자동 리어나운스를 켰습니다.",
   "tm_autore_off": "자동 리어나운스를 중지했습니다.",
   "btn_active_tasks": "활성 작업",
-  "active_tasks_title": "⚡ <b>활성 작업</b>"
+  "active_tasks_title": "⚡ <b>활성 작업</b>",
+  "btn_preadd_source": "소스",
+  "preadd_source_line": "📡 소스: {icon} {source}",
+  "preadd_source_set": "소스: {source}",
+  "svc_qbot_backend": "⭐ qBot가 사용 중인 토렌트 클라이언트입니다.",
+  "speed_scope_all": "전체",
+  "speed_scope_line": "🎯 범위: {scope}"
 }

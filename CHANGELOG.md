@@ -2,6 +2,25 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.34.3] — 2026-12
+
+Fourth step of Transmission support: the dual-client **interface** — picking where a torrent goes, per-client settings, and a capability-aware UI.
+
+### Added
+- **Source picker when adding.** With two clients running, the add dialog shows a Source button (🔵 qBittorrent / 🟠 Transmission) so each torrent goes to the client you choose; the default is the primary. Single-client setups show no picker.
+- **Per-source speed settings.** The speed panel gains a scope row (All / per client). Download/upload presets and turtle mode act on the selected scope, so each client can have its own global limits. "All" keeps the old combined behavior.
+- **Transmission in the services panel.** Recognized torrent-client services are marked with their icon, and the client qBot is actually driving gets a ⭐ and a note in its detail.
+- **Source labels in notifications.** Completion, seeding-target, smart-rule and adder notifications prefix the torrent name with its client icon when more than one client runs.
+
+### Changed
+- **Capability-aware buttons.** Buttons for features a client lacks are now hidden for that client's torrents: Transmission torrents no longer show .torrent export, peer list or tracker-inject, while qBittorrent torrents are unchanged. Gating is per torrent (by its source), so a mixed list shows the right buttons for each row.
+
+### Notes
+- **Single-client setups are unchanged**, buttons and panels included — all gating and per-source UI only appear when two or more clients are enabled.
+- Global search and RSS continue to run through the primary client.
+- This package also contains the v2.32.1 … v2.34.2 changes, so it upgrades cleanly from any v2.32.x–v2.34.x.
+- 590 tests (15 new for the dual-client interface); 6 UI strings added in 17 languages.
+
 ## [2.34.2] — 2026-12
 
 Third step of Transmission support: qBittorrent and Transmission running **at the same time**.

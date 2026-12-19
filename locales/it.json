@@ -1179,5 +1179,11 @@
   "tm_autore_on": "Riannuncio automatico attivo.",
   "tm_autore_off": "Riannuncio automatico fermato.",
   "btn_active_tasks": "Attività attive",
-  "active_tasks_title": "⚡ <b>Attività attive</b>"
+  "active_tasks_title": "⚡ <b>Attività attive</b>",
+  "btn_preadd_source": "Origine",
+  "preadd_source_line": "📡 Origine: {icon} {source}",
+  "preadd_source_set": "Origine: {source}",
+  "svc_qbot_backend": "⭐ Questo è il client torrent attivo di qBot.",
+  "speed_scope_all": "Tutti",
+  "speed_scope_line": "🎯 Ambito: {scope}"
 }

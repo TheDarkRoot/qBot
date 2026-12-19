@@ -1179,5 +1179,11 @@
   "tm_autore_on": "Re-announce otomatis aktif.",
   "tm_autore_off": "Re-announce otomatis dihentikan.",
   "btn_active_tasks": "Tugas Aktif",
-  "active_tasks_title": "⚡ <b>Tugas Aktif</b>"
+  "active_tasks_title": "⚡ <b>Tugas Aktif</b>",
+  "btn_preadd_source": "Sumber",
+  "preadd_source_line": "📡 Sumber: {icon} {source}",
+  "preadd_source_set": "Sumber: {source}",
+  "svc_qbot_backend": "⭐ Ini adalah klien torrent aktif qBot.",
+  "speed_scope_all": "Semua",
+  "speed_scope_line": "🎯 Cakupan: {scope}"
 }

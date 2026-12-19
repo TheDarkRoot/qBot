@@ -99,6 +99,20 @@ TRANSMISSION_CAPS = Capabilities(
 
 _CAPS_BY_NAME = {c.name: c for c in (QBITTORRENT_CAPS, TRANSMISSION_CAPS)}
 
+# One place for how each source is shown in the UI: (icon, human name).
+SOURCE_DISPLAY = {
+    "qbittorrent": ("🔵", "qBittorrent"),
+    "transmission": ("🟠", "Transmission"),
+}
+
+
+def source_icon(name: str | None) -> str:
+    return SOURCE_DISPLAY.get(str(name or ""), ("", ""))[0]
+
+
+def source_label(name: str | None) -> str:
+    return SOURCE_DISPLAY.get(str(name or ""), ("", str(name or "")))[1]
+
 # Accept a few friendly aliases for the config value.
 _ALIASES = {
     "": "qbittorrent", "qbittorrent": "qbittorrent", "qbt": "qbittorrent", "qb": "qbittorrent",

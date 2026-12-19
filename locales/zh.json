@@ -1179,5 +1179,11 @@
   "tm_autore_on": "已开启自动重新汇报。",
   "tm_autore_off": "已停止自动重新汇报。",
   "btn_active_tasks": "活动任务",
-  "active_tasks_title": "⚡ <b>活动任务</b>"
+  "active_tasks_title": "⚡ <b>活动任务</b>",
+  "btn_preadd_source": "来源",
+  "preadd_source_line": "📡 来源：{icon} {source}",
+  "preadd_source_set": "来源：{source}",
+  "svc_qbot_backend": "⭐ 这是 qBot 正在使用的 torrent 客户端。",
+  "speed_scope_all": "全部",
+  "speed_scope_line": "🎯 范围：{scope}"
 }

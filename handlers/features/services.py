@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
+from core.backends import source_icon
 from core.formatters import truncate
 from handlers.features._shared import FeatureBase
 from monitor.entware_ops import control_entware_service, list_entware_services
@@ -14,8 +15,34 @@ if TYPE_CHECKING:
     from handlers.routing import CallbackCtx
 
 
+def _service_backend(script_name: str) -> str:
+    """Which torrent client an init script is, if any ('qbittorrent' / 'transmission' / '')."""
+    low = script_name.lower()
+    if "transmission" in low:
+        return "transmission"
+    if "qbittorrent" in low or "qbit" in low:
+        return "qbittorrent"
+    return ""
+
+
 class ServicesMixin(FeatureBase):
     """Entware service manager (/opt/etc/init.d)."""
+
+    def _active_backends(self) -> set[str]:
+        """qBot's own torrent clients, so the services list can mark them."""
+        multi = self._multi()
+        if multi is not None:
+            return set(multi.sources)
+        name = getattr(self._qbt, "BACKEND_NAME", "")
+        return {name} if isinstance(name, str) and name else set()
+
+    def _service_badge(self, script_name: str) -> str:
+        """A client icon (plus ⭐ when it is one qBot drives) for a recognized torrent-client service."""
+        backend = _service_backend(script_name)
+        if not backend:
+            return ""
+        icon = source_icon(backend)
+        return f"{icon}⭐" if backend in self._active_backends() else icon
 
     def render_services_list(self, chat_id: int) -> tuple[str, dict[str, Any]]:
         services = list_entware_services()
@@ -31,8 +58,10 @@ class ServicesMixin(FeatureBase):
         row: list[dict[str, str]] = []
         for idx, svc in enumerate(services):
             ic = "🟢" if svc["status"] == "running" else ("🔴" if svc["status"] == "stopped" else "⚪")
-            lines.append(f"{ic} <code>{escape_html(svc['name'])}</code>")
-            row.append({"text": f"{ic} {truncate(svc['name'], 18)}", "callback_data": f"sv:vw:{idx}"})
+            badge = self._service_badge(svc["name"])
+            bt = f"{badge} " if badge else ""
+            lines.append(f"{ic} {bt}<code>{escape_html(svc['name'])}</code>")
+            row.append({"text": f"{ic} {bt}{truncate(svc['name'], 16)}", "callback_data": f"sv:vw:{idx}"})
             if len(row) == 2:
                 rows.append(row)
                 row = []
@@ -55,12 +84,15 @@ class ServicesMixin(FeatureBase):
         svc = svcs[idx]
         ic = "🟢" if svc["status"] == "running" else ("🔴" if svc["status"] == "stopped" else "⚪")
         st_lbl = self._tr.t("svc_running" if svc["status"] == "running" else "svc_stopped")
+        badge = self._service_badge(svc["name"])
         text = self._tr.t(
             "svc_detail_msg",
-            name=escape_html(svc["name"]),
+            name=(f"{badge} " if badge else "") + escape_html(svc["name"]),
             status=f"{ic} {st_lbl}",
             detail=escape_html(svc["detail"] or "—"),
         )
+        if _service_backend(svc["name"]) in self._active_backends():
+            text += "\n" + self._tr.t("svc_qbot_backend")
         rows = [
             [
                 {"text": f"▶️ {self._tr.t('btn_svc_start')}", "callback_data": f"sv:ac:start:{idx}"},

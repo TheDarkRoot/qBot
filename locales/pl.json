@@ -1179,5 +1179,11 @@
   "tm_autore_on": "Automatyczny reannounce włączony.",
   "tm_autore_off": "Automatyczny reannounce zatrzymany.",
   "btn_active_tasks": "Aktywne zadania",
-  "active_tasks_title": "⚡ <b>Aktywne zadania</b>"
+  "active_tasks_title": "⚡ <b>Aktywne zadania</b>",
+  "btn_preadd_source": "Źródło",
+  "preadd_source_line": "📡 Źródło: {icon} {source}",
+  "preadd_source_set": "Źródło: {source}",
+  "svc_qbot_backend": "⭐ To aktywny klient torrent qBota.",
+  "speed_scope_all": "Wszystkie",
+  "speed_scope_line": "🎯 Zakres: {scope}"
 }

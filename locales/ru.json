@@ -1179,5 +1179,11 @@
   "tm_autore_on": "Автоанонс включён.",
   "tm_autore_off": "Автоанонс остановлен.",
   "btn_active_tasks": "Активные задачи",
-  "active_tasks_title": "⚡ <b>Активные задачи</b>"
+  "active_tasks_title": "⚡ <b>Активные задачи</b>",
+  "btn_preadd_source": "Источник",
+  "preadd_source_line": "📡 Источник: {icon} {source}",
+  "preadd_source_set": "Источник: {source}",
+  "svc_qbot_backend": "⭐ Это активный торрент-клиент qBot.",
+  "speed_scope_all": "Все",
+  "speed_scope_line": "🎯 Область: {scope}"
 }

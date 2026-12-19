@@ -1179,5 +1179,11 @@
   "tm_autore_on": "إعادة الإعلان التلقائية مفعّلة.",
   "tm_autore_off": "تم إيقاف إعادة الإعلان التلقائية.",
   "btn_active_tasks": "المهام النشطة",
-  "active_tasks_title": "⚡ <b>المهام النشطة</b>"
+  "active_tasks_title": "⚡ <b>المهام النشطة</b>",
+  "btn_preadd_source": "المصدر",
+  "preadd_source_line": "📡 المصدر: {icon} {source}",
+  "preadd_source_set": "المصدر: {source}",
+  "svc_qbot_backend": "⭐ هذا هو عميل التورنت النشط في qBot.",
+  "speed_scope_all": "الكل",
+  "speed_scope_line": "🎯 النطاق: {scope}"
 }

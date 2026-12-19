@@ -1179,5 +1179,11 @@
   "tm_autore_on": "Đã bật tự động thông báo lại.",
   "tm_autore_off": "Đã dừng tự động thông báo lại.",
   "btn_active_tasks": "Tác vụ đang chạy",
-  "active_tasks_title": "⚡ <b>Tác vụ đang chạy</b>"
+  "active_tasks_title": "⚡ <b>Tác vụ đang chạy</b>",
+  "btn_preadd_source": "Nguồn",
+  "preadd_source_line": "📡 Nguồn: {icon} {source}",
+  "preadd_source_set": "Nguồn: {source}",
+  "svc_qbot_backend": "⭐ Đây là trình khách torrent đang hoạt động của qBot.",
+  "speed_scope_all": "Tất cả",
+  "speed_scope_line": "🎯 Phạm vi: {scope}"
 }
