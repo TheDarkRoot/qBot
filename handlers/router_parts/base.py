@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from api.qbittorrent import QBittorrentClient
     from core.auth import AuthManager
     from core.computer import ComputerManager
+    from core.filemanager import FileManager
     from core.i18n import Translator
     from core.multi_backend import MultiBackend
     from core.security import AuditLog, PinGuard
@@ -57,6 +58,8 @@ class RouterContext:
         _allow_groups: bool
         _computer: ComputerManager
         _terminal: TerminalManager
+        _filemanager: FileManager
+        _fm_enabled: bool
 
         def __getattr__(self, name: str) -> Any: ...
 

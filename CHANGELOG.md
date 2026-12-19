@@ -2,6 +2,26 @@
 
 All notable changes to qBot. Versions follow [semantic versioning](https://semver.org/); every release tag is signed (see [SECURITY.md](SECURITY.md)).
 
+## [2.35.0] — 2026-12
+
+Enhancement B: a **File Manager**, in Telegram and on the web, built on one shared, security-hardened core.
+
+### Added
+- **Shared filesystem core (`core/filemanager.py`).** Every path-touching action lives in one tested place: listing, download, rename, move, delete and mkdir. Each path is resolved (symlinks included) and confined to the configured roots, so a crafted name or a symlink cannot escape them; writes refuse to overwrite and refuse to touch a root; errors come back as stable codes, never tracebacks.
+- **Telegram File Manager.** System → 📁 File Manager. Browse the filesystem, open folders, download files to Telegram (up to 50 MB), and — admin-only — rename, move (mark then paste), create folders and delete (with confirmation; deleting a folder removes its contents). Buttons carry an entry's index, not its path, so deep paths never overflow Telegram's callback limit.
+- **Web File Manager (`core/webserver.py`), reachable through KeenDNS.** A zero-dependency HTTP server with a browser UI: list, navigate, download, upload, rename, move, delete and mkdir. Security is built in: it refuses to start without a password; access needs a session cookie issued only after login (HttpOnly, SameSite=Strict); every write carries a CSRF token embedded only in the authed page; failed logins are rate-limited with a lockout; and all file work goes through the same confined core. It binds to `127.0.0.1` by default so the box is not exposed on the LAN — KeenDNS proxies the public HTTPS domain to it.
+- **Config:** a `filemanager` section (`enabled`, `roots` — `["/"]` for the whole filesystem —, `allow_write`) and a `web` section (`enabled`, `host`, `port` 7268, `password`, `session_ttl_min`, `allow_write`, `max_login_attempts`). The web manager is **off by default** and starts only when `web.enabled` is true and a `web.password` is set.
+
+### Enabling the web manager (KeenDNS)
+1. In `config.json`, set `web.enabled = true` and a strong `web.password`; restart qBot.
+2. In KeenDNS, forward your domain (e.g. `qbot.thedarkroot.keenetic.pro`) to **this Keenetic device**, port **7268**. Prefer the HTTPS option KeenDNS offers — it terminates TLS at the edge, so the local server stays HTTP on 127.0.0.1.
+
+### Notes
+- Everything is admin-only (Telegram) or password-gated (web). With `allow_write=false` both front-ends become read-only (browse + download only).
+- This package also contains the v2.32.1 … v2.34.4 changes, so it upgrades cleanly from any v2.32.x–v2.34.x.
+- 632 tests (34 new: core path-safety, the web security gates, and the Telegram UI).
+- New UI strings are complete in English and Turkish; other languages fall back to English for these strings and will be translated next.
+
 ## [2.34.4] — 2026-12
 
 Fifth step of Transmission support: the **installer and setup wizard** can set up both clients.

@@ -457,6 +457,7 @@ class MenuMixin(RouterContext):
             [{"text": f"🌐 {t('btn_wan_monitor')}", "callback_data": "wn:m"}, {"text": f"🧩 {t('menu_btn_services')}", "callback_data": "sv:ls"}],
             [{"text": f"📦 {t('menu_btn_opkg')}", "callback_data": "op:ck"}, {"text": f"⬆️ {t('menu_btn_update')}", "callback_data": "up:ck"}],
             [{"text": f"📜 {t('menu_btn_logs')}", "callback_data": "lg:qbot"}, {"text": f"🧹 {t('menu_btn_cleanup')}", "callback_data": "cl:sc"}],
+            [{"text": f"📁 {t('menu_btn_files')}", "callback_data": "fm:m"}],
             [self._btn_home(), self._btn_refresh("hb:sy")],
         ]
         lines = [t("hub_system_msg"), ""]

@@ -181,7 +181,9 @@ class RouterCrawlTests(unittest.TestCase):
         (save / "orphan.!qB").write_text("x")
         cfg = self.d / "config.json"
         cfg.write_text(json.dumps({"telegram": {"bot_token": "1:a", "admin_ids": [ADMIN], "user_ids": [8]},
-                                   "qbittorrent": {"url": "http://127.0.0.1:8080", "password": "pw"}}))
+                                   "qbittorrent": {"url": "http://127.0.0.1:8080", "password": "pw"},
+                                   # Confine the File Manager to the test dir so crawling it never touches real files.
+                                   "filemanager": {"roots": [str(self.d)]}}))
         self.state = StateStore(self.d / "state.json")
         self.tg = FakeTG()
         self.qbt = FakeQbt(str(save))
@@ -350,6 +352,7 @@ class FullServicesCrawlTests(RouterCrawlTests):
         on = {
             "telegram": {"bot_token": "1:a", "admin_ids": [ADMIN], "user_ids": [8], "operator_ids": [9]},
             "qbittorrent": {"url": "http://127.0.0.1:8080", "password": "pw", "default_save_path": save},
+            "filemanager": {"roots": [str(self.d)]},   # keep the crawled File Manager inside the test dir
             "disk_guard": {"enabled": True, "path": save},
             "disk_forecast": {"enabled": True},
             "traffic": {"enabled": True},

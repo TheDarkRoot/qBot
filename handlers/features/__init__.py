@@ -9,6 +9,7 @@ from handlers.features.backup import BackupMixin
 from handlers.features.categories import CategoriesMixin
 from handlers.features.category_rules import CategoryRulesMixin
 from handlers.features.digest import DigestMixin
+from handlers.features.filemanager import FileManagerMixin
 from handlers.features.health_monitor import HealthMonitorMixin
 from handlers.features.heartbeat import HeartbeatMixin
 from handlers.features.indexer import IndexerMixin
@@ -69,6 +70,7 @@ FEATURE_MIXINS = (
     MediaServerMixin,
     QbtProfileMixin,
     SendFilesMixin,
+    FileManagerMixin,
 )
 
 # kind -> (minimum number of parts, takes text input)
@@ -105,6 +107,7 @@ FEATURE_ROUTES = {
     "md": (2, True),
     "qp": (2, False),
     "sf": (3, False),
+    "fm": (2, True),
 }
 
 # Feature panels that operators may use as well (torrent control); every other feature is admin-only.

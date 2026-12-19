@@ -42,7 +42,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.34.4"
+APP_VERSION = "2.35.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -166,6 +166,7 @@ class Services:
     notifier: CompletionNotifier
     router: BotRouter
     heartbeat: Heartbeat | None = None
+    webserver: Any = None   # WebFileServer | None (optional web File Manager, v2.35)
     liveness: Liveness = field(default_factory=Liveness)
     qbt_problem: str = ""   # "" | "wrong_password" | "banned" | "down" — started without qBittorrent
     qbt_error: str = ""
@@ -413,9 +414,24 @@ def build_services(
     notifier.start()
     heartbeat.start()
     threading.Thread(target=router.run_power_schedules, args=(stop_event,), name="qbot-power", daemon=True).start()
+    webserver = _start_webserver(cfg, router, logger)
     return Services(cfg, config_path, logger, stop_event, state, tr, qbt, qbt_ver, tg,
-                    scheduler, watcher, automation, notifier, router, heartbeat, liveness,
+                    scheduler, watcher, automation, notifier, router, heartbeat, webserver, liveness,
                     qbt_problem=qbt_problem, qbt_error=qbt_error)
+
+
+def _start_webserver(cfg: dict[str, Any], router: BotRouter, logger: logging.Logger) -> Any:
+    """Start the optional web File Manager when web.enabled and a password are set; else return None."""
+    web_cfg = cfg.get("web") or {}
+    if not (isinstance(web_cfg, dict) and web_cfg.get("enabled")):
+        return None
+    fm_cfg = cfg.get("filemanager") or {}
+    if not fm_cfg.get("enabled", True):
+        logger.warning("web.enabled is on but filemanager.enabled is off; the web manager will not start.")
+        return None
+    from core.webserver import WebFileServer
+    server = WebFileServer(web_cfg, router._filemanager, logger)
+    return server if server.start() else None
 
 
 def announce_startup(svc: Services) -> None:
@@ -648,7 +664,7 @@ def shutdown(svc: Services, budget: float = SHUTDOWN_BUDGET_SEC) -> None:
         return max(0.0, min(cap, deadline - time.monotonic()))
 
     svc.router.shutdown(timeout=left(5.0))
-    for service in (svc.notifier, svc.automation, svc.watcher, svc.scheduler, svc.heartbeat):
+    for service in (svc.notifier, svc.automation, svc.watcher, svc.scheduler, svc.heartbeat, svc.webserver):
         if service is not None:
             service.join(timeout=left(5.0))
     svc.state.flush()

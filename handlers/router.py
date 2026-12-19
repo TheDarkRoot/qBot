@@ -14,6 +14,7 @@ from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core.auth import AuthManager, Role
 from core.automation import AutomationService
 from core.computer import ComputerManager
+from core.filemanager import FileManager
 from core.formatters import set_translator
 from core.i18n import Translator
 from core.notifier import CompletionNotifier
@@ -28,6 +29,7 @@ from handlers.features import (
     CategoriesMixin,
     CategoryRulesMixin,
     DigestMixin,
+    FileManagerMixin,
     HealthMonitorMixin,
     HeartbeatMixin,
     IndexerMixin,
@@ -145,6 +147,7 @@ class BotRouter(
     MediaServerMixin,
     QbtProfileMixin,
     SendFilesMixin,
+    FileManagerMixin,
 ):
     """Routes Telegram messages and inline callback queries to qBittorrent & Entware actions."""
 
@@ -228,6 +231,13 @@ class BotRouter(
         self._allow_groups = bool(tg_cfg.get("allow_groups", False))
         self._computer = ComputerManager(self._cfg.get("computer"), _BASE_DIR)
         self._terminal = TerminalManager(self._cfg.get("terminal"))
+        _fm_cfg_raw = self._cfg.get("filemanager")
+        _fm_cfg: dict[str, Any] = _fm_cfg_raw if isinstance(_fm_cfg_raw, dict) else {}
+        self._fm_enabled = bool(_fm_cfg.get("enabled", True))
+        self._filemanager = FileManager(
+            roots=[str(r) for r in (_fm_cfg.get("roots") or ["/"])],
+            allow_write=bool(_fm_cfg.get("allow_write", True)),
+        )
 
         self._lock = threading.RLock()
         self._shutdown_event = threading.Event()

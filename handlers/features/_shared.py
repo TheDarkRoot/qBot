@@ -103,6 +103,8 @@ class FeatureBase(RouterContext):
         self._cats_cache: dict[int, list[str]] = {}
         self._pending_backups: dict[str, dict[str, Any]] = {}
         self._cg_cats_cache: dict[int, list[str]] = {}
+        # File Manager (v2.35): per-chat browser state {dir, entries, page, move_src}.
+        self._fm_state: dict[int, dict[str, Any]] = {}
 
     def _cfg_section(self, name: str) -> dict[str, Any]:
         """Defaults merged with the live values of one config section (a copy)."""

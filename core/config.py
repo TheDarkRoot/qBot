@@ -89,6 +89,27 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "timeout": 15,
         "default_save_path": "",
     },
+    "filemanager": {
+        # The File Manager (v2.35): browse, download and manage files from Telegram and the web UI.
+        # roots lists the directories it may touch; ["/"] means the whole filesystem. allow_write gates
+        # rename/move/delete/mkdir (reading and download always work when enabled).
+        "enabled": True,
+        "roots": ["/"],
+        "allow_write": True,
+    },
+    "web": {
+        # Optional web file manager (v2.35), reachable from outside through KeenDNS. It binds locally and
+        # KeenDNS proxies the public HTTPS domain to it, so it must never run without a password. host
+        # stays 127.0.0.1 so it is not exposed on the LAN directly; KeenDNS on the same device reaches it.
+        "enabled": False,
+        "host": "127.0.0.1",
+        "port": 7268,
+        "password": "",
+        "session_ttl_min": 60,
+        "allow_write": True,
+        "max_login_attempts": 8,
+        "public_url": "",
+    },
     "servers": {
         "active": "default",
         "profiles": [],
