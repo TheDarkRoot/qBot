@@ -1,0 +1,32 @@
+{
+  "added_magnet": {
+    "one": "✅ Added <b>{count}</b> torrent link to qBittorrent."
+  },
+  "dg_resume_done": {
+    "one": "▶️ {count} torrent resumed."
+  },
+  "rc_recovered_msg": {
+    "one": "🩺✅ <b>{count} errored torrent recovered automatically</b>\n{names}"
+  },
+  "wl_alert": {
+    "one": "👁 <b>Watchlist: {count} new result for “{q}”</b>"
+  },
+  "wl_checked": {
+    "one": "🔍 Check finished: <b>{count}</b> new result."
+  },
+  "qp_applied": {
+    "one": "✅ {count} qBittorrent setting changed. You can undo it below."
+  },
+  "rq_too_many": {
+    "one": "⏳ You already have {count} request waiting. Please wait until the admins have answered it."
+  },
+  "dg_cleanup_done": {
+    "one": "🧹 <b>{count}</b> torrent was deleted with its files; about <b>{size}</b> was freed."
+  },
+  "ix_test_ok": {
+    "one": "✅ The test search found <b>{count}</b> result."
+  },
+  "batch_paused_done": {
+    "one": "Paused {count} completed torrent."
+  }
+}
