@@ -5,11 +5,14 @@ from __future__ import annotations
 import http.client
 import logging
 import os
+import socket
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 from urllib.parse import quote
 
+from core import webserver
 from core.filemanager import FileManager
 from core.webserver import WebFileServer
 
@@ -142,6 +145,33 @@ class WriteApiTests(WebBase):
         status, _h, _b = self.req("POST", url, b"uploaded-bytes", {"X-Filename": quote("new.bin")}, cookie=cookie)
         self.assertEqual(status, 200)
         self.assertEqual((Path(self.root) / "new.bin").read_bytes(), b"uploaded-bytes")
+        self.assertEqual(self.req("POST", url, b"x", {"X-Filename": "new.bin"}, cookie=cookie)[0], 400)   # never overwritten
+        self.assertEqual((Path(self.root) / "new.bin").read_bytes(), b"uploaded-bytes")
+
+    def test_a_broken_upload_leaves_no_file(self) -> None:
+        cookie = self.login()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(f"POST /api/upload?path={quote(self.root)}&csrf={quote(self.csrf(cookie))} HTTP/1.1\r\nHost: x\r\nCookie: {cookie}\r\n"
+                      "X-Filename: half.bin\r\nContent-Length: 900000\r\n\r\nonly this".encode())
+            s.shutdown(socket.SHUT_WR)
+            self.assertIn(b" 500 ", s.recv(200))
+        self.assertFalse((Path(self.root) / "half.bin").exists())
+
+
+class HostileRequestTests(WebBase):
+    def test_a_huge_sign_in_is_not_read_into_memory(self) -> None:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:   # announced, never sent
+            s.sendall(b"POST /login HTTP/1.1\r\nHost: x\r\nContent-Length: 1500000000\r\n\r\n")
+            self.assertIn(b" 401 ", s.recv(200))
+
+    def test_odd_link_tokens(self) -> None:
+        for token in (quote("ş.ş"), "a.b", ".", "x" * 300):
+            self.assertEqual(self.req("GET", "/d/" + token)[0], 403, token)
+
+    def test_silent_connections_end(self) -> None:
+        with mock.patch.object(webserver._Handler, "timeout", 0.3), socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(b"GET / HT")
+            self.assertEqual(s.recv(100), b"")
 
 
 class ReadOnlyTests(WebBase):

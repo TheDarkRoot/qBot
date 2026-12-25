@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from core.formatters import fmt_hours
-from handlers.features._shared import FeatureBase, _fmt_elapsed
+from handlers.features._shared import FeatureBase, _fmt_elapsed, auto_hour
 from monitor.entware_ops import get_smart_test_snapshot, standby_disk, start_smart_short_test
 from telegram.client import escape_html
 
@@ -63,14 +63,16 @@ class SmartMixin(FeatureBase):
         info = collect_block_devices_info([device], skip_standby=True)
         return bool(info[0].get(action)) if info else True
 
-    def _run_smart_short_test_bg(self, chat_id: int, device: str, kind: str = "short") -> None:
-        """Start a self-test, follow it to its end and send the result."""
+    def _run_smart_short_test_bg(self, chat_id: int, device: str, kind: str = "short", announce: bool = True) -> None:
+        """Start a self-test, follow it to its end and send the result (chat 0: only keep it, v2.46)."""
         if not self._smart_action_allowed(device, "conveyance_test" if kind == "conveyance" else "self_test"):
-            self._send_msg(chat_id, self._tr.t("smart_action_unsupported", device=escape_html(device)))
+            if chat_id:
+                self._send_msg(chat_id, self._tr.t("smart_action_unsupported", device=escape_html(device)))
             return
         with self._lock:
             if device in self._smart_running and (time.monotonic() - self._smart_running[device]) < 900:
-                self._send_msg(chat_id, self._tr.t("smart_test_busy", device=escape_html(device)))
+                if chat_id:
+                    self._send_msg(chat_id, self._tr.t("smart_test_busy", device=escape_html(device)))
                 return
             self._smart_running[device] = time.monotonic()
         try:
@@ -78,7 +80,11 @@ class SmartMixin(FeatureBase):
             if not start_info.get("ok"):
                 self._smart_test_failed(chat_id, device, start_info)
                 return
-            self._smart_test_announce(chat_id, device, kind, start_info)
+            with self._lock:
+                self._smart_live[device] = {"kind": kind, "start": float(start_info["started_ts"]),
+                                            "minutes": int(start_info.get("est_minutes", 2)), "left": 100, "error": ""}
+            if chat_id and announce:
+                self._smart_test_announce(chat_id, device, kind, start_info)
             snap = self._smart_test_wait(device, start_info)
             if snap is None:   # qBot is stopping
                 return
@@ -89,8 +95,15 @@ class SmartMixin(FeatureBase):
         finally:
             with self._lock:
                 self._smart_running.pop(device, None)
+                live = self._smart_live.get(device)
+                if live is not None and not live["error"]:
+                    self._smart_live.pop(device, None)
 
     def _smart_test_failed(self, chat_id: int, device: str, info: dict[str, Any]) -> None:
+        with self._lock:
+            self._smart_live[device] = {**self._smart_live.get(device, {}), "error": str(info.get("error") or "failed")[:160]}
+        if not chat_id:
+            return
         self._send_msg(chat_id, self._tr.t("smart_test_start_fail", device=escape_html(device),
                                            error=escape_html(str(info.get("error", "")))))
 
@@ -117,6 +130,9 @@ class SmartMixin(FeatureBase):
         snap = get_smart_test_snapshot(device, use_sat=used_sat)
         while (time.monotonic() < deadline and not self._shutdown_event.is_set()
                and snap.get("ok") and snap.get("in_progress")):
+            with self._lock:
+                if device in self._smart_live and snap.get("remaining_pct") is not None:
+                    self._smart_live[device]["left"] = int(snap["remaining_pct"])
             if self._shutdown_event.wait(20):
                 return None
             snap = get_smart_test_snapshot(device, use_sat=used_sat)
@@ -151,7 +167,8 @@ class SmartMixin(FeatureBase):
             "ts": finished_ts, "when": finished_str, "device": device, "model": str(snap.get("model") or ""),
             "test_type": test_type, "health": str(snap.get("health") or ""), "report": report,
         })
-        self._send_msg(chat_id, report)
+        if chat_id:
+            self._send_msg(chat_id, report)
 
     def _run_disk_standby_bg(self, cb_id: str, chat_id: int, device: str) -> None:
         if not self._smart_action_allowed(device, "spindown"):
@@ -205,7 +222,7 @@ class SmartMixin(FeatureBase):
         on = bool(sec.get("auto_enabled"))
         freq = str(sec.get("auto_frequency") or "weekly")
         kind = str(sec.get("auto_kind") or "short")
-        hour = int(sec.get("auto_hour", 4) or 4)
+        hour = auto_hour(sec)
         dev = str(sec.get("auto_device") or "") or t("smart_auto_first_disk")
         freq_lbl = {"daily": t("smart_auto_daily"), "weekly": t("smart_auto_weekly"), "monthly": t("smart_auto_monthly")}.get(freq, freq)
         text = t("smart_auto_msg", status=t("on_label" if on else "off_label"), freq=freq_lbl,
@@ -244,7 +261,7 @@ class SmartMixin(FeatureBase):
         sec = self._cfg_section("smart")
         if not sec.get("auto_enabled"):
             return
-        if now.hour != int(sec.get("auto_hour", 4) or 4):
+        if now.hour != auto_hour(sec):
             return
         today = now.strftime("%Y-%m-%d")
         if str(sec.get("auto_last_run") or "") == today:

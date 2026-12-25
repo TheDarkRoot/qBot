@@ -341,8 +341,9 @@ class SecurityUIMixin(RouterContext):
 
     def _send_audit_file(self, chat_id: int, cb_id: str) -> None:
         """Send the full audit log as a dated .log file (v2.36)."""
-        lines = self._audit.tail(100000)   # the file is rotated at 256 KB, so this is the whole log
-        content = ("\n".join(lines) + "\n").encode("utf-8") if lines else b"(empty)\n"
+        text = self._audit.everything()   # tail() only reads the end of the file
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        content = text.encode("utf-8") or b"(empty)\n"
         fname = f"qBot_audit_{datetime.now().strftime('%Y-%m-%d_%H-%M')}.log"
         try:
             self._tg.send_document(chat_id=chat_id, filename=fname, content=content,

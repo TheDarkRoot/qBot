@@ -19,6 +19,7 @@ from core.automation_parts.health import HealthAlertsMixin
 from core.automation_parts.helpers import _fmt_elapsed, fetch_public_trackers, read_live_memory_stats
 from core.automation_parts.tasks import AutoTasksMixin
 from core.automation_parts.watchlist import WatchlistMixin
+from core.device_history import DeviceHistory
 from core.disk_forecast import DiskForecaster
 from core.formatters import format_size
 from core.i18n import Translator
@@ -153,6 +154,7 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
                                     reset_day=(traffic_cfg or {}).get("cap_reset_day", 1))
         self._cap_action = str((traffic_cfg or {}).get("cap_action") or "none")
         self.speed_history = SpeedHistory(state)
+        self.device_history = DeviceHistory(state)
         self._update_channel = "stable"
         self._init_watchlist(watchlist_cfg, search_cfg)
         self._last_speed_sample = float("-inf")
@@ -168,6 +170,7 @@ class AutomationService(DiskMixin, AutoBackupMixin, HealthAlertsMixin, DigestMix
         self._last_wan_check = float("-inf")
         self._smart_task_running = False
         self._thread = threading.Thread(target=self._run, name="qbot-auto", daemon=True)
+        self.add_periodic(self.device_history.sample, 60)
 
     @staticmethod
     def _normalize_hhmm(val: str, fallback: str = "21:00") -> str:

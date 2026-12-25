@@ -75,8 +75,7 @@ class SystemMixin(RouterContext):
                 body = f"<pre>{escape_html(shown)}</pre>"
             text = self._tr.t("logs_header_qbt", count=len(recent)) + "\n\n" + body
         else:
-            cands = ([self._log_file] if self._log_file is not None else []) + [Path("/tmp/qbot.log"), Path("logs/qbot.log")]
-            lp, tail = read_bot_log_tail(cands, max_lines=30, secrets=self._secrets)
+            lp, tail = self._bot_log(30)
             shown = ("…\n" + tail[-3390:]) if len(tail) > 3400 else tail
             body = self._tr.t("logs_empty") if not tail else f"<pre>{escape_html(shown)}</pre>"
             text = self._tr.t("logs_header_qbot", path=escape_html(lp or "—")) + "\n\n" + body
@@ -90,8 +89,8 @@ class SystemMixin(RouterContext):
         ]}
         return text, markup
 
-    def _send_log_file(self, chat_id: int, src: str) -> None:
-        """Send the full log as a file named by app and time, e.g. qBot_2026-12-19_01-55.log (enh K)."""
+    def _log_file_content(self, src: str) -> tuple[str, str]:
+        """(file name, text) of the full log, named by app and time, e.g. qBot_2026-12-19_01-55.log (enh K)."""
         stamp = time.strftime("%Y-%m-%d_%H-%M", time.localtime())
         if src == "qbt":
             lines = []
@@ -100,14 +99,18 @@ class SystemMixin(RouterContext):
                 if isinstance(ts, (int, float)) and ts > 10_000_000_000:
                     ts = int(ts // 1000)
                 lines.append(f"[{_format_timestamp(ts)}] {str(it.get('message', '')).strip()}")
-            content = ("\n".join(lines) or "(empty)").encode("utf-8", "replace")
-            name = f"qBittorrent_{stamp}.log"
-        else:
-            cands = ([self._log_file] if self._log_file is not None else []) + [Path("/tmp/qbot.log"), Path("logs/qbot.log")]
-            _lp, text = read_bot_log_tail(cands, max_lines=5000, secrets=self._secrets)
-            content = (text or "(empty)").encode("utf-8", "replace")
-            name = f"qBot_{stamp}.log"
-        self._tg.send_document(chat_id, name, content, caption=f"📜 {escape_html(name)}")
+            return f"qBittorrent_{stamp}.log", "\n".join(lines) or "(empty)"
+        _path, text = self._bot_log(5000)
+        return f"qBot_{stamp}.log", text or "(empty)"
+
+    def _bot_log(self, max_lines: int) -> tuple[str | None, str]:
+        """(path, last lines) of qBot's own log, with passwords masked."""
+        cands = ([self._log_file] if self._log_file is not None else []) + [Path("/tmp/qbot.log"), Path("logs/qbot.log")]
+        return read_bot_log_tail(cands, max_lines=max_lines, secrets=self._secrets)
+
+    def _send_log_file(self, chat_id: int, src: str) -> None:
+        name, text = self._log_file_content(src)
+        self._tg.send_document(chat_id, name, text.encode("utf-8", "replace"), caption=f"📜 {escape_html(name)}")
 
     def _resolve_cleanup_root(self) -> str:
         if self._default_save_path and Path(self._default_save_path).exists():
@@ -557,24 +560,25 @@ class SystemMixin(RouterContext):
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, toast)
     def _restart_qbt_bg(self, chat_id: int) -> None:
-        cmd = self._watchdog_restart_cmd
+        self._send_msg(chat_id, self._restart_qbt()[1])
+
+    def _restart_qbt(self) -> tuple[bool, str]:
+        """Run the watchdog's restart command and log in again: (worked?, text for the admin)."""
+        t, cmd = self._tr.t, self._watchdog_restart_cmd
         if not cmd:
-            self._send_msg(chat_id, self._tr.t("watchdog_no_cmd"))
-            return
+            return False, t("watchdog_no_cmd")
         try:
             argv = safe_command_argv(cmd)
         except ValueError as exc:
             self._audit.record("-", "watchdog_exec", "blocked", cmd)
-            self._send_msg(chat_id, self._tr.t("wd_cmd_blocked", error=escape_html(f"{cmd} → {exc}"[:200])))
-            return
+            return False, t("wd_cmd_blocked", error=escape_html(f"{cmd} → {exc}"[:200]))
         try:
             proc = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
             if proc.returncode != 0:
                 err_out = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-                self._send_msg(chat_id, self._tr.t("watchdog_restart_fail", error=escape_html(err_out[:200])))
-                return
+                return False, t("watchdog_restart_fail", error=escape_html(err_out[:200]))
             time.sleep(3.5)
             self._qbt.login()
-            self._send_msg(chat_id, self._tr.t("watchdog_restart_ok", version=escape_html(self._qbt.get_app_version())))
+            return True, t("watchdog_restart_ok", version=escape_html(self._qbt.get_app_version()))
         except (OSError, ValueError, subprocess.TimeoutExpired, QBittorrentError) as exc:
-            self._send_msg(chat_id, self._tr.t("watchdog_restart_fail", error=escape_html(str(exc)[:200])))
+            return False, t("watchdog_restart_fail", error=escape_html(str(exc)[:200]))

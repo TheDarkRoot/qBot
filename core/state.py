@@ -35,6 +35,7 @@ class StateStore:
         self._data: dict[str, Any] = {}
         self._flush_delay = max(0.0, float(FLUSH_DELAY_SEC if flush_delay is None else flush_delay))
         self._dirty = False
+        self._frozen = False
         self._timer: threading.Timer | None = None
         self._last_backup = 0.0
         self.restored_from_backup = False
@@ -105,6 +106,11 @@ class StateStore:
         self._timer = timer
         timer.start()
 
+    def freeze(self) -> None:
+        """Write nothing more: a backup was restored into the file and counts from the next start."""
+        with self._write_lock, self._lock:
+            self._frozen = True
+
     def flush(self) -> None:
         """Write pending changes now (also called at exit and by main.shutdown)."""
         with self._write_lock:
@@ -112,7 +118,7 @@ class StateStore:
                 if self._timer is not None:
                     self._timer.cancel()
                     self._timer = None
-                if not self._dirty:
+                if not self._dirty or self._frozen:
                     return
                 payload = json.dumps(self._data, ensure_ascii=False, separators=(",", ":")) + "\n"
                 self._dirty = False

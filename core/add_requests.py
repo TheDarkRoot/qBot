@@ -38,6 +38,10 @@ def pending_for(state: Any, user_id: int, now: float | None = None) -> int:
     return sum(1 for v in _load(state, now).values() if int(v.get("uid") or 0) == int(user_id))
 
 
+def pending_count(state: Any) -> int:
+    return len(_load(state))
+
+
 def pending(state: Any, user_id: int | None = None, now: float | None = None) -> list[tuple[str, dict[str, Any]]]:
     """Waiting requests, oldest first; only this person's when user_id is given."""
     items = [(rid, dict(v)) for rid, v in _load(state, now).items()

@@ -539,6 +539,7 @@ class QBittorrentClient:
         paused: bool = False,
         sequential: bool = False,
         first_last_piece_prio: bool = False,
+        metadata_only: bool = False,
     ) -> bool:
         fields = self._build_add_fields(
             save_path=save_path,
@@ -548,6 +549,8 @@ class QBittorrentClient:
             first_last_piece_prio=first_last_piece_prio,
         )
         fields["urls"] = urls
+        if metadata_only:   # qBittorrent 4.5 and newer stop by themselves once the file list is there
+            fields["stopCondition"] = "MetadataReceived"
         raw = self._request("POST", "/api/v2/torrents/add", data=fields)
         return add_succeeded(raw)
 

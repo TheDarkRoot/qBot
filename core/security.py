@@ -213,6 +213,16 @@ class PinGuard:
                 return True
             return self._unlocked_until.get(int(user_id), 0.0) > time.monotonic()
 
+    def grant(self, user_id: int) -> None:
+        """Open the short window without PIN for someone who proved themselves another way (fingerprint)."""
+        with self._lock:
+            self._unlocked_until[int(user_id)] = time.monotonic() + self._grace
+
+    def seal(self, secret: str) -> str:
+        """A digest of `secret` that is worth nothing any more once the PIN changes."""
+        with self._lock:
+            return hashlib.sha256(f"{self._hash}|{secret}".encode()).hexdigest()
+
     def locked_remaining_min(self, user_id: int) -> int:
         with self._lock:
             left = self._records.get(int(user_id), {}).get("until", 0.0) - time.time()
@@ -328,6 +338,14 @@ class AuditLog:
             except OSError as exc:
                 self._logger.warning("Audit log write failed: %s", exc)
         self._logger.info("AUDIT %s", line)
+
+    def everything(self) -> str:
+        """The whole current log (rotated at 256 KB) as text."""
+        with self._lock:
+            try:
+                return self._path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return ""
 
     def tail(self, count: int = 15) -> list[str]:
         with self._lock:

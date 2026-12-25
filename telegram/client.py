@@ -20,7 +20,7 @@ MESSAGE_LIMIT = 4096
 CAPTION_LIMIT = 1024
 # Calls that are safe to repeat (same result): retried once after a network error / 5xx.
 _IDEMPOTENT = frozenset({
-    "editMessageText", "editMessageReplyMarkup", "deleteMessage", "setMyCommands", "getFile", "getMe",
+    "editMessageText", "editMessageReplyMarkup", "deleteMessage", "setMyCommands", "setChatMenuButton", "getFile", "getMe",
 })
 _MAX_RETRY_AFTER = 30
 _TAG_OR_ENTITY = re.compile(r"<[^<>]*>|&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);")
@@ -58,6 +58,15 @@ def escape_html(text: Any) -> str:
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
+
+
+def _private_only(chat_id: int, markup: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Telegram refuses a whole message with a Mini App button outside private chats, so groups get it without."""
+    if not markup or not str(chat_id).startswith("-") or not isinstance(markup.get("inline_keyboard"), list):
+        return markup
+    rows = [[b for b in row if "web_app" not in b] for row in markup["inline_keyboard"]]
+    rows = [row for row in rows if row]
+    return {**markup, "inline_keyboard": rows} if rows else None
 
 
 def _u16len(text: str) -> int:
@@ -414,6 +423,10 @@ class TelegramClient:
             payload["language_code"] = language_code
         return bool(self._call("setMyCommands", payload))
 
+    def set_chat_menu_button(self, chat_id: int, button: dict[str, Any]) -> bool:
+        """The button next to the message box in one private chat."""
+        return bool(self._call("setChatMenuButton", {"chat_id": int(chat_id), "menu_button": button}))
+
     def get_updates(
         self,
         offset: int | None = None,
@@ -451,7 +464,7 @@ class TelegramClient:
             "chat_id": chat_id,
             "text": truncate_html(text) if parse_mode == "HTML" else text[:MESSAGE_LIMIT],
             "parse_mode": parse_mode,
-            "reply_markup": reply_markup,
+            "reply_markup": _private_only(chat_id, reply_markup),
             "disable_web_page_preview": disable_web_page_preview,
             "reply_to_message_id": reply_to_message_id,
         }
@@ -601,6 +614,9 @@ class TelegramClient:
 
     def get_file(self, file_id: str) -> dict[str, Any]:
         return self._call("getFile", payload={"file_id": file_id})
+
+    def get_user_profile_photos(self, user_id: int, limit: int = 1) -> dict[str, Any]:
+        return self._call("getUserProfilePhotos", payload={"user_id": user_id, "limit": limit})
 
     def download_file(
         self, file_path: str, max_size_bytes: int = 2_097_152

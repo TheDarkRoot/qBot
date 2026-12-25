@@ -1,5 +1,5 @@
 <p align="center"><a href="https://github.com/TheDarkRoot"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.45.0</b></h2>
+<h2 align="center"><b>qBot v2.46.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -22,8 +22,9 @@
 # Description
 
 - Lightweight, zero-dependency Telegram control bot for **qBittorrent** (WebUI API v2) and **Entware**, built for 24/7 operation on memory-constrained devices such as **Keenetic (Entware)**, **OpenWrt** and **Raspberry Pi**, as well as standard **Linux / Windows** hosts.
-- Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **17 languages** (**1,323 synchronized keys per language**, with real plural forms where the language has them).
+- Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **17 languages** (**1,327 chat texts and 1,602 Mini App texts per language**, with real plural forms where the language has them).
 - Beyond torrents it can **wake, shut down, sleep and restart your Windows PCs** (also on a schedule), open a **PIN-protected shell on the router**, **browse and manage files** from Telegram or a password-protected web page (through KeenDNS), guard and forecast your disk, read the **S.M.A.R.T.** health of your disks, watch your internet connection, run **speed tests** on demand or on a schedule, **send you finished files**, **watch for new releases** of your saved searches, search your own **Prowlarr / Jackett**, tell **Jellyfin / Emby / Plex** to rescan, copy important alerts to **ntfy / Gotify** and send you **weekly encrypted backups**. It also reports to an external **heartbeat monitor**, survives power cuts and crashes, and updates itself safely from GitHub, with automatic rollback.
+- **New in v2.46: the [Mini App](#mini-app).** Everything the bot can do, as an app inside Telegram: a live home page, torrents, files with a photo gallery, disk health, terminal and all settings. It is served by your own device and is off until you turn it on.
 - Developer of this software: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Official social media accounts: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
 
@@ -36,6 +37,23 @@
   `🇹🇷 Türkçe` &bull; `🇬🇧 English` &bull; `🇩🇪 Deutsch` &bull; `🇫🇷 Français` &bull; `🇮🇹 Italiano` &bull; `🇪🇸 Español` &bull; `🇵🇹 Português` &bull; `🇮🇩 Bahasa Indonesia` &bull; `🇷🇺 Русский` &bull; `🇺🇦 Українська` &bull; `🇮🇷 فارسی` &bull; `🇸🇦 العربية` &bull; `🇨🇳 简体中文` &bull; `🇯🇵 日本語` &bull; `🇰🇷 한국어` &bull; `🇵🇱 Polski` &bull; `🇻🇳 Tiếng Việt`
 - [x] **Three roles:** admins (everything), **operators** (full torrent control, no settings or system access) and read-only users. Users add torrents directly or **ask the admins for approval**, can be limited to a **daily number of torrents or gigabytes** (for everyone or **per person**), can be given **their own category and folder** and can be limited to **seeing only their own torrents**. Whoever adds a torrent through the bot is told when it finishes (switchable in `/me`), and new users get the bot in their **Telegram app language**.
 - [x] **Your time zone** for every schedule and time the bot shows, even when the router's clock runs on UTC.
+
+<a id="mini-app"></a>
+### 📱 Mini App (off until you turn it on)
+
+| Feature | What it does |
+|---|---|
+| **Home page** | Live speeds with a chart (live or 24 hours), torrents, disks, memory and temperature, PCs and terminal. An **alerts card** appears only when something needs you: a faulty torrent, a filling disk, a waiting request, an update. Everyone orders and hides their own cards. |
+| **Torrents** | List with filters, search and batch actions; files, trackers, peers and limits of each torrent; adding with file selection; search engines, RSS and categories. |
+| **Files** | Copy, move, rename, upload, trash and share links. A **photo gallery** with thumbnails, a **full-screen viewer** (swipe, pinch, double tap), HEIC photos, video and music, and **folder sizes** that show what fills the disk, sorted the way you choose. |
+| **System** | S.M.A.R.T. and self-tests, speed test, traffic, services, packages, logs and updates, and a **24-hour chart** of memory and temperature. |
+| **Computer & terminal** | Wake, sleep, restart and shut down your PCs, also on a schedule, and the PIN-protected shell with ready commands. |
+| **Fingerprint** | Confirm critical actions with your fingerprint or face instead of the PIN. The PIN stays as a backup, and changing it switches every fingerprint off. |
+| **From a notification to the page** | An **Open in the app** button under notifications opens the torrent or page they are about. |
+| **Find anything** | One search box for pages, settings and torrents. Full screen and a home screen shortcut are optional (Telegram 8.0+). |
+| **Same rules** | The roles, PIN, limits and audit log of the chat apply. Operators and read-only users see only what they may use. All 17 languages, light and dark. |
+
+How to turn it on: [Optional Features](#optional-features) → **Mini App**.
 
 ### 📥 Torrents
 
@@ -89,7 +107,7 @@
 | **PIN & audit log** | A 6–12 digit PIN guards critical actions. Five wrong entries lock the user out for 15 minutes, doubling each time (kept across restarts), and the other admins are told. After the PIN, the action's result (or its error) takes the prompt's place, so the prompt never stays on the screen. The audit log (`/audit`) records every critical action. Private chats only by default. |
 | **Survives power cuts, crashes and hangs** | On Entware a supervisor restarts qBot after a crash, and qBot restarts itself if it ever stops responding; the next start tells you why in **one message** (with the last log lines) or that the router rebooted (told by the kernel's boot id, so a wrong clock cannot fool it). `config.json` and `state.json` are written atomically and keep a `.bak` copy that is used automatically if a power cut damages them. If qBittorrent rejects the password or is down, qBot still starts so you can fix it from Telegram. Buttons pressed and commands sent while it was offline are not replayed. After a reboot, torrents that were already reported are **never reported again**, even while qBittorrent is still loading them; when the router's clock is not set yet, schedules and daily tasks wait for it. An update interrupted by a power cut is undone at the next start, and stopping takes seconds (the Telegram wait is cut short). |
 | **Responsive** | Chats are handled in parallel (in order within each chat), so a slow action never blocks the others. Buttons answer at once, and the notifier reads qBittorrent's incremental `sync/maindata`. |
-| **Quality gate** | 671 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses more than 4,000 buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
+| **Quality gate** | 887 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses more than 4,000 buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
 
 # Commands
 
@@ -209,6 +227,22 @@ The service log is written to `/tmp/qbot.log` (kept under 512 KB). `S99qbot` sup
 - What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 # Optional Features
+
+<details>
+<summary><b>📱 Mini App — qBot as an app inside Telegram</b></summary>
+
+Telegram opens Mini Apps only over **HTTPS**, so your device needs an address that starts with `https://`. On Keenetic, KeenDNS gives you one for free.
+
+1. **Address:** in KeenDNS, forward a name (e.g. `qbot.yourname.keenetic.pro`) to **this Keenetic device**, protocol **HTTP**, port **7268**. Visitors still get HTTPS. On other systems use a reverse proxy with a certificate that forwards to `127.0.0.1:7268`.
+2. **Bot:** Settings → Security & Access → Security & Connection → **🔗 Download links**. Set a strong web password and the external address (`https://qbot.yourname.keenetic.pro`), turn the server on, then tap **Mini App**.
+3. Leave the chat and open it again: the **qBot** button next to the message box opens the app.
+
+**Signing in** needs no password: Telegram signs who you are, qBot checks that signature with its own bot token and then applies your role. Knowing the address alone is not enough to get in.
+
+**Fingerprint:** Settings → Security in the app. It asks for the PIN once. **Appearance:** order of the home cards, full screen and the home screen shortcut. If the shortcut opens the chat instead of the app, set the same address (with `/app` at the end) as the bot's Main App in [@BotFather](https://t.me/BotFather).
+
+The page loads nothing from other servers and needs no extra package. HEIC photos are opened by your phone; if its browser cannot, the photo can still be downloaded.
+</details>
 
 <details>
 <summary><b>💻 My Computer — Wake-on-LAN, remote shutdown / sleep / restart and schedules (Windows 11)</b></summary>
@@ -449,6 +483,7 @@ The backup was made on a device with more free RAM (stronger scrypt setting) tha
 - PINs have 6–12 digits. Five wrong entries lock the user out for 15 minutes, doubling with each further lock-out up to 24 hours; the lock-out survives restarts and the other admins are told.
 - The SSH key qBot uses for your PCs is restricted on the PC to four power commands and to the router's address.
 - Watchdog / OOM restart commands are allow-listed; custom commands are possible only by editing `config.json` on the device.
+- The Mini App is off by default. Each sign-in is checked against the signature Telegram makes with your bot token and is valid for one hour; sessions live in memory only, critical actions need the PIN (or a fingerprint bound to it), and a strict content policy keeps foreign code out of the page.
 - The optional web File Manager is off until you set `web.enabled` **and** a `web.password`; it never starts without a password. It binds to `127.0.0.1` (KeenDNS proxies the public domain to it) and, only if you set a private local address, to that one LAN address as well, uses HttpOnly + SameSite=Strict session cookies, a CSRF token on every change, and per-address login rate-limiting with lock-out. Use a long, unique password and open it through its `https://` address.
 - Safe Full Backups contain no secrets. Encrypted backups use format v2:
   - **scrypt** (N=2¹⁷, r=8, p=1 — 128 MiB — sized down to the free RAM along the OWASP parameter sets) or PBKDF2-HMAC-SHA512 (600,000 iterations);
@@ -480,6 +515,7 @@ handlers/          router (router.py), routing table (routing.py), command regis
 core/              config & settings store, security, backup crypto, automations, notifier, dispatcher, heartbeat, i18n …
 monitor/           system info, disks & S.M.A.R.T., speed test, network, Entware operations, backups, health watcher
 api/, telegram/    stdlib HTTP clients for qBittorrent WebUI API v2 and the Telegram Bot API
+webapp/            the Mini App page (scripts, styles, icons, 17 languages); its API is in handlers/miniapp/
 locales/           17 language files      deploy/   S99qbot, systemd unit, safe updater      tests/   automated tests
 ```
 
@@ -488,6 +524,18 @@ locales/           17 language files      deploy/   S99qbot, systemd unit, safe 
 Released under the [MIT License](LICENSE) © 2026 TheDarkRoot.
 
 # Screenshots
+
+### 📱 Mini App
+
+<p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2004.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2004.png" alt="Mini App: home page, torrents and torrent details" width="100%"></a></p>
+
+<p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2005.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2005.png" alt="Mini App: disks, photo gallery, viewer and folder sizes" width="100%"></a></p>
+
+<p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2006.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2006.png" alt="Mini App: system, disk health, speed test and traffic" width="100%"></a></p>
+
+<p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2007.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2007.png" alt="Mini App: computer, terminal, security and settings" width="100%"></a></p>
+
+### 💬 Chat
 
 <p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2001.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20En%2001.png" alt="qBot: your torrents, your router and your PCs in one Telegram chat" width="100%"></a></p>
 

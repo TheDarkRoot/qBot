@@ -33,6 +33,31 @@ OUTAGES: NavItem = ("🌐", "btn_wan_monitor", "wn:m")
 TRAFFIC: NavItem = ("📶", "btn_traffic", "tf:m")
 RECOVER: NavItem = ("🩺", "btn_recover", "rc:m")
 
+# The Mini App's page behind a menu button: "page" or "page-detail" (webapp/js/start.js opens it).
+_PAGES = {"mn:home": "home", "ls:all:0": "list", "ls:dl:0": "list-down", "ls:er:0": "list-err", "ls:up:0": "list-seed", "ls:ps:0": "list-pause",
+          "sy:sum": "sys", "sy:dsk": "disk", "lg:qbt": "logs", "sv:ls": "svc", "op:ck": "opkg", "om:m": "oom", "sc:rf": "lim", "sp:m": "lim",
+          "up:ck": "upd", "dk:m": "dguard", "wn:m": "traffic", "tf:m": "traffic", "rc:m": "arec"}
+_app = {"url": ""}
+
+
+def set_app_url(url: str) -> None:
+    """The https address of the Mini App; empty while it is off (then no button is shown)."""
+    _app["url"] = url
+
+
+def app_rows(tr: Any, page: str) -> list[list[dict[str, Any]]]:
+    """One row with a button that opens this page of the Mini App. Telegram takes it in private chats only;
+    TelegramClient leaves it out elsewhere."""
+    if not _app["url"] or not page:
+        return []
+    return [[{"text": f"📱 {tr.t('btn_open_app')}", "web_app": {"url": f"{_app['url']}?p={page}"}}]]
+
+
+def with_app(tr: Any, page: str, markup: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The keyboard with the Mini App button on top; unchanged while the Mini App is off."""
+    rows = app_rows(tr, page)
+    return {"inline_keyboard": rows + list((markup or {}).get("inline_keyboard") or [])} if rows else markup
+
 
 def nav_rows(tr: Any, items: Iterable[NavItem], per_row: int = 2) -> list[list[dict[str, str]]]:
     rows: list[list[dict[str, str]]] = []
@@ -57,5 +82,7 @@ def with_nav(
     per_row: int = 2,
 ) -> dict[str, Any]:
     """Append the menu buttons below an existing keyboard."""
+    items = list(items)
     base = list((markup or {}).get("inline_keyboard") or [])
-    return {"inline_keyboard": base + nav_rows(tr, items, per_row)}
+    page = next((_PAGES[cb] for _emoji, _key, cb in items if cb in _PAGES), "")
+    return {"inline_keyboard": app_rows(tr, page) + base + nav_rows(tr, items, per_row)}

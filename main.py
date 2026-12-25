@@ -41,7 +41,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.45.0"
+APP_VERSION = "2.46.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 
@@ -438,8 +438,13 @@ def _start_webserver(cfg: dict[str, Any], router: BotRouter, logger: logging.Log
 
     controller = WebController(lambda: router._settings.section("web"), router._filemanager, logger, save_secret)
     router._web_control = controller
+    from handlers.miniapp import MiniApp, sync_menu_button
+    controller.mini = MiniApp(router, str(cfg["telegram"]["bot_token"]))
     if (cfg.get("web") or {}).get("enabled"):
         controller.apply()
+    web = router._settings.section("web")
+    threading.Thread(target=sync_menu_button, name="qbot-app-menu", daemon=True,
+                     args=(router, controller.running and bool(web.get("mini_app")), str(web.get("public_url") or ""))).start()
     return controller
 
 

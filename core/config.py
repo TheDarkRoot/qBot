@@ -94,6 +94,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "lan_url": "",         # optional LAN base, e.g. http://192.168.1.1:7268 (when the server is on the LAN)
         "link_secret": "",     # HMAC secret for passwordless download links (auto-generated on first use)
         "link_ttl_min": 60,    # how long a shared download link stays valid
+        "mini_app": False,     # the Telegram Mini App under <public_url>/app (needs https)
     },
     "servers": {
         "active": "default",

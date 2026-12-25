@@ -91,6 +91,7 @@ class UpdateMixin(RouterContext):
 
     # One update at a time, also when two admins (or two taps) start one (v2.32.0).
     _UPDATE_GUARD = threading.Lock()
+    _update_error = ""   # why the last update of this run failed (shown by the Mini App)
 
     def _claim_update(self) -> bool:
         """Reserve the right to start an update; False when one is already starting or running."""
@@ -130,6 +131,8 @@ class UpdateMixin(RouterContext):
             self._state.set("pending_update_report", None, durable=True)
             return
         if isinstance(result, dict):
+            if result.get("status") == "rolled_back":
+                self._update_error = str(result.get("error") or "rolled back")[:200]
             pending["result"] = result
             self._state.set("pending_update_report", pending, durable=True)
         if self._deliver_update_report(chat_id, pending, qbt_ver):
@@ -251,9 +254,9 @@ class UpdateMixin(RouterContext):
         rows.append([self._btn_back("hb:sy"), self._btn_refresh("up:ck"), self._btn_home()])
         return text, {"inline_keyboard": rows}
 
-    def _whats_new_block(self, tag: str) -> str:
+    def _whats_new_items(self, tag: str) -> list[tuple[str, list[str]]]:
         """Highlights of every release between the running version and `tag` (from the CHANGELOG.md of
-        that tag), with a link to the release. Read once per version; when GitHub cannot be reached it
+        that tag). Read once per version; when GitHub cannot be reached it
         is not asked again for WHATS_NEW_RETRY_SEC, so the panel never waits for it twice."""
         cache: dict[str, Any] | None = getattr(self, "_whats_new_cache", None)
         if cache is None:
@@ -265,6 +268,11 @@ class UpdateMixin(RouterContext):
             cache.clear()   # only the newest release is ever needed
             entry = cache[tag] = {"items": items, "at": time.monotonic()}
         groups: list[tuple[str, list[str]]] = entry["items"]
+        return groups
+
+    def _whats_new_block(self, tag: str) -> str:
+        """The highlights as chat text, with a link to the release."""
+        groups = self._whats_new_items(tag)
         if not groups:
             return ""
         parts: list[str] = []
@@ -333,6 +341,7 @@ class UpdateMixin(RouterContext):
             if busy:
                 text = self._tr.t("update_busy")
             else:
+                self._update_error = str(res.get("error") or "failed")[:200]
                 self._release_update_claim()
                 if self._state is not None:
                     self._state.set("pending_update_report", None, durable=True)
@@ -360,40 +369,31 @@ class UpdateMixin(RouterContext):
         if not started:
             self._release_update_claim()
 
-    def _start_updater(self, chat_id: int, msg_id: int, rollback: bool) -> bool:
+    def _update_blocker(self, rollback: bool) -> str:
+        """Why an update cannot start now (text for the admin), "" when it can. Finds the release first."""
         if not _ENTWARE_INIT_SCRIPT.exists():
-            self._update_msg(chat_id, msg_id, self._tr.t("update_unsupported"))
-            return False
+            return self._tr.t("update_unsupported")
         if not _git_update_supported():
             # Installs without git cannot verify the release signature: no unverified update is ever run.
-            self._update_msg(chat_id, msg_id, self._tr.t("update_needs_git"))
-            return False
+            return self._tr.t("update_needs_git")
+        if rollback:
+            return ""
 
+        def failed(error: str) -> str:
+            return self._tr.t("update_failed", current=f"v{escape_html(self._app_version)}", error=escape_html(error))
         tag = self._latest_tag
-        if not rollback and not is_release_tag(tag, allow_pre=True):
+        if not is_release_tag(tag, allow_pre=True):
             tag, err = self._fetch_latest_github_version()
             if not is_release_tag(tag, allow_pre=True):
-                self._update_msg(
-                    chat_id,
-                    msg_id,
-                    self._tr.t("update_failed", current=f"v{escape_html(self._app_version)}", error=escape_html(err or self._tr.t("upd_err_invalid_tag", tag=str(tag)))),
-                )
-                return False
+                return failed(err or self._tr.t("upd_err_invalid_tag", tag=str(tag)))
             self._latest_tag = tag
-
         # Downgrade protection: "Reinstall" never switches to an older version.
-        if not rollback and version_key(str(tag)) < version_key(self._app_version):
-            self._update_msg(
-                chat_id,
-                msg_id,
-                self._tr.t(
-                    "update_failed",
-                    current=f"v{escape_html(self._app_version)}",
-                    error=escape_html(self._tr.t("upd_err_downgrade", tag=str(tag), current=f"v{self._app_version}")),
-                ),
-            )
-            return False
+        if version_key(str(tag)) < version_key(self._app_version):
+            return failed(self._tr.t("upd_err_downgrade", tag=str(tag), current=f"v{self._app_version}"))
+        return ""
 
+    def _spawn_updater(self, chat_id: int, rollback: bool) -> str:
+        """Run deploy/qbot_update.sh; its report goes to `chat_id` after the restart. "" or the error."""
         started_at = time.time()
         if self._state is not None:
             self._state.set(
@@ -406,20 +406,29 @@ class UpdateMixin(RouterContext):
                 },
                 durable=True,
             )
-        self._update_msg(chat_id, msg_id, self._tr.t("update_rollback_running" if rollback else "update_running"))
-
         try:
             _UPDATE_RESULT_FILE.unlink()
         except OSError:
             pass
-        cmd = ["sh", str(_UPDATER_SCRIPT), "rollback" if rollback else "update", "-" if rollback else str(tag), str(_BASE_DIR)]
+        cmd = ["sh", str(_UPDATER_SCRIPT), "rollback" if rollback else "update", "-" if rollback else str(self._latest_tag), str(_BASE_DIR)]
         try:
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
         except OSError as exc:
             if self._state is not None:
                 self._state.set("pending_update_report", None, durable=True)
-            self._send_msg(chat_id, self._tr.t("api_error", error=escape_html(str(exc))))
-            return False
+            return str(exc)
+        self._update_error = ""
         threading.Thread(target=self._lang_bound(self._watch_update_result), args=(int(chat_id), started_at),
                          name="qbot-update-watch", daemon=True).start()
-        return True
+        return ""
+
+    def _start_updater(self, chat_id: int, msg_id: int, rollback: bool) -> bool:
+        problem = self._update_blocker(rollback)
+        if problem:
+            self._update_msg(chat_id, msg_id, problem)
+            return False
+        self._update_msg(chat_id, msg_id, self._tr.t("update_rollback_running" if rollback else "update_running"))
+        error = self._spawn_updater(chat_id, rollback)
+        if error:
+            self._send_msg(chat_id, self._tr.t("api_error", error=escape_html(error)))
+        return not error

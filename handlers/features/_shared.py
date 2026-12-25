@@ -84,6 +84,12 @@ def _parse_speed_to_kb(raw: str) -> int:
     return int(round(num)) if num >= 100 else int(round(num * 1024))
 
 
+def auto_hour(section: dict[str, Any]) -> int:
+    """Hour of day of a scheduled test. Midnight (0) is a valid choice, only a missing value means 4."""
+    raw = section.get("auto_hour", 4)
+    return int(raw) if raw is not None and str(raw).isdigit() else 4
+
+
 class FeatureBase(RouterContext):
     """Common state and helpers for every feature mixin."""
 
@@ -97,6 +103,7 @@ class FeatureBase(RouterContext):
         self._tm_tags_cache: dict[int, list[str]] = {}
         self._smart_devs_cache: dict[int, list[str]] = {}
         self._smart_running: dict[str, float] = {}
+        self._smart_live: dict[str, dict[str, Any]] = {}   # device -> progress of its test, for the Mini App
         self._search_cache: dict[str, dict[str, Any]] = {}
         self._peers_cache: dict[int, list[dict[str, Any]]] = {}
         self._cats_cache: dict[int, list[str]] = {}

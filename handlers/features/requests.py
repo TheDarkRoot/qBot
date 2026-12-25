@@ -11,6 +11,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from core import add_requests
+from core import notify_buttons as nb
 from core.formatters import format_duration, truncate
 from handlers.features._shared import FeatureBase
 from telegram.client import TelegramError, escape_html
@@ -36,8 +37,9 @@ class RequestsMixin(FeatureBase):
                 {"text": f"❌ {self._tr.t('btn_rq_no')}", "callback_data": f"rq:no:{rid}{suffix}"}]
 
     def submit_add_request(self, chat_id: int, user_id: int, label: str,
-                           links: list[str] | None = None, document: dict[str, Any] | None = None) -> None:
-        """Store the request and ask every admin, with Approve / Reject buttons."""
+                           links: list[str] | None = None, document: dict[str, Any] | None = None) -> bool:
+        """Store the request and ask every admin, with Approve / Reject buttons. chat_id 0: the Mini App
+        tells the person itself. False when too many requests are waiting."""
         label = truncate(str(label or "?"), 80)
         if document is not None:
             rid = add_requests.create(self._state, user_id, "file", label, file_id=str(document.get("file_id") or ""),
@@ -45,19 +47,22 @@ class RequestsMixin(FeatureBase):
         else:
             rid = add_requests.create(self._state, user_id, "links", label, links=list(links or []))
         if rid is None:
-            self._send_msg(chat_id, self._tr.t("rq_too_many", count=add_requests.pending_for(self._state, user_id)))
-            return
-        self._send_msg(chat_id, self._tr.t("rq_sent"))
+            if chat_id:
+                self._send_msg(chat_id, self._tr.t("rq_too_many", count=add_requests.pending_for(self._state, user_id)))
+            return False
+        if chat_id:
+            self._send_msg(chat_id, self._tr.t("rq_sent"))
         who = self._person(user_id)
         sent: dict[int, int] = {}
         for admin_id in self._auth.list_admins():
             with self._tr.for_user(admin_id):
                 try:
                     sent[admin_id] = self._send_msg(admin_id, self._tr.t("rq_admin", who=who, label=escape_html(label)),
-                                                    reply_markup={"inline_keyboard": [self._rq_buttons(rid)]})
+                                                    reply_markup=nb.with_app(self._tr, "asks", {"inline_keyboard": [self._rq_buttons(rid)]}))
                 except TelegramError as exc:
                     self._logger.warning("Could not send the torrent request to admin %s: %s", admin_id, exc)
         add_requests.set_messages(self._state, rid, sent)
+        return True
 
     def _rq_update_admins(self, entry: dict[str, Any], key: str, skip: tuple[int, int] = (0, 0), **extra: Any) -> None:
         """Replace every admin's copy of the request (buttons removed) with the outcome."""

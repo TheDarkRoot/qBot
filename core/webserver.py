@@ -15,6 +15,8 @@ public HTTPS domain to it, so the box is never directly exposed. Security is bui
 from __future__ import annotations
 
 import base64
+import contextlib
+import gzip
 import hashlib
 import hmac
 import html
@@ -22,13 +24,15 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
+import sys
 import threading
 import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import ParseResult, parse_qs, quote, unquote, urlparse
 
 from core.filemanager import FileManager, FileManagerError
 
@@ -51,9 +55,28 @@ def sign_download_token(secret: str, path: str, expires_at: int) -> str:
     return f"{payload}.{sig}"
 
 
+# What a browser may show itself (the router has no mime.types file to ask).
+_MEDIA = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+          ".avif": "image/avif", ".heic": "image/heic", ".heif": "image/heif", ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+          ".mkv": "video/x-matroska", ".webm": "video/webm", ".3gp": "video/3gpp", ".ts": "video/mp2t", ".avi": "video/x-msvideo",
+          ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac", ".wav": "audio/wav"}
+
+
+def byte_range(header: str, size: int) -> tuple[int, int] | None:
+    """(first, last) of a "bytes=a-b" header; None: send everything; (-1, -1): outside the file."""
+    m = re.fullmatch(r"bytes=(\d{0,18})-(\d{0,18})", header.strip())
+    if m is None or not (m[1] or m[2]):
+        return None
+    if not m[1]:
+        first, last = max(0, size - int(m[2])), size - 1
+    else:
+        first, last = int(m[1]), min(int(m[2] or size - 1), size - 1)
+    return (first, last) if first <= last else (-1, -1)
+
+
 def verify_download_token(secret: str, token: str, now: float) -> str | None:
     """Return the path a token grants, or None when the signature is wrong, malformed or expired."""
-    if not secret or "." not in token:
+    if not secret or "." not in token or not token.isascii():
         return None
     payload, _, sig = token.partition(".")
     expect = _b64u(hmac.new(secret.encode(), payload.encode("ascii"), hashlib.sha256).digest()[:18])
@@ -70,6 +93,7 @@ def verify_download_token(secret: str, token: str, now: float) -> str | None:
 _SESSION_COOKIE = "qbot_session"
 _LOGIN_WINDOW_SEC = 300.0
 _UPLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024   # 2 GiB cap for a single uploaded file
+_FORM_MAX_BYTES = 64 * 1024                  # a form is read into memory, and /login before anybody signed in
 
 
 class _Sessions:
@@ -145,6 +169,7 @@ class WebFileServer:
         self._thread: threading.Thread | None = None
         self._lan_httpd: ThreadingHTTPServer | None = None   # second listener, only with a local address
         self.lan_error = ""
+        self.mini: Any = None   # handlers.miniapp.MiniApp when web.mini_app is on
 
     def start(self) -> bool:
         if not self.password:
@@ -211,6 +236,7 @@ class WebController:
         self._section, self._fm, self._logger, self._save_secret = section, filemanager, logger, save_secret
         self._lock = threading.Lock()
         self.server: WebFileServer | None = None
+        self.mini: Any = None   # attached by main.py; served only while web.mini_app is on
 
     @property
     def running(self) -> bool:
@@ -233,6 +259,7 @@ class WebController:
                 cfg["link_secret"] = secrets.token_urlsafe(32)
                 self._save_secret(cfg["link_secret"])
             server = WebFileServer(cfg, self._fm, self._logger)
+            server.mini = self.mini if cfg.get("mini_app") else None
             if server.start():
                 self.server = server
             return self.server is not None
@@ -263,10 +290,17 @@ class _QBotHTTPServer(ThreadingHTTPServer):
     app: WebFileServer
     daemon_threads = True
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A phone that left the page in the middle of an answer is no error worth a traceback."""
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "qBot"
     protocol_version = "HTTP/1.1"
+    timeout = 120   # a silent connection must not hold a thread (and router memory) for ever; a paused video asks again
+    _play = False
 
     @property
     def app(self) -> WebFileServer:
@@ -296,7 +330,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        if not any(k == "Content-Security-Policy" for k, _v in (extra or [])):   # the Mini App names its own frames
+            self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra or []):
@@ -321,7 +356,10 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return b""
-        if length <= 0 or length > _UPLOAD_MAX_BYTES:
+        if length <= 0:
+            return b""
+        if length > _FORM_MAX_BYTES:
+            self.close_connection = True   # the rest stays unread
             return b""
         return self.rfile.read(length)
 
@@ -329,7 +367,7 @@ class _Handler(BaseHTTPRequestHandler):
         return {k: v[0] for k, v in parse_qs(self._body().decode("utf-8", errors="replace")).items()}
 
     def _check_csrf(self, sess: dict[str, Any], given: str) -> bool:
-        return bool(given) and hmac.compare_digest(str(given), str(sess.get("csrf", "")))
+        return bool(given) and hmac.compare_digest(str(given).encode("utf-8", "replace"), str(sess.get("csrf", "")).encode())
 
     # ---- routing ----
     def do_HEAD(self) -> None:
@@ -339,7 +377,10 @@ class _Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         route = parsed.path
         if route.startswith("/d/"):   # passwordless, time-limited HMAC link (no session)
+            self._play = parsed.query == "play"
             self._api_link_download(route[3:])
+            return
+        if self._mini_route("GET", parsed):
             return
         sess = self._session()
         if route in ("/", "/index.html"):
@@ -363,13 +404,16 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(404, b"not found")
 
     def do_POST(self) -> None:
-        route = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        route = parsed.path
+        if self._mini_route("POST", parsed):
+            return
         if route == "/login":
             self._do_login()
             return
         sess = self._session()
-        if sess is None:
-            self._json(401, {"error": "auth"})
+        if sess is None:   # the body stays unread, so this connection cannot carry another request
+            self._send(401, b'{"error": "auth"}', "application/json; charset=utf-8", [("Connection", "close")])
             return
         if route == "/logout":
             self.app.sessions.drop(self._cookies().get(_SESSION_COOKIE, ""))
@@ -382,6 +426,52 @@ class _Handler(BaseHTTPRequestHandler):
             self._mutate(route, sess)
             return
         self._json(404, {"error": "not_found"})
+
+    # ---- Telegram Mini App ----
+    def _mini_route(self, method: str, parsed: ParseResult) -> bool:
+        """Answer /app and /app/api/*; False for every other address (and while the Mini App is off)."""
+        mini, route = self.app.mini, parsed.path
+        if mini is None or not (route in ("/app", "/app/") or route.startswith(("/app/api/", "/app/s/"))):
+            return False
+        self.close_connection = True   # a proxy that keeps connections open must not hold a thread each
+        if route.startswith("/app/s/"):   # a text (set-up script, terminal output) behind a short-lived link
+            data, filename = mini.shared(route[len("/app/s/"):]) or (b"", "")
+            extra = [("Content-Disposition", f"attachment; filename*=UTF-8''{quote(filename)}")] if data and parsed.query == "dl" else []
+            raw = data.encode("utf-8") if isinstance(data, str) else data
+            self._send_mini(200 if raw else 404, raw or b"not found",
+                            "text/plain; charset=utf-8" if isinstance(data, str) or not raw else "application/octet-stream", extra)
+            return True
+        if not route.startswith("/app/api/"):
+            page, headers = mini.page()
+            self._send_mini(200, page, "text/html; charset=utf-8", headers)
+            return True
+        name, body = route[len("/app/api/"):], b""
+        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
+        token = token if scheme == "Bearer" else ""
+        if method == "POST":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if name != "login" and mini.sessions.get(token) is None:   # nobody unknown sends us a body
+                self._send_mini(401, b'{"error": "auth"}')
+                return True
+            if not 0 <= length <= mini.MAX_BODY.get(name, mini.DEFAULT_BODY):
+                self._send_mini(413, b'{"error": "too_big"}')
+                return True
+            body = self.rfile.read(length)
+        query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+        code, obj = mini.handle(method, name, query, token, body)
+        self._send_mini(code, json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        return True
+
+    def _send_mini(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8",
+                   extra: list[tuple[str, str]] | None = None) -> None:
+        headers = [*(extra or []), ("Connection", "close"), ("Vary", "Accept-Encoding")]
+        if len(body) > 1400 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            body = gzip.compress(body, 4)
+            headers.append(("Content-Encoding", "gzip"))
+        self._send(code, body, ctype, headers)
 
     # ---- auth ----
     def _do_login(self) -> None:
@@ -474,18 +564,36 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             self._send(500, b"io error")
             return
+        kind = _MEDIA.get(os.path.splitext(name)[1].lower(), "")
+        play = self._play and bool(kind)   # shown by the Mini App itself
+        part = byte_range(self.headers.get("Range", ""), size)
         try:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(size))
-            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(name)}")
+            if part == (-1, -1):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            first, last = part or (0, size - 1)
+            left = last - first + 1
+            self.send_response(206 if part else 200)
+            self.send_header("Content-Type", kind if play else "application/octet-stream")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Accept-Ranges", "bytes")   # seeking in a video, and going on with a broken download
+            if part:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+            self.send_header("Content-Length", str(left))
+            self.send_header("Content-Disposition", ("inline" if play else "attachment") + f"; filename*=UTF-8''{quote(name)}")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             if self.command != "HEAD":
-                while True:
-                    chunk = fh.read(262144)
+                fh.seek(first)
+                while left > 0:
+                    chunk = fh.read(min(262144, left))
                     if not chunk:
+                        self.close_connection = True   # the file got shorter meanwhile
                         break
+                    left -= len(chunk)
                     self.wfile.write(chunk)
         except (OSError, ConnectionError):
             pass
@@ -530,16 +638,36 @@ class _Handler(BaseHTTPRequestHandler):
         except FileManagerError as exc:
             self._json(400, {"error": exc.code})
             return
-        data = self._body()
         try:
-            with open(safe, "xb") as fh:   # x: never overwrite
-                fh.write(data)
-        except FileExistsError:
-            self._json(400, {"error": "exists"})
-        except OSError:
+            left = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            left = -1
+        if not 0 <= left <= _UPLOAD_MAX_BYTES:
+            self.close_connection = True
+            self._json(413, {"error": "too_large"})
+            return
+        try:
+            fh = open(safe, "xb")   # x: never overwrite
+        except OSError as exc:
+            self.close_connection = True   # the file itself stays unread
+            exists = isinstance(exc, FileExistsError)
+            self._json(400 if exists else 500, {"error": "exists" if exists else "io_error"})
+            return
+        try:
+            with fh:
+                while left > 0:   # in pieces: the router has far less memory than a film is long
+                    chunk = self.rfile.read(min(262144, left))
+                    if not chunk:
+                        raise ConnectionResetError("upload ended early")
+                    fh.write(chunk)
+                    left -= len(chunk)
+        except OSError:   # disk full, or the browser went away: no half file stays
+            self.close_connection = True
+            with contextlib.suppress(OSError):
+                os.unlink(safe)
             self._json(500, {"error": "io_error"})
-        else:
-            self._json(200, {"ok": True})
+            return
+        self._json(200, {"ok": True})
 
 
 def _login_page(error: str = "") -> str:

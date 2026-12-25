@@ -23,6 +23,8 @@ Contributions, bug reports, and new locale translations are welcome.
 - `core/settings_store.py` — the **only** code that writes `config.json` at run time.
 - `core/dispatcher.py` — updates of one chat are handled in order on a worker, different chats in parallel; the poll loop never runs a handler.
 - `core/`, `monitor/`, `api/`, `telegram/` — services, system helpers, and stdlib HTTP clients.
+- `webapp/` — the Mini App page: `index.html` pulls in `style.css`, `icons.svg` and the scripts of `js/` (joined into one page by `handlers/miniapp/load_page`), `lang/*.json` holds its texts. The Turkish text is the key: write `T('Türkçe metin {0}', value)` and add it to all 16 dictionaries (`tests/test_miniapp.py` checks this).
+- `handlers/miniapp/` — its API, one module per section. `ROUTES` names the minimum role of every call; critical ones ask for the PIN with `_need_pin`. `core/miniapp_auth.py` checks Telegram's signature.
 - `locales/*.json` — 17 synchronized languages (tr, en, de, fr, it, es, pt, id, ru, uk, fa, ar, zh, ja, ko, pl, vi).
 - `core/automation_parts/` — the background automations (disk, backup, health, digest, tasks, watchlist), mixed into `core/automation.AutomationService`. Other parts can run periodic upkeep from its loop with `add_periodic(fn, every_sec)`.
 - `core/notifier_parts/` — the watchdog (with the optional automatic qBittorrent restart), auto recovery and the messages of `core/notifier.CompletionNotifier`; `context.py` declares the attributes they share for mypy.

@@ -217,10 +217,16 @@ class BackupMixin(FeatureBase):
             cfg_p = self._config_path or Path("config.json")
             res = restore_full_bot_backup(entry["parsed"], cfg_p, cfg_p.parent / "state.json", requester_id=int(user_id))
             if res["ok"]:
+                self._keep_restored_state(entry["parsed"])
                 self._update_msg(chat_id, msg_id, self._tr.t("bk_full_done"))
                 self._ack(cb_id, self._tr.t("settings_saved"))
             else:
                 self._ack(cb_id, res["error"][:180], alert=True)
+
+    def _keep_restored_state(self, parsed: dict[str, Any]) -> None:
+        """The restored state.json counts from the next start: this run must not write its own over it."""
+        if self._state is not None and isinstance(parsed.get("state"), dict) and parsed["state"]:
+            self._state.freeze()
 
     def _input_bk(self, chat_id: int, field: str, panel_msg_id: int, val: str, meta: dict[str, Any], cancelled: bool) -> None:
         if field == "bk:pw":

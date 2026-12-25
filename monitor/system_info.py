@@ -131,6 +131,16 @@ def _read_thermal_zones() -> list[dict[str, Any]]:
     return zones
 
 
+def read_load_sample() -> dict[str, float | None]:
+    """Memory and swap in use (percent) and the hottest sensor: a few small reads, for the 24-hour chart."""
+    mem = _read_meminfo()
+    total, swap = mem.get("MemTotal", 0), mem.get("SwapTotal", 0)
+    free = mem.get("MemAvailable", mem.get("MemFree", 0) + mem.get("Buffers", 0) + mem.get("Cached", 0))
+    temps = [float(z["temp_c"]) for z in _read_thermal_zones()]
+    return {"mem": (total - free) / total * 100 if total else None,
+            "swap": (swap - mem.get("SwapFree", 0)) / swap * 100 if swap else None, "temp": max(temps) if temps else None}
+
+
 def _read_uptime_and_load() -> dict[str, Any]:
     uptime_sec = 0.0
     load_str = "—"

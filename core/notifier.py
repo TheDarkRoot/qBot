@@ -9,6 +9,7 @@ from typing import Any
 
 from api.qbittorrent import QBittorrentClient, QBittorrentError
 from core import adders, clock, push, user_prefs
+from core import notify_buttons as nb
 from core.formatters import fmt_num, format_size, is_paused_state
 from core.i18n import Translator
 from core.localize import recipients
@@ -537,7 +538,7 @@ class CompletionNotifier(NotifierMessagesMixin, RecoveryMixin, WatchdogMixin):
             if moved_to:
                 text += "\n" + self._tr.t("cg_moved", path=escape_html(moved_to))
             try:
-                self._tg.send_message(uid, text)
+                self._tg.send_message(uid, text, reply_markup=nb.with_app(self._tr, f"tor-{item.get('hash') or ''}"))
             except TelegramError as exc:
                 self._logger.warning("Could not tell user %s that a torrent finished: %s", uid, exc)
 

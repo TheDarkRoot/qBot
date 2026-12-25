@@ -435,6 +435,36 @@ def _parse_tiff(tiff: bytes) -> dict[str, Any]:
     return out
 
 
+def embedded_thumbnail(path: str, max_bytes: int = 80 * 1024) -> tuple[bytes, int] | None:
+    """(small JPEG, EXIF orientation 1-8) that a camera put into its JPEG; only the head of the file is read."""
+    try:
+        tiff = _jpeg_exif_payload(path)
+        if not tiff or tiff[:2] not in (b"II", b"MM"):
+            return None
+        end = "<" if tiff[:2] == b"II" else ">"
+        found: list[dict[int, int]] = []
+        at = struct.unpack(end + "I", tiff[4:8])[0]
+        for _ifd in range(2):   # the picture itself, then its thumbnail
+            tags: dict[int, int] = {}
+            if not 0 < at <= len(tiff) - 2:
+                return None
+            count = struct.unpack(end + "H", tiff[at:at + 2])[0]
+            for i in range(count):
+                tag, typ, _num = struct.unpack(end + "HHI", tiff[at + 2 + i * 12:at + 10 + i * 12])
+                raw = tiff[at + 10 + i * 12:at + 14 + i * 12]
+                tags[tag] = struct.unpack(end + "H", raw[:2])[0] if typ == 3 else struct.unpack(end + "I", raw)[0]
+            found.append(tags)
+            at = struct.unpack(end + "I", tiff[at + 2 + count * 12:at + 6 + count * 12])[0]
+    except (OSError, struct.error):
+        return None
+    start, size = found[1].get(0x0201, 0), found[1].get(0x0202, 0)
+    data = tiff[start:start + size]
+    if not 0 < size <= max_bytes or len(data) != size or data[:2] != b"\xff\xd8":
+        return None
+    turn = found[0].get(0x0112, 1)
+    return data, turn if 1 <= turn <= 8 else 1
+
+
 def exif_tags(path: str) -> dict[str, Any]:
     """Readable EXIF tags for a JPEG or HEIC (name->value). Empty when there are none."""
     try:

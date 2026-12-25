@@ -518,6 +518,8 @@
   "fm_dl_caption": "📄 {name} ({size})",
   "fm_entry_msg": "<b>{name}</b>\nType: {type}\nSize: {size}\nModified: {mtime}\n<code>{path}</code>",
   "fm_err_exists": "A file with that name already exists.",
+  "fm_err_inside_itself": "不能将文件夹放入其自身。",
+  "fm_err_no_space": "可用空间不足。",
   "fm_err_invalid_name": "Invalid name.",
   "fm_err_io_error": "File system error.",
   "fm_err_is_dir": "The folder is not empty.",
@@ -1287,6 +1289,7 @@
   "wd_thu": "星期四",
   "wd_tue": "星期二",
   "wd_wed": "星期三",
+  "web_app_needs": "Mini App 需要开启网页服务器、设置密码，并且外部地址以 https:// 开头。",
   "web_btn": "Download links",
   "web_lan_failed": "⚠️ The local address could not be opened: <code>{error}</code>",
   "web_msg": "🔗 <b>Download links / Web server</b>\nServer: <b>{status}</b> · Password: <b>{pw}</b> · Port: <b>{port}</b>\n🌍 External (WAN): <code>{wan}</code>\n🏠 Local (LAN): <code>{lan}</code>\n\n<i>1) Set a password 2) Set the external and/or local address 3) Turn the server on. Changes apply at once.\nIn KeenDNS choose protocol HTTP and port {port}.</i>",
@@ -1321,5 +1324,6 @@
   "wn_section_line": "Monitor: {status} · Now: {now_state}\nLast 30 days: {count} outage(s), {total} total",
   "wn_section_title": "🌐 <b>Internet (Outages)</b>",
   "wn_state_offline": "🔴 正在中断（自 {since}）",
-  "wn_state_online": "🟢 在线"
+  "wn_state_online": "🟢 在线",
+  "btn_open_app": "在应用中打开"
 }

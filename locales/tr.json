@@ -518,6 +518,8 @@
   "fm_dl_caption": "📄 {name} ({size})",
   "fm_entry_msg": "<b>{name}</b>\nTür: {type}\nBoyut: {size}\nDeğişiklik: {mtime}\n<code>{path}</code>",
   "fm_err_exists": "Bu adda bir dosya zaten var.",
+  "fm_err_inside_itself": "Bir klasör kendi içine konamaz.",
+  "fm_err_no_space": "Yeterli boş yer yok.",
   "fm_err_invalid_name": "Geçersiz ad.",
   "fm_err_io_error": "Dosya sistemi hatası.",
   "fm_err_is_dir": "Klasör boş değil.",
@@ -1287,6 +1289,7 @@
   "wd_thu": "Perşembe",
   "wd_tue": "Salı",
   "wd_wed": "Çarşamba",
+  "web_app_needs": "Mini App için web sunucusu açık, parolası belirlenmiş ve dış adresi https:// ile başlıyor olmalı.",
   "web_btn": "İndirme bağlantıları",
   "web_lan_failed": "⚠️ Yerel adres açılamadı: <code>{error}</code>",
   "web_msg": "🔗 <b>İndirme bağlantıları / Web sunucusu</b>\nSunucu: <b>{status}</b> · Parola: <b>{pw}</b> · Port: <b>{port}</b>\n🌍 Dış (WAN): <code>{wan}</code>\n🏠 Yerel (LAN): <code>{lan}</code>\n\n<i>1) Parola ayarla 2) Dış ve/veya yerel adresi ayarla 3) Sunucuyu aç. Değişiklikler hemen uygulanır.\nKeenDNS'te protokol HTTP, port {port} olmalı.</i>",
@@ -1321,5 +1324,6 @@
   "wn_section_line": "İzleme: {status} · Şu an: {now_state}\nSon 30 gün: {count} kesinti, toplam {total}",
   "wn_section_title": "🌐 <b>İnternet (Kesintiler)</b>",
   "wn_state_offline": "🔴 Kesinti sürüyor ({since} itibarıyla)",
-  "wn_state_online": "🟢 Çevrimiçi"
+  "wn_state_online": "🟢 Çevrimiçi",
+  "btn_open_app": "Uygulamada aç"
 }

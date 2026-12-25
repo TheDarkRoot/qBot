@@ -36,6 +36,7 @@ class WebLinksMixin(RouterContext):
             [{"text": f"🌍 {t('web_set_wan')}", "callback_data": "cf:in:web_wan"}],
             [{"text": f"🏠 {t('web_set_lan')}", "callback_data": "cf:in:web_lan"}],
             [{"text": f"{'🟢' if on else '⚪'} {t('web_toggle')}: {t('on_label' if on else 'off_label')}", "callback_data": "cf:web:tg"}],
+            [{"text": f"{'🟢' if web.get('mini_app') else '⚪'} Mini App: {t('on_label' if web.get('mini_app') else 'off_label')}", "callback_data": "cf:web:app"}],
             [self._btn_back("cf:sec"), self._btn_refresh("cf:web"), self._btn_home()],
         ]
         return text, {"inline_keyboard": rows}
@@ -59,9 +60,26 @@ class WebLinksMixin(RouterContext):
             self._audit.record(user_id, "web_server", "on" if new else "off")
             ok = self._web_apply()
             toast, alert = self._tr.t(("on_label" if new else "off_label") if ok else "web_start_failed"), not ok
+        elif sub == "app":
+            web = self._web_cfg()
+            new = not bool(web.get("mini_app"))
+            if new and not (web.get("enabled") and web.get("password") and str(web.get("public_url") or "").startswith("https://")):
+                self._ack(cb_id, self._tr.t("web_app_needs"), alert=True)
+                return
+            self._settings.save({("web", "mini_app"): new})
+            self._audit.record(user_id, "mini_app", "on" if new else "off")
+            ok = self._web_apply()
+            self._run_bg(self._sync_app_button)
+            toast, alert = self._tr.t(("on_label" if new else "off_label") if ok else "web_start_failed"), not ok
         text, markup = self._render_web_links()
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id, toast, alert=alert)
+
+    def _sync_app_button(self) -> None:
+        """The button next to the message box opens the Mini App, or the command list again."""
+        from handlers.miniapp import sync_menu_button
+        web = self._web_cfg()
+        sync_menu_button(self, bool(web.get("mini_app")), str(web.get("public_url") or ""))  # type: ignore[arg-type]
 
     def _save_web_field(self, field: str, value: str) -> str:
         self._settings.save({("web", field): value})
@@ -86,7 +104,10 @@ class WebLinksMixin(RouterContext):
         return self._save_web_field("password", val)
 
     def _input_web_wan(self, chat_id: int, user_id: int, val: str) -> str:
-        return self._save_web_field("public_url", self._web_base_url(val, "https"))
+        text = self._save_web_field("public_url", self._web_base_url(val, "https"))
+        if self._web_cfg().get("mini_app"):   # the button holds the address
+            self._run_bg(self._sync_app_button)
+        return text
 
     def _input_web_lan(self, chat_id: int, user_id: int, val: str) -> str:
         url = self._web_base_url(val, "http")

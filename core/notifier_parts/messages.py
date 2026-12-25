@@ -34,6 +34,11 @@ def _named(torrent: dict[str, Any]) -> str:
 
 
 class NotifierMessagesMixin(NotifierContext):
+    def _app_first(self, torrent: dict[str, Any], markup: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The button that opens this torrent in the Mini App, above the others."""
+        full = str(torrent.get("hash") or "").strip()
+        return nb.with_app(self._tr, f"tor-{full}" if full else "", markup)
+
     @per_recipient_language
     def _send_delete_proposal(self, torrent: dict[str, Any], delete_files: bool) -> None:
         """Seeding target reached and the category rule says delete: ask, never delete on our own."""
@@ -49,7 +54,7 @@ class NotifierMessagesMixin(NotifierContext):
             [{"text": f"🗑 {self._tr.t('btn_cg_delete')}", "callback_data": f"cg:dl:{short_hash}:{1 if delete_files else 0}"}],
             [{"text": f"✋ {self._tr.t('btn_cg_keep')}", "callback_data": f"cg:kp:{short_hash}"}],
         ]}
-        self._broadcast(text, reply_markup=markup, critical=False)
+        self._broadcast(text, reply_markup=self._app_first(torrent, markup), critical=False)
 
     @per_recipient_language
     def _send_completion_notification(self, torrent: dict, moved_to: str = "") -> None:
@@ -77,7 +82,7 @@ class NotifierMessagesMixin(NotifierContext):
                     ],
                 ]
             }
-        self._broadcast(text, reply_markup=markup, critical=False)
+        self._broadcast(text, reply_markup=self._app_first(torrent, markup), critical=False)
 
     @per_recipient_language
     def _send_smart_rule_notification(
@@ -110,7 +115,7 @@ class NotifierMessagesMixin(NotifierContext):
                 ],
             ]
         }
-        self._broadcast(text, reply_markup=markup, critical=False)
+        self._broadcast(text, reply_markup=self._app_first(torrent, markup), critical=False)
 
     @per_recipient_language
     def _send_seed_target_notification(
@@ -158,7 +163,7 @@ class NotifierMessagesMixin(NotifierContext):
                 ],
             ]
         }
-        self._broadcast(text, reply_markup=markup, critical=False)
+        self._broadcast(text, reply_markup=self._app_first(torrent, markup), critical=False)
 
     SUMMARY_ITEMS = 10
 

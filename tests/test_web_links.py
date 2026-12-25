@@ -13,6 +13,7 @@ import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import core.webserver as ws
@@ -115,7 +116,7 @@ class WebLinksPanelTests(unittest.TestCase):
     def test_render_has_all_controls(self) -> None:
         _t, mk = self.r._render_web_links()
         cbs = _cbs(mk)
-        for cb in ("cf:web:tg", "cf:in:web_pass", "cf:in:web_wan", "cf:in:web_lan"):
+        for cb in ("cf:web:tg", "cf:web:app", "cf:in:web_pass", "cf:in:web_wan", "cf:in:web_lan"):
             self.assertIn(cb, cbs)
 
     def test_enable_requires_password(self) -> None:
@@ -129,6 +130,22 @@ class WebLinksPanelTests(unittest.TestCase):
         self.r._ack = lambda *a, **k: None
         self.r._cf_web("tg", "cb", 7, 2, 7)
         self.assertTrue(self.r._web_cfg().get("enabled"))
+
+    def test_mini_app_switch(self) -> None:
+        said: list[Any] = []
+        self.r._ack = lambda _cb, text=None, alert=False: said.append((text, alert))
+        self.r._run_bg = lambda fn, *a: fn(*a)
+        self.r._sync_app_button = mock.Mock()
+        self.r._settings.save({("web", "enabled"): True, ("web", "password"): "x", ("web", "public_url"): "", ("web", "mini_app"): False})
+        self.r._cf_web("app", "cb", 7, 2, 7)
+        self.assertEqual(said.pop(), (self.r._tr.t("web_app_needs"), True))
+        self.assertFalse(self.r._web_cfg().get("mini_app"))
+        self.r._settings.save({("web", "public_url"): "https://qbot.example.net"})
+        self.r._cf_web("app", "cb", 7, 2, 7)
+        self.assertTrue(self.r._web_cfg()["mini_app"])
+        self.r._sync_app_button.assert_called_once_with()
+        self.r._cf_web("app", "cb", 7, 2, 7)
+        self.assertFalse(self.r._web_cfg()["mini_app"])
 
     def test_url_validation_and_save(self) -> None:
         self.assertTrue(self.r._input_web_wan(7, 7, "https://qbot.example.keenetic.pro/"))

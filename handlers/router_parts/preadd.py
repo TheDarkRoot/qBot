@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import math
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -119,11 +122,16 @@ class PreaddMixin(RouterContext):
 
     def _prune_pending(self) -> None:
         now = time.monotonic()
+        gone = []
         with self._lock:
             for pid in [k for k, v in self._pending_adds.items() if (now - v["created_at"]) > _PENDING_TTL_SEC]:
-                del self._pending_adds[pid]
+                gone.append(self._pending_adds.pop(pid))
             while len(self._pending_adds) >= _MAX_PENDING_ADDS:
-                del self._pending_adds[min(self._pending_adds, key=lambda k: self._pending_adds[k]["created_at"])]
+                gone.append(self._pending_adds.pop(min(self._pending_adds, key=lambda k: self._pending_adds[k]["created_at"])))
+        for item in gone:   # a torrent added only for its file list goes with its forgotten dialog
+            if item.get("already_added_hash"):
+                with contextlib.suppress(QBittorrentError):
+                    self._qbt.delete_torrents(item["already_added_hash"], delete_files=True)
 
     def _create_pending(
         self, user_id: int, kind: str, label: str, links: list[str] | None = None, filename: str = "", content: bytes = b""
@@ -382,10 +390,11 @@ class PreaddMixin(RouterContext):
         rows.append([{"text": "↩️", "callback_data": f"pa:{pid}:bk"}])
         return self._tr.t("preadd_cat_msg"), {"inline_keyboard": rows}
 
-    def _wait_for_torrent_files(self, info_hash: str, timeout_sec: float = 4.0) -> tuple[str, list[dict[str, Any]]]:
+    def _wait_for_torrent_files(self, info_hash: str, timeout_sec: float = 4.0,
+                                wanted: Callable[[], bool] = lambda: True) -> tuple[str, list[dict[str, Any]]]:
         deadline = time.monotonic() + timeout_sec
         target = info_hash.lower()
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and wanted():
             t = self._qbt.get_torrent(target) if len(target) == 40 else None
             if t is not None:
                 h = str(t.get("hash", ""))
@@ -444,27 +453,51 @@ class PreaddMixin(RouterContext):
             raise
 
     def _fetch_magnet_metadata_inner(self, chat_id: int, msg_id: int, pid: str) -> None:
+        msg_id = self._update_msg(chat_id, msg_id, self._tr.t("preadd_fetching_meta"))
+        outcome = self._fetch_metadata(pid)
+        if outcome == "ok":
+            with self._lock:
+                text, markup = self._render_preadd_files(pid, 0)
+            self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+        elif outcome:
+            self._update_msg(chat_id, msg_id, self._tr.t("add_failed" if outcome == "failed" else "preadd_meta_timeout"))
+
+    def _fetch_metadata(self, pid: str, timeout_sec: float = 15.0, keep: bool = True) -> str:
+        """Add the magnet, wait for its file list and stop it again: "ok", "failed", "timeout" (the dialog
+        is over then), or "" when the dialog was closed meanwhile. With keep=False a torrent whose list did
+        not come is taken out again and the dialog stays open."""
         with self._lock:
             item = self._pending_adds.get(pid)
             if not item:
-                return
+                return ""
             info_hash, links, cat, seq = item["info_hash"], list(item["links"]), item["category"], item["sequential"]
-        msg_id = self._update_msg(chat_id, msg_id, self._tr.t("preadd_fetching_meta"))
-        ok = self._qbt.add_magnet(urls="\n".join(links), save_path="" if cat else self._default_save_path, category=cat, paused=False, sequential=seq, first_last_piece_prio=seq)
+        if info_hash and self._qbt.get_torrent(info_hash) is not None:
+            # Already in the list: the dialog must never take over (and on Cancel delete) that torrent.
+            with self._lock:
+                self._pending_adds.pop(pid, None)
+            return "failed"
+        ok = self._qbt.add_magnet(urls="\n".join(links), save_path="" if cat else self._default_save_path, category=cat, paused=False, sequential=seq, first_last_piece_prio=seq,
+                                  metadata_only=True)
         if not ok:
             with self._lock:
                 self._pending_adds.pop(pid, None)
-            self._update_msg(chat_id, msg_id, self._tr.t("add_failed"))
-            return
-        full_hash, qbt_files = self._wait_for_torrent_files(info_hash, timeout_sec=15.0)
+            return "failed"
+        if info_hash:
+            with contextlib.suppress(QBittorrentError):   # a full download queue would keep it waiting for ever
+                self._qbt.force_start_torrents(info_hash, value=True)
+        full_hash, qbt_files = self._wait_for_torrent_files(info_hash, timeout_sec=timeout_sec, wanted=lambda: pid in self._pending_adds)
         if not full_hash or not qbt_files:
             t = self._find_by_short_hash(info_hash[:12]) if info_hash else None
-            if t:
+            with self._lock:
+                closed = pid not in self._pending_adds
+            if t and (closed or not keep):   # it was only added for its file list
+                self._qbt.delete_torrents(str(t["hash"]), delete_files=True)
+            elif t:
                 self._qbt.pause_torrents(str(t["hash"]))
             with self._lock:
-                self._pending_adds.pop(pid, None)
-            self._update_msg(chat_id, msg_id, self._tr.t("preadd_meta_timeout"))
-            return
+                if keep:
+                    self._pending_adds.pop(pid, None)
+            return "" if closed else "timeout"
         self._qbt.pause_torrents(full_hash)
         parsed_files: list[dict[str, Any]] = []
         folders: list[str] = []
@@ -481,11 +514,15 @@ class PreaddMixin(RouterContext):
             parsed_files.append({"index": qidx, "name": pts[-1] if pts else rp, "rel_path": rp, "folder": folder, "size": int(qf.get("size", 0) or 0)})
         with self._lock:
             item = self._pending_adds.get(pid)
-            if not item:
-                return
-            item.update({"already_added_hash": full_hash, "fetching": False, "files": parsed_files, "folders": folders, "selected": {int(f["index"]) for f in parsed_files}})
-            text, markup = self._render_preadd_files(pid, 0)
-        self._update_msg(chat_id, msg_id, text, reply_markup=markup)
+        if not item:   # cancelled while waiting: the torrent was only added for its file list
+            self._qbt.delete_torrents(full_hash, delete_files=True)
+            return ""
+        timer = threading.Timer(_PENDING_TTL_SEC + 30, self._prune_pending)   # nobody may come back to this dialog
+        timer.daemon = True
+        timer.start()
+        with self._lock:
+            item.update({"already_added_hash": full_hash, "fetched_category": cat, "fetching": False, "files": parsed_files, "folders": folders, "selected": {int(f["index"]) for f in parsed_files}})
+        return "ok"
 
     def _toggle_preadd_folder(self, item: dict[str, Any], didx: int) -> None:
         if 0 <= didx < len(item["folders"]):
@@ -653,18 +690,22 @@ class PreaddMixin(RouterContext):
 
     # ---- finish ----
     def _preadd_cancel(self, call: _PreaddCall, args: list[str]) -> _View:
-        added_hash = call.item.get("already_added_hash", "")
+        self._preadd_discard(call.pid, call.item)
+        self._update_msg(call.chat_id, call.msg_id, self._tr.t("preadd_cancelled"))
+        self._ack(call.cb_id)
+        return None
+
+    def _preadd_discard(self, pid: str, item: dict[str, Any]) -> None:
+        """Close the dialog without adding; a torrent that was only added for its file list goes again."""
+        added_hash = item.get("already_added_hash", "")
         with self._lock:
-            self._pending_adds.pop(call.pid, None)
+            self._pending_adds.pop(pid, None)
         if added_hash:
             try:
                 self._qbt.delete_torrents(added_hash, delete_files=True)
             except QBittorrentError:
                 pass
-        self._update_msg(call.chat_id, call.msg_id, self._tr.t("preadd_cancelled"))
-        self._ack(call.cb_id)
-        self._finish_request(call.item, None)
-        return None
+        self._finish_request(item, None)
 
     def _preadd_confirm(self, call: _PreaddCall, args: list[str]) -> _View:
         item = call.item
@@ -682,10 +723,22 @@ class PreaddMixin(RouterContext):
         with self._lock:
             self._pending_adds.pop(call.pid, None)
         self._ack(call.cb_id)  # answered at once: adding may wait a few seconds for qBittorrent
+        _ok, done = self._preadd_commit(item)
+        self._update_msg(call.chat_id, call.msg_id, done)
+        return None
+
+    def _preadd_commit(self, item: dict[str, Any]) -> tuple[bool, str]:
+        """Add the torrent(s) of a finished dialog as chosen: (added?, text for the person)."""
+        files, selected = item["files"], item["selected"]
         added_hash = item.get("already_added_hash", "")
         self._record_adder(item)
         ok = True
         if added_hash:  # metadata was fetched by adding the magnet paused: apply the selection to it
+            if item["category"] != item.get("fetched_category", item["category"]):   # chosen after that
+                self._qbt.set_category(added_hash, item["category"])
+                target = self._preadd_target_dir(item)
+                if target:
+                    self._qbt.set_location(added_hash, target)
             self._apply_preadd_selection_to_qbt(added_hash, self._qbt.get_torrent_files(added_hash), item)
             if not item["paused"]:
                 self._qbt.resume_torrents(added_hash)
@@ -694,9 +747,8 @@ class PreaddMixin(RouterContext):
             ok, done = self._preadd_add_links(item)
         else:
             ok, done = self._preadd_add_file(item)
-        self._update_msg(call.chat_id, call.msg_id, done)
         self._finish_request(item, bool(ok))
-        return None
+        return bool(ok), done
 
     def _record_adder(self, item: dict[str, Any]) -> None:
         """Remember who added the torrent(s): finish notice, "My torrents", daily limit (core/adders.py)."""

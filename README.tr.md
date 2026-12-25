@@ -1,5 +1,5 @@
 <p align="center"><a href="https://github.com/TheDarkRoot"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.45.0</b></h2>
+<h2 align="center"><b>qBot v2.46.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -23,8 +23,9 @@
 # Açıklama
 
 - **qBittorrent** (WebUI API v2) ile **Entware** için hafif, sıfır bağımlılıklı bir Telegram kontrol botu; **Keenetic (Entware)**, **OpenWrt** ve **Raspberry Pi** gibi belleği kısıtlı cihazlarda ve standart **Linux / Windows** sistemlerde 7/24 çalışmak için tasarlandı.
-- Yalnızca **Python 3 standart kütüphanesiyle** yazıldı (hiç `pip` paketi yok): düşük RAM kullanımı, iş parçacığı güvenli arka plan görevleri, atomik kalıcılık, tek komutla özerk kurulum, canlı pano ve bot içi `/settings` — yani `config.json`'ı hiç elle düzenlemeniz gerekmez. **17 dilde** tamamen yerelleştirilmiştir (**dil başına 1.323 eşzamanlanmış anahtar**, dilin desteklediği yerlerde gerçek çoğul biçimleriyle).
+- Yalnızca **Python 3 standart kütüphanesiyle** yazıldı (hiç `pip` paketi yok): düşük RAM kullanımı, iş parçacığı güvenli arka plan görevleri, atomik kalıcılık, tek komutla özerk kurulum, canlı pano ve bot içi `/settings` — yani `config.json`'ı hiç elle düzenlemeniz gerekmez. **17 dilde** tamamen yerelleştirilmiştir (**dil başına 1.327 sohbet ve 1.602 Mini App metni**, dilin desteklediği yerlerde gerçek çoğul biçimleriyle).
 - Torrent'in ötesinde: **Windows PC'lerinizi uyandırabilir, kapatabilir, uyutabilir ve yeniden başlatabilir** (zamanlamayla da), yönlendiricide **PIN korumalı bir kabuk** açabilir, Telegram'dan veya (KeenDNS üzerinden) parola korumalı bir web sayfasından **dosyalara göz atıp yönetebilir**, diskinizi koruyup doluluğunu önceden tahmin edebilir, disklerinizin **S.M.A.R.T.** sağlığını okuyabilir, internet bağlantınızı izleyebilir, istediğinizde ya da zamanlanmış **hız testi** çalıştırabilir, **biten dosyaları size gönderebilir**, kayıtlı aramalarınızın **yeni sürümlerini takip edebilir**, kendi **Prowlarr / Jackett**'inizde arama yapabilir, **Jellyfin / Emby / Plex**'e yeniden tarama yaptırabilir, önemli uyarıları **ntfy / Gotify**'a kopyalayabilir ve size **haftalık şifreli yedekler** gönderebilir. Ayrıca harici bir **heartbeat (nabız) monitörüne** rapor verir, elektrik kesintileri ve çökmelerden sağ çıkar ve kendini GitHub'dan güvenle, otomatik geri alma ile günceller.
+- **v2.46 ile gelen yenilik: [Mini App](#mini-app).** Botun bütün yetenekleri Telegram'ın içinde bir uygulama olarak: canlı ana menü, torrentler, fotoğraf galerili dosyalar, disk sağlığı, terminal ve bütün ayarlar. Kendi cihazınızda çalışır ve siz açana kadar kapalıdır.
 - Bu yazılımın geliştiricisi: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Resmî sosyal medya hesapları: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
 
@@ -38,6 +39,23 @@
   `🇹🇷 Türkçe` &bull; `🇬🇧 English` &bull; `🇩🇪 Deutsch` &bull; `🇫🇷 Français` &bull; `🇮🇹 Italiano` &bull; `🇪🇸 Español` &bull; `🇵🇹 Português` &bull; `🇮🇩 Bahasa Indonesia` &bull; `🇷🇺 Русский` &bull; `🇺🇦 Українська` &bull; `🇮🇷 فارسی` &bull; `🇸🇦 العربية` &bull; `🇨🇳 简体中文` &bull; `🇯🇵 日本語` &bull; `🇰🇷 한국어` &bull; `🇵🇱 Polski` &bull; `🇻🇳 Tiếng Việt`
 - [x] **Üç rol:** yöneticiler (her şey), **operatörler** (tam torrent kontrolü; ayar ya da sistem erişimi yok) ve salt-okunur kullanıcılar. Kullanıcılar torrent'leri doğrudan ekler ya da **yöneticilerden onay ister**, **günlük torrent veya gigabayt sayısıyla** sınırlanabilir (herkes için ya da **kişi başına**), **kendi kategorisi ve klasörü** verilebilir ve **yalnızca kendi torrent'lerini görmekle** sınırlanabilir. Bot aracılığıyla torrent ekleyen kişiye torrent bittiğinde haber verilir (`/me`'den kapatılabilir) ve yeni kullanıcılar botu **Telegram uygulama dilinde** görür.
 - [x] Yönlendiricinin saati UTC'de çalışsa bile, botun gösterdiği her zamanlama ve saat için **sizin saat diliminiz**.
+
+<a id="mini-app"></a>
+### 📱 Mini App (siz açana kadar kapalı)
+
+| Özellik | Ne yapar |
+|---|---|
+| **Ana menü** | Grafikli canlı hızlar (canlı ya da 24 saat), torrentler, diskler, bellek ve sıcaklık, bilgisayarlar ve terminal. **Dikkat kartı** yalnızca ilgilenmeniz gereken bir şey olduğunda çıkar: hatalı torrent, dolan disk, bekleyen istek, güncelleme. Herkes kendi kartlarını sıralar ve gizler. |
+| **Torrentler** | Filtreli, aramalı ve toplu işlemli liste; her torrentin dosyaları, izleyicileri, eşleri ve sınırları; dosya seçerek ekleme; arama motorları, RSS ve kategoriler. |
+| **Dosyalar** | Kopyalama, taşıma, yeniden adlandırma, yükleme, çöp kutusu ve paylaşım bağlantıları. Küçük resimli **fotoğraf galerisi**, **tam ekran gösterici** (kaydırma, iki parmakla yakınlaştırma, çift dokunma), HEIC fotoğraflar, video ve müzik; diski neyin doldurduğunu istediğiniz sırayla gösteren **klasör boyutları**. |
+| **Sistem** | S.M.A.R.T. ve testler, hız testi, trafik, servisler, paketler, günlükler ve güncellemeler; bellek ve sıcaklığın **24 saatlik grafiği**. |
+| **Bilgisayar ve terminal** | Bilgisayarlarınızı açma, uyutma, yeniden başlatma ve kapatma, zamanlamayla da; hazır komutlarıyla PIN korumalı kabuk. |
+| **Parmak izi** | Kritik işlemleri PIN yerine parmak izinizle ya da yüzünüzle onaylayın. PIN yedek olarak kalır, PIN değişince bütün parmak izleri kapanır. |
+| **Bildirimden sayfaya** | Bildirimlerdeki **Uygulamada aç** düğmesi, bildirimin anlattığı torrenti ya da sayfayı açar. |
+| **Her şeyi bulun** | Sayfa, ayar ve torrentler için tek arama kutusu. Tam ekran ve telefonun ana ekranına kısayol isteğe bağlıdır (Telegram 8.0+). |
+| **Aynı kurallar** | Sohbetteki roller, PIN, limitler ve denetim günlüğü burada da geçerlidir. Operatörler ve salt-okunur kullanıcılar yalnızca kullanabileceklerini görür. 17 dilin tümü, açık ve koyu görünüm. |
+
+Nasıl açılır: [İsteğe Bağlı Özellikler](#istege-bagli-ozellikler) → **Mini App**.
 
 ### 📥 Torrent'ler
 
@@ -91,7 +109,7 @@
 | **PIN ve denetim günlüğü** | 6–12 haneli bir PIN kritik işlemleri korur. Beş yanlış giriş kullanıcıyı 15 dakika kilitler, her seferinde ikiye katlanır (yeniden başlatmalar arasında korunur) ve diğer yöneticilere haber verilir. PIN'den sonra işlemin sonucu (ya da hatası) komut isteminin yerini alır, böylece istem ekranda kalmaz. Denetim günlüğü (`/audit`) her kritik işlemi kaydeder. Varsayılan olarak yalnızca özel sohbetler. |
 | **Elektrik kesintisi, çökme ve donmalardan sağ çıkar** | Entware'de bir süpervizör qBot'u çökme sonrası yeniden başlatır ve qBot yanıt vermeyi keserse kendini yeniden başlatır; bir sonraki açılış nedenini **tek mesajda** söyler (son günlük satırlarıyla) ya da yönlendiricinin yeniden başladığını (çekirdeğin boot id'siyle, böylece yanlış saat yanıltamaz). `config.json` ve `state.json` atomik olarak yazılır ve bir elektrik kesintisi onları bozarsa otomatik kullanılan bir `.bak` kopyası tutar. qBittorrent parolayı reddederse ya da kapalıysa, qBot yine de başlar; böylece Telegram'dan düzeltebilirsiniz. Çevrimdışıyken basılan butonlar ve gönderilen komutlar tekrar oynatılmaz. Yeniden başlatmadan sonra, daha önce bildirilen torrent'ler qBittorrent onları hâlâ yüklerken bile **asla yeniden bildirilmez**; yönlendiricinin saati henüz ayarlı değilse zamanlamalar ve günlük görevler bunu bekler. Elektrik kesintisiyle yarıda kalan bir güncelleme sonraki açılışta geri alınır ve durma saniyeler sürer (Telegram beklemesi kısa kesilir). |
 | **Duyarlı** | Sohbetler paralel işlenir (her sohbette sırayla), böylece yavaş bir işlem diğerlerini engellemez. Butonlar anında yanıt verir ve bildirici qBittorrent'in artımlı `sync/maindata`'sını okur. |
-| **Kalite kapısı** | Python 3.11 / 3.12 / 3.13 / 3.14 üzerinde 671 otomatik test. Bir tarayıcı her komutu 17 dilde gönderir, 4.000'den fazla butona basar ve her istemi yanıtlar, her mesajı Telegram'ın kurallarına karşı denetler. Bir kez çıplak botta, bir kez tüm arka plan servisleri ve isteğe bağlı özellikler açıkken ve bir kez operatör olarak çalışır. CI ayrıca bir kapsam kapısı, shellcheck, karmaşıklık tavanlı ruff ve mypy'yi, SHA ile sabitlenmiş eylemlerle zorunlu kılar. |
+| **Kalite kapısı** | Python 3.11 / 3.12 / 3.13 / 3.14 üzerinde 887 otomatik test. Bir tarayıcı her komutu 17 dilde gönderir, 4.000'den fazla butona basar ve her istemi yanıtlar, her mesajı Telegram'ın kurallarına karşı denetler. Bir kez çıplak botta, bir kez tüm arka plan servisleri ve isteğe bağlı özellikler açıkken ve bir kez operatör olarak çalışır. CI ayrıca bir kapsam kapısı, shellcheck, karmaşıklık tavanlı ruff ve mypy'yi, SHA ile sabitlenmiş eylemlerle zorunlu kılar. |
 
 <a id="komutlar"></a>
 # Komutlar
@@ -217,6 +235,22 @@ Servis günlüğü `/tmp/qbot.log`'a yazılır (512 KB altında tutulur). `S99qb
 
 <a id="istege-bagli-ozellikler"></a>
 # İsteğe Bağlı Özellikler
+
+<details>
+<summary><b>📱 Mini App — Telegram'ın içinde uygulama olarak qBot</b></summary>
+
+Telegram, Mini App'leri yalnızca **HTTPS** ile açar; bu yüzden cihazınızın `https://` ile başlayan bir adresi olmalıdır. Keenetic'te bunu KeenDNS ücretsiz verir.
+
+1. **Adres:** KeenDNS'te bir adı (örn. `qbot.adiniz.keenetic.pro`) **Bu Keenetic cihazı**, protokol **HTTP**, port **7268**'e yönlendirin. Ziyaretçiler yine HTTPS kullanır. Diğer sistemlerde `127.0.0.1:7268`'e yönlendiren, sertifikalı bir ters vekil (reverse proxy) kullanın.
+2. **Bot:** Ayarlar → Güvenlik & Erişim → Güvenlik & Bağlantı → **🔗 İndirme bağlantıları**. Güçlü bir web parolası ve dış adresi (`https://qbot.adiniz.keenetic.pro`) ayarlayın, sunucuyu açın, sonra **Mini App**'e dokunun.
+3. Sohbetten çıkıp yeniden girin: mesaj kutusunun yanındaki **qBot** düğmesi uygulamayı açar.
+
+**Giriş** için parola gerekmez: kim olduğunuzu Telegram imzalar, qBot bu imzayı kendi bot token'ıyla denetler ve rolünüzü uygular. Yalnızca adresi bilmek içeri girmeye yetmez.
+
+**Parmak izi:** uygulamada Ayarlar → Güvenlik. PIN'i bir kez sorar. **Görünüm:** ana menü kartlarının sırası, tam ekran ve ana ekran kısayolu. Kısayol uygulama yerine sohbeti açarsa aynı adresi (sonuna `/app` ekleyerek) [@BotFather](https://t.me/BotFather)'da botun ana uygulaması (Main App) olarak tanımlayın.
+
+Sayfa başka sunuculardan hiçbir şey yüklemez ve ek paket istemez. HEIC fotoğrafları telefonunuz açar; tarayıcısı açamıyorsa fotoğraf yine indirilebilir.
+</details>
 
 <details>
 <summary><b>💻 Bilgisayarım — Wake-on-LAN, uzaktan kapatma / uyutma / yeniden başlatma ve zamanlamalar (Windows 11)</b></summary>
@@ -459,6 +493,7 @@ Yedek, yönlendiricinin şu an sahip olduğundan daha fazla boş RAM'i olan bir 
 - PIN'ler 6–12 hanelidir. Beş yanlış giriş kullanıcıyı 15 dakika kilitler, her kilitlenmede 24 saate kadar ikiye katlanır; kilitlenme yeniden başlatmalar arasında korunur ve diğer yöneticilere haber verilir.
 - qBot'un PC'leriniz için kullandığı SSH anahtarı, PC'de dört güç komutuyla ve yönlendiricinin adresiyle kısıtlanır.
 - Watchdog / OOM yeniden başlatma komutları beyaz listededir; özel komutlar yalnızca cihazda `config.json` düzenlenerek mümkündür.
+- Mini App varsayılan olarak kapalıdır. Her giriş, Telegram'ın bot token'ınızla ürettiği imzaya karşı denetlenir ve bu imza bir saat geçerlidir; oturumlar yalnızca bellekte tutulur, kritik işlemler PIN (ya da ona bağlı parmak izi) ister ve sıkı bir içerik politikası sayfaya yabancı kod girmesini engeller.
 - İsteğe bağlı web Dosya Yöneticisi, `web.enabled` **ve** bir `web.password` ayarlayana kadar kapalıdır; parolasız asla başlamaz. `127.0.0.1`'e bağlanır (KeenDNS herkese açık alan adını ona yönlendirir); yalnızca özel bir yerel adres ayarlarsanız o tek LAN adresini de dinler, HttpOnly + SameSite=Strict oturum çerezleri, her değişiklikte bir CSRF jetonu ve kilitlenmeli adres başına giriş hız sınırı kullanır. Uzun, benzersiz bir parola kullanın ve sayfayı `https://` adresinden açın.
 - Güvenli Tam Yedekler gizli bilgi içermez. Şifreli yedekler v2 biçimini kullanır:
   - **scrypt** (N=2¹⁷, r=8, p=1 — 128 MiB — OWASP parametre kümeleri boyunca boş RAM'e göre küçültülür) ya da PBKDF2-HMAC-SHA512 (600.000 yineleme);
@@ -492,6 +527,7 @@ handlers/          yönlendirici (router.py), yönlendirme tablosu (routing.py),
 core/              yapılandırma ve ayar deposu, güvenlik, yedek şifreleme, otomasyonlar, bildirici, dağıtıcı, heartbeat, i18n …
 monitor/           sistem bilgisi, diskler ve S.M.A.R.T., hız testi, ağ, Entware işlemleri, yedekler, sağlık izleyici
 api/, telegram/    qBittorrent WebUI API v2 ve Telegram Bot API için stdlib HTTP istemcileri
+webapp/            Mini App sayfası (betikler, stil, simgeler, 17 dil); API'si handlers/miniapp/ içinde
 locales/           17 dil dosyası        deploy/   S99qbot, systemd unit, güvenli güncelleyici      tests/   otomatik testler
 ```
 
@@ -502,6 +538,18 @@ locales/           17 dil dosyası        deploy/   S99qbot, systemd unit, güve
 
 <a id="ekran-goruntuleri"></a>
 # Ekran Görüntüleri
+
+### 📱 Mini App
+
+<p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2004.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2004.png" alt="Mini App: ana menü, torrentler ve torrent ayrıntıları" width="100%"></a></p>
+
+<p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2005.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2005.png" alt="Mini App: diskler, fotoğraf galerisi, gösterici ve klasör boyutları" width="100%"></a></p>
+
+<p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2006.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2006.png" alt="Mini App: sistem, disk sağlığı, hız testi ve trafik" width="100%"></a></p>
+
+<p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2007.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2007.png" alt="Mini App: bilgisayar, terminal, güvenlik ve ayarlar" width="100%"></a></p>
+
+### 💬 Sohbet
 
 <p align="center"><a href="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2001.png"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Screenshots/qBot%20Tr%2001.png" alt="qBot: torrentleriniz, modeminiz ve bilgisayarınız tek bir Telegram sohbetinde" width="100%"></a></p>
 

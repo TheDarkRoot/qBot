@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 from typing import Any
 
+from handlers.features._shared import auto_hour
 from handlers.router_parts.base import RouterContext
 from telegram.client import TelegramError, escape_html
 
@@ -57,14 +58,7 @@ class SpeedtestMixin(RouterContext):
             res = run_speedtest(providers=provs)
             msg = self._format_speedtest_report(res)
             if res["ok"]:
-                self._speedtest_history_add({
-                    "when": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                    "down": round(float(res["download_mbps"]), 1),
-                    "up": round(float(res["upload_mbps"]), 1),
-                    "ping": round(float(res["ping_ms"]), 0) if res["ping_ms"] >= 0 else -1,
-                    "server": str(res.get("server") or ""),
-                    "report": msg,
-                })
+                self._speedtest_record(res, msg)
             self._send_msg(chat_id, msg)   # standalone notification, not embedded in a menu
             if i + 1 < len(jobs):
                 time.sleep(SPEEDTEST_SOURCE_GAP_SEC)   # let the line settle before the next provider
@@ -101,6 +95,17 @@ class SpeedtestMixin(RouterContext):
         if os_label:
             lines += ["", t("st_os_line", os=escape_html(os_label))]
         return "\n".join(lines)
+
+    def _speedtest_record(self, res: dict[str, Any], report: str) -> None:
+        self._speedtest_history_add({
+            "when": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "down": round(float(res["download_mbps"]), 1),
+            "up": round(float(res["upload_mbps"]), 1),
+            "ping": round(float(res["ping_ms"])) if res["ping_ms"] >= 0 else -1,
+            "server": str(res.get("server") or ""),
+            "scores": dict(res.get("scores") or {}),
+            "report": report,
+        })
 
     def _speedtest_history_add(self, entry: dict[str, Any]) -> None:
         if self._state is None:
@@ -174,7 +179,7 @@ class SpeedtestMixin(RouterContext):
         sec = self._cfg_section("speedtest")
         on = bool(sec.get("auto_enabled"))
         freq = str(sec.get("auto_frequency") or "weekly")
-        hour = int(sec.get("auto_hour", 4) or 4)
+        hour = auto_hour(sec)
         chosen = [str(s).lower() for s in (sec.get("auto_sources") or [])]
         freq_lbl = {"daily": t("smart_auto_daily"), "weekly": t("smart_auto_weekly"),
                     "monthly": t("smart_auto_monthly")}.get(freq, freq)
@@ -211,7 +216,7 @@ class SpeedtestMixin(RouterContext):
         sec = self._cfg_section("speedtest")
         if not sec.get("auto_enabled"):
             return
-        if now.hour != int(sec.get("auto_hour", 4) or 4):
+        if now.hour != auto_hour(sec):
             return
         today = now.strftime("%Y-%m-%d")
         if str(sec.get("auto_last_run") or "") == today:

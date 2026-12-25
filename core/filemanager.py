@@ -14,10 +14,12 @@ One tested place for every path-touching action, so both front-ends behave the s
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import shutil
 import stat
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +33,12 @@ ERR_NOT_DIR = "not_dir"
 ERR_INVALID_NAME = "invalid_name"
 ERR_TOO_LARGE = "too_large"
 ERR_IO = "io_error"
+ERR_INSIDE = "inside_itself"
+ERR_NO_SPACE = "no_space"
+ERR_CHANGED = "changed"
+ERR_NOT_TEXT = "not_text"
+
+Tick = Callable[[int], None]
 
 
 class FileManagerError(Exception):
@@ -68,6 +76,32 @@ def _touch(path: str) -> None:
     """Create an empty file, failing (not truncating) if one already exists."""
     with open(path, "x"):
         pass
+
+
+def _same(a: str, b: str) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def total_size(path: str) -> int:
+    """Bytes a copy of this file or folder needs (links are not followed)."""
+    try:
+        if os.path.islink(path):
+            return 0
+        if not os.path.isdir(path):
+            return os.path.getsize(path)
+        total = 0
+        for root, _dirs, files in os.walk(path, followlinks=False):
+            for name in files:
+                full = os.path.join(root, name)
+                with contextlib.suppress(OSError):
+                    if not os.path.islink(full):
+                        total += os.path.getsize(full)
+        return total
+    except OSError:
+        return 0
 
 
 class FileManager:
@@ -112,6 +146,17 @@ class FileManager:
         else:
             parent = os.path.realpath(os.path.dirname(raw))
             real = os.path.join(parent, os.path.basename(raw))
+        if not self._within_roots(real):
+            raise FileManagerError(ERR_NOT_ALLOWED, path)
+        return real
+
+    def item(self, path: str) -> str:
+        """Like resolve(), but a symlink stays the link itself: renaming, moving or deleting a link must
+        never touch the file it points to (Entware's /opt/bin is full of them)."""
+        if not path:
+            raise FileManagerError(ERR_INVALID_NAME, "empty path")
+        raw = os.path.abspath(path)
+        real = os.path.join(os.path.realpath(os.path.dirname(raw)), os.path.basename(raw)) if raw != "/" else raw
         if not self._within_roots(real):
             raise FileManagerError(ERR_NOT_ALLOWED, path)
         return real
@@ -204,53 +249,104 @@ class FileManager:
         self._require_write()
         if not _is_valid_name(new_name):
             raise FileManagerError(ERR_INVALID_NAME, new_name)
-        real = self.resolve(path)
+        real = self.item(path)
         if self._is_root(real):
             raise FileManagerError(ERR_NOT_ALLOWED, "root")
         if not os.path.lexists(real):
             raise FileManagerError(ERR_NOT_FOUND, path)
         target = os.path.join(os.path.dirname(real), new_name)
-        if os.path.lexists(target):
-            raise FileManagerError(ERR_EXISTS, new_name)
+        if os.path.lexists(target) and not (new_name.lower() == os.path.basename(real).lower() and _same(real, target)):
+            raise FileManagerError(ERR_EXISTS, new_name)   # (exFAT finds "A.txt" when only "a.txt" exists)
         self._do(os.rename, real, target)
         return target
 
-    def move(self, path: str, dest_dir: str) -> str:
-        """Move an item into dest_dir (which must exist and be a directory); refuses to overwrite."""
-        self._require_write()
-        real = self.resolve(path)
+    def move(self, path: str, dest_dir: str, tick: Tick | None = None) -> str:
+        """Move an item into dest_dir (which must exist and be a directory); refuses to overwrite. Within one
+        filesystem it is a rename; to another one the item is copied completely before the original goes."""
+        real, target = self._transfer(path, dest_dir)
         if self._is_root(real):
             raise FileManagerError(ERR_NOT_ALLOWED, "root")
-        if not os.path.lexists(real):
-            raise FileManagerError(ERR_NOT_FOUND, path)
-        dreal = self.resolve(dest_dir)
-        if not os.path.isdir(dreal):
-            raise FileManagerError(ERR_NOT_DIR, dest_dir)
-        target = os.path.join(dreal, os.path.basename(real))
-        if os.path.realpath(target) == real:
+        if target == real:
             return real   # moving into its own directory: nothing to do
-        if os.path.lexists(target):
-            raise FileManagerError(ERR_EXISTS, os.path.basename(real))
-        self._do(shutil.move, real, target)
+        try:
+            os.rename(real, target)
+            return target
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                self._do(os.rename, real, target)   # the same failure again, as a FileManagerError
+        self._copy_item(real, target, tick)
+        self._do(shutil.rmtree if os.path.isdir(real) and not os.path.islink(real) else os.remove, real)
         return target
 
-    def copy(self, path: str, dest_dir: str) -> str:
-        """Copy a file or a directory into dest_dir (which must exist); refuses to overwrite."""
+    def copy(self, path: str, dest_dir: str, tick: Tick | None = None) -> str:
+        """Copy a file or a directory into dest_dir (which must exist); refuses to overwrite. `tick` hears
+        of every copied block and may stop the copy by raising; nothing half-copied is left behind."""
+        real, target = self._transfer(path, dest_dir)
+        if target == real:
+            raise FileManagerError(ERR_EXISTS, os.path.basename(real))
+        self._copy_item(real, target, tick)
+        return target
+
+    def _transfer(self, path: str, dest_dir: str) -> tuple[str, str]:
+        """(source, target) of a move or copy, checked."""
         self._require_write()
-        real = self.resolve(path)
+        real = self.item(path)
         if not os.path.lexists(real):
             raise FileManagerError(ERR_NOT_FOUND, path)
+        self.resolve(real)   # what a link points to must be inside the roots too
         dreal = self.resolve(dest_dir)
         if not os.path.isdir(dreal):
             raise FileManagerError(ERR_NOT_DIR, dest_dir)
+        if os.path.isdir(real) and not os.path.islink(real) and (dreal + "/").startswith(real.rstrip("/") + "/"):
+            raise FileManagerError(ERR_INSIDE, dest_dir)   # a folder into itself would never end
         target = os.path.join(dreal, os.path.basename(real))
-        if os.path.lexists(target):
+        if target != real and os.path.lexists(target):
             raise FileManagerError(ERR_EXISTS, os.path.basename(real))
-        if os.path.isdir(real) and not os.path.islink(real):
-            self._do(shutil.copytree, real, target)
-        else:
-            self._do(shutil.copy2, real, target)
-        return target
+        return real, target
+
+    def _copy_item(self, real: str, target: str, tick: Tick | None) -> None:
+        need = total_size(real)
+        try:
+            free = shutil.disk_usage(os.path.dirname(target)).free
+        except OSError:
+            free = need
+        if need > free:
+            raise FileManagerError(ERR_NO_SPACE, str(need - free))
+        try:
+            self._do(self._copy_tree, real, target, tick)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                if os.path.isdir(target) and not os.path.islink(target):
+                    shutil.rmtree(target)
+                else:
+                    os.remove(target)
+            raise
+
+    def _copy_tree(self, src: str, dst: str, tick: Tick | None) -> None:
+        if os.path.islink(src):
+            try:
+                os.symlink(os.readlink(src), dst)
+            except OSError:   # FAT and exFAT know no links: the content instead, when it is a file
+                if os.path.isfile(src):
+                    self._copy_file(self.resolve(src), dst, tick)
+        elif os.path.isdir(src):
+            os.mkdir(dst)
+            for name in sorted(os.listdir(src)):
+                self._copy_tree(os.path.join(src, name), os.path.join(dst, name), tick)
+            with contextlib.suppress(OSError):
+                shutil.copystat(src, dst)
+        elif os.path.isfile(src):   # sockets and pipes are left out
+            self._copy_file(src, dst, tick)
+
+    @staticmethod
+    def _copy_file(src: str, dst: str, tick: Tick | None) -> None:
+        with open(src, "rb") as fin, open(dst, "xb") as fout:
+            while chunk := fin.read(1024 * 1024):
+                fout.write(chunk)
+                if tick is not None:
+                    tick(len(chunk))
+        with contextlib.suppress(OSError):   # some filesystems keep no permissions
+            shutil.copystat(src, dst)
 
     def make_dir(self, parent: str, name: str) -> str:
         self._require_write()
@@ -291,11 +387,69 @@ class FileManager:
             raise FileManagerError(ERR_NOT_DIR, parent)
         return os.path.join(preal, name)
 
+    # ---- text files ----
+
+    TEXT_MAX = 256 * 1024
+
+    def read_text(self, path: str) -> tuple[str, int]:
+        """(text, change stamp) of a small UTF-8 file."""
+        real, _size = self.open_for_download(path, self.TEXT_MAX)
+        if not os.path.isfile(real):
+            raise FileManagerError(ERR_NOT_ALLOWED, "not a regular file")
+        try:
+            with open(real, "rb") as fh:
+                raw = fh.read(self.TEXT_MAX + 1)
+                stamp = os.fstat(fh.fileno()).st_mtime_ns
+            if len(raw) > self.TEXT_MAX:   # files under /proc report no size
+                raise FileManagerError(ERR_TOO_LARGE, path)
+            if b"\x00" in raw:
+                raise FileManagerError(ERR_NOT_TEXT, path)
+            return raw.decode("utf-8"), stamp
+        except UnicodeDecodeError as exc:
+            raise FileManagerError(ERR_NOT_TEXT, path) from exc
+        except PermissionError as exc:
+            raise FileManagerError(ERR_PERMISSION, str(exc)) from exc
+        except OSError as exc:
+            raise FileManagerError(ERR_IO, str(exc)) from exc
+
+    def write_text(self, path: str, text: str, stamp: int) -> int:
+        """Replace a text file that nobody changed since it was read (`stamp`); returns the new stamp. It is
+        written next to it first, so a full disk or a power cut never leaves half a file."""
+        self._require_write()
+        old, now = self.read_text(path)
+        if now != stamp:
+            raise FileManagerError(ERR_CHANGED, path)
+        if "\r\n" in old and "\r\n" not in text:   # a browser hands back plain line ends
+            text = text.replace("\n", "\r\n")
+        raw = text.encode("utf-8")
+        if len(raw) > self.TEXT_MAX:
+            raise FileManagerError(ERR_TOO_LARGE, str(len(raw)))
+        real = self.resolve(path)
+        tmp = f"{real}.qbot-{os.getpid()}.tmp"
+
+        def write() -> None:
+            info = os.stat(real)
+            try:
+                with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+                    fh.write(raw)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                with contextlib.suppress(OSError):
+                    os.chown(tmp, info.st_uid, info.st_gid)
+                with contextlib.suppress(OSError):
+                    os.chmod(tmp, stat.S_IMODE(info.st_mode))
+                os.replace(tmp, real)
+            finally:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp)
+        self._do(write)
+        return os.stat(real).st_mtime_ns
+
     def delete(self, path: str, recursive: bool = False) -> bool:
         """Delete a file, a symlink, or a directory. A non-empty directory needs recursive=True. This is
         irreversible, so the front-ends confirm first. Refuses to delete a root."""
         self._require_write()
-        real = self.resolve(path)
+        real = self.item(path)
         if self._is_root(real):
             raise FileManagerError(ERR_NOT_ALLOWED, "root")
         if not os.path.lexists(real):
@@ -322,7 +476,7 @@ class FileManager:
     def _fs_root(path: str) -> str:
         """The mount point containing path (walk up while the device id stays the same)."""
         try:
-            dev = os.stat(path).st_dev
+            dev = os.lstat(path).st_dev   # a link lives where it is, not where it points
         except OSError:
             return os.path.dirname(path) or "/"
         cur = path
@@ -352,7 +506,7 @@ class FileManager:
         """Move an item into a trash folder on its own filesystem (a fast same-fs rename), remembering its
         original location so it can be restored. Raises like delete()."""
         self._require_write()
-        real = self.resolve(path)
+        real = self.item(path)
         if self._is_root(real):
             raise FileManagerError(ERR_NOT_ALLOWED, "root")
         if not os.path.lexists(real):
@@ -406,7 +560,7 @@ class FileManager:
     def restore(self, trashed_path: str) -> str:
         """Move a trashed item back to where it came from; fails if the target already exists."""
         self._require_write()
-        real = self.resolve(trashed_path)
+        real = self.item(trashed_path)
         if self.TRASH_DIR not in real.split(os.sep) or not os.path.lexists(real):
             raise FileManagerError(ERR_NOT_FOUND, trashed_path)
         original = ""
@@ -417,9 +571,10 @@ class FileManager:
             pass
         if not original:
             raise FileManagerError(ERR_IO, "no original path")
+        original = self.item(original)
         if os.path.lexists(original):
             raise FileManagerError(ERR_EXISTS, os.path.basename(original))
-        os.makedirs(os.path.dirname(original), exist_ok=True)
+        self._do(lambda: os.makedirs(os.path.dirname(original), exist_ok=True))
         self._do(os.rename, real, original)
         with contextlib.suppress(OSError):
             os.remove(real + ".meta")
@@ -428,7 +583,7 @@ class FileManager:
     def purge(self, trashed_path: str) -> bool:
         """Permanently delete a single trashed item (and its sidecar)."""
         self._require_write()
-        real = self.resolve(trashed_path)
+        real = self.item(trashed_path)
         if self.TRASH_DIR not in real.split(os.sep) or not os.path.lexists(real):
             raise FileManagerError(ERR_NOT_FOUND, trashed_path)
         if os.path.islink(real) or not os.path.isdir(real):

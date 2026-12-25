@@ -95,6 +95,11 @@ class WatchlistMixin(AutomationContext):
             hit = self._watch_hits.get(hit_id)
             return dict(hit) if hit else None
 
+    def recent_watch_hits(self) -> list[tuple[str, dict[str, Any]]]:
+        """(id, hit) of the new results found lately, newest first (for the Mini App)."""
+        with self._lock:
+            return [(k, dict(v)) for k, v in reversed(self._watch_hits.items())]
+
     def _check_watchlist_once(self, now: float | None = None) -> None:
         cfg = self.get_watchlist_config()
         if not cfg["enabled"] or not cfg["items"] or self._state is None:
@@ -141,6 +146,8 @@ class WatchlistMixin(AutomationContext):
             return []
         if notify:
             self._send_watch_alert(item["q"], new[:5], len(new))
+        else:   # looked up from the Mini App, which lists them itself
+            self._remember_hits(new[:20])
         return new
 
     def _remember_hits(self, results: list[dict[str, Any]]) -> list[str]:
@@ -149,7 +156,8 @@ class WatchlistMixin(AutomationContext):
             for r in results:
                 hit_id = str(next(self._watch_counter))
                 self._watch_hits[hit_id] = {"title": str(r.get("title") or ""),
-                                            "magnet": str(r.get("magnet") or r.get("link") or "")}
+                                            "magnet": str(r.get("magnet") or r.get("link") or ""),
+                                            "size": int(r.get("size") or 0), "seeders": int(r.get("seeders") or 0)}
                 ids.append(hit_id)
             for old in list(self._watch_hits)[: max(0, len(self._watch_hits) - MAX_HITS_KEPT)]:
                 del self._watch_hits[old]

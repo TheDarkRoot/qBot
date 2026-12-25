@@ -6,6 +6,7 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from core.filemanager import (
     ERR_EXISTS,
@@ -71,6 +72,46 @@ class PathSafetyTests(FileManagerTestBase):
         with self.assertRaises(FileManagerError) as c:
             self.fm.list_dir(self.p("..", ".."))
         self.assertEqual(c.exception.code, ERR_NOT_ALLOWED)
+
+    @unittest.skipUnless(os.name == "posix", "symlink")
+    def test_a_link_is_changed_itself_never_its_target(self) -> None:
+        """Entware's commands are mostly links to one program: deleting a link must not take the program."""
+        os.symlink(self.p("a.txt"), self.p("link"))
+        self.fm.rename(self.p("link"), "link2")
+        self.assertTrue(os.path.islink(self.p("link2")) and os.path.isfile(self.p("a.txt")))
+        self.fm.move(self.p("link2"), self.p("sub"))
+        self.assertTrue(os.path.islink(self.p("sub", "link2")))
+        trashed = self.fm.trash(self.p("sub", "link2"))
+        self.assertTrue(os.path.islink(trashed) and os.path.isfile(self.p("a.txt")))
+        self.fm.restore(trashed)
+        self.assertTrue(os.path.islink(self.p("sub", "link2")))
+        self.fm.purge(self.fm.trash(self.p("sub", "link2")))
+        os.symlink(self.p("a.txt"), self.p("link"))
+        self.fm.delete(self.p("link"))
+        self.assertTrue(os.path.isfile(self.p("a.txt")) and not os.path.lexists(self.p("link")))
+
+    def test_move_to_another_disk_copies_first(self) -> None:
+        import errno
+        real_rename = os.rename
+
+        def rename(a: str, b: str) -> None:
+            if a == self.p("sub"):
+                raise OSError(errno.EXDEV, "other disk")
+            real_rename(a, b)
+        os.mkdir(self.p("dst"))
+        seen: list[int] = []
+        with mock.patch("core.filemanager.os.rename", rename):
+            self.fm.move(self.p("sub"), self.p("dst"), seen.append)
+        self.assertTrue(os.path.isfile(self.p("dst", "sub", "b.txt")) and not os.path.exists(self.p("sub")) and seen)
+
+    def test_no_room_and_folder_into_itself(self) -> None:
+        with mock.patch("core.filemanager.shutil.disk_usage", return_value=mock.Mock(free=0)), self.assertRaises(FileManagerError) as ctx:
+            self.fm.copy(self.p("a.txt"), self.p("sub"))
+        self.assertEqual(ctx.exception.code, "no_space")
+        for call in (self.fm.copy, self.fm.move):
+            with self.assertRaises(FileManagerError) as ctx:
+                call(self.p("sub"), self.p("sub"))
+            self.assertEqual(ctx.exception.code, "inside_itself")
 
     def test_symlink_escape_is_blocked(self) -> None:
         with TemporaryDirectory() as outside:

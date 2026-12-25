@@ -67,6 +67,7 @@ class Session:
     proc: subprocess.Popen | None = None
     pending: dict[str, str] = field(default_factory=dict)
     kill_requested: bool = False
+    live: bytearray | None = None   # what the running command has printed so far (the Mini App shows it)
 
     @property
     def busy(self) -> bool:
@@ -102,6 +103,38 @@ def classify(cmd: str) -> tuple[str, str]:
     if _DANGER_RE.search(c):
         return "danger", ""
     return "ok", ""
+
+
+def complete(line: str, cwd: str, limit: int = 40) -> tuple[str, list[str]]:
+    """Tab completion: the line with everything the matches share filled in, and the matching names."""
+    word = line.rsplit(" ", 1)[-1]
+    head, dirname, base = line[: len(line) - len(word)], os.path.dirname(word), os.path.basename(word)
+    names: set[str] = set()
+    if not head.strip() and "/" not in word:   # the first word is a command
+        if not word:
+            return line, []
+        for folder in dict.fromkeys(_SEARCH_PATH.split(os.pathsep)):
+            try:
+                names.update(n for n in os.listdir(folder or ".") if n.startswith(base))
+            except OSError:
+                continue
+        found = sorted(names)
+    else:
+        folder = os.path.join(cwd, os.path.expanduser(dirname) if dirname else ("/" if word.startswith("/") else ""))
+        try:
+            with os.scandir(folder) as entries:
+                names = {e.name + ("/" if e.is_dir() else "") for e in entries
+                         if e.name.startswith(base) and (base.startswith(".") or not e.name.startswith("."))}
+        except OSError:
+            return line, []
+        found = sorted(names)
+    if not found:
+        return line, []
+    common = os.path.commonprefix(found)
+    if len(found) == 1 and not common.endswith("/"):
+        common += " "
+    prefix = word[: len(word) - len(base)]
+    return head + prefix + (common if " " not in common.strip() else base), found[:limit]
 
 
 def strip_ansi(text: str) -> str:
@@ -225,7 +258,7 @@ class TerminalManager:
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-        s.proc = proc
+        s.proc, s.live = proc, buf
 
         stdout = proc.stdout
         if stdout is None:  # always set with stdout=PIPE; checked for the type checker
@@ -233,7 +266,7 @@ class TerminalManager:
 
         def _reader() -> None:
             with stdout:  # closed by the reader itself once every writer has gone (no fd leak)
-                for chunk in iter(lambda: stdout.read(8192), b""):
+                for chunk in iter(lambda: os.read(stdout.fileno(), 8192), b""):   # what is there now, for live output
                     if len(buf) < _READ_CAP:
                         buf.extend(chunk[: _READ_CAP - len(buf)])
                     else:
@@ -250,7 +283,7 @@ class TerminalManager:
             rc = proc.wait(timeout=5)
         reader.join(timeout=3)
         killed = s.kill_requested
-        s.proc = None
+        s.proc = s.live = None
         s.count += 1
         self.touch(s)
         return Result(rc, clean_output(bytes(buf)), time.monotonic() - start, timed_out, killed and not timed_out,

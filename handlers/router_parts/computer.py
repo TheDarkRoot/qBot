@@ -640,6 +640,17 @@ class ComputerMixin(RouterContext):
         self._update_msg(chat_id, msg_id, text, reply_markup=markup)
         self._ack(cb_id)
 
+    def _remove_computer(self, gone: int, user_id: int) -> str:
+        """Forget an extra computer and its schedules, renumbering the later ones. Returns its name."""
+        name = self._pc_name(gone)
+        extra = [dict(m.cfg) for m in self._pc_list()[1:]]
+        extra.pop(gone - 1)
+        scheds = [dict(sc, pc=sc["pc"] - 1 if sc["pc"] > gone else sc["pc"]) for sc in self._pc_schedules() if sc["pc"] != gone]
+        self._settings.save({("computers", "extra"): extra, ("computers", "schedules"): scheds})
+        self._pc_index = 0
+        self._audit.record(user_id, "pc:remove", "ok", name[:60])
+        return name
+
     def _pc_manage(self, cb_id: str, sub: str, arg: str, user_id: int) -> tuple[str, dict[str, Any]] | None:
         """Choose / add / remove a computer. None when the press was already answered (refused)."""
         t = self._tr.t
@@ -661,17 +672,7 @@ class ComputerMixin(RouterContext):
             text = t("pc_remove_confirm", name=escape_html(self._pc_name(idx)))
             return text, {"inline_keyboard": [[{"text": f"🗑 {t('btn_pc_remove')}", "callback_data": f"pc:del:{idx}"}], [self._btn_cancel("pc:set")]]}
         if sub == "del" and arg.isdigit() and 0 < int(arg) < len(pcs):
-            gone = int(arg)
-            name = self._pc_name(gone)
-            extra = [dict(m.cfg) for m in pcs[1:]]
-            extra.pop(gone - 1)
-            scheds = []
-            for sc in self._pc_schedules():  # drop its schedules, renumber the later computers
-                if sc["pc"] != gone:
-                    scheds.append(dict(sc, pc=sc["pc"] - 1 if sc["pc"] > gone else sc["pc"]))
-            self._settings.save({("computers", "extra"): extra, ("computers", "schedules"): scheds})
-            self._pc_index = 0
-            self._audit.record(user_id, "pc:remove", "ok", name[:60])
+            name = self._remove_computer(int(arg), user_id)
             return self._render_computer_panel(t("pc_removed", name=escape_html(name)))
         return self._render_computer_panel()
 

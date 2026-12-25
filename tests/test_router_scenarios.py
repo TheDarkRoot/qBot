@@ -866,7 +866,7 @@ class PeopleAndAlertScenarioTests(_RC.FullServicesCrawlTests):
         h = "a" * 40
         files = [{"index": 0, "name": "Show/e01.mkv", "size": 5}, {"index": 1, "name": "Show/Extras/info.nfo", "size": 1}]
         self.qbt.add_magnet = mock.Mock(return_value=True)  # type: ignore[attr-defined]
-        self.r._wait_for_torrent_files = lambda info_hash, timeout_sec=0: (h, files)
+        self.r._wait_for_torrent_files = lambda info_hash, timeout_sec=0, **_: (h, files)
         before = len(self.tg.out)
         self._send(f"{self.MAG}{h}&dn=Show")
         pid = self._pid(before)
@@ -883,7 +883,7 @@ class PeopleAndAlertScenarioTests(_RC.FullServicesCrawlTests):
         self.assertIn(self.t("preadd_added_selective", selected=1, total=2), self._texts(before))
 
     def test_magnet_metadata_timeout_and_failure(self) -> None:
-        self.r._wait_for_torrent_files = lambda info_hash, timeout_sec=0: ("", [])
+        self.r._wait_for_torrent_files = lambda info_hash, timeout_sec=0, **_: ("", [])
         self.qbt.add_magnet = mock.Mock(return_value=True)  # type: ignore[attr-defined]
         before = len(self.tg.out)
         self._send(f"{self.MAG}{'b' * 40}")
@@ -898,6 +898,29 @@ class PeopleAndAlertScenarioTests(_RC.FullServicesCrawlTests):
         self._press(f"pa:{pid}:mg")
         self.assertIn(self.t("add_failed"), self._texts(before))
         self.assertNotIn(pid, self.r._pending_adds)
+
+    def test_metadata_only_for_the_file_list_leaves_nothing_behind(self) -> None:
+        """The Mini App keeps its dialog open when the list does not come; the torrent goes again."""
+        h = "d" * 40
+        self.qbt.add_magnet = mock.Mock(return_value=True)  # type: ignore[attr-defined]
+        self.qbt.delete_torrents = mock.Mock()  # type: ignore[method-assign]
+        self.r._find_by_short_hash = lambda _s: {"hash": h}
+        before = len(self.tg.out)
+        self._send(f"{self.MAG}{h}&dn=Show")
+        pid = self._pid(before)
+        self.r._wait_for_torrent_files = lambda info_hash, timeout_sec=0, **_: ("", [])
+        self.assertEqual(self.r._fetch_metadata(pid, keep=False), "timeout")
+        self.qbt.delete_torrents.assert_called_once_with(h, delete_files=True)
+        self.assertIn(pid, self.r._pending_adds)
+        self.assertTrue(self.qbt.add_magnet.call_args.kwargs["metadata_only"])
+
+        def leave(*_a: Any, **_k: Any) -> tuple[str, list[dict[str, Any]]]:   # the person leaves the page meanwhile
+            self.r._pending_adds.pop(pid)
+            return h, [{"index": 0, "name": "a.mkv", "size": 5}]
+        self.r._wait_for_torrent_files = leave
+        self.assertEqual(self.r._fetch_metadata(pid, keep=False), "")
+        self.assertEqual(self.qbt.delete_torrents.call_count, 2)
+        self.assertEqual(self.r._fetch_metadata("gone"), "")
 
     def test_waiting_for_the_files_of_a_torrent(self) -> None:
         h, files = self.r._wait_for_torrent_files(self.RC.H1, timeout_sec=1)

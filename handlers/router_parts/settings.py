@@ -686,6 +686,20 @@ class SettingsMixin(RouterContext):
         ]]}
         return "\n".join(lines), markup
 
+    def _choose_language(self, user_id: int, code: str, is_admin: bool) -> str:
+        """Keep a person's language; an admin's choice becomes the default for people without one and the logs."""
+        applied = self._tr.set_user_language(user_id, code) if user_id else code
+        if self._state is not None:
+            self._state.set("user_languages", self._tr.export_user_languages())
+        if is_admin:
+            self._tr.set_language(applied)
+            if self._state is not None:
+                self._state.set("language", applied)
+                self._state.set("language_selected", True)
+        if self._on_language_change is not None:
+            self._run_bg(self._on_language_change)
+        return str(applied)
+
     def _render_lang_picker(self) -> tuple[str, dict[str, Any]]:
         return (
             self._tr.t("lang_title", current=escape_html(self._tr.native_label)),
@@ -706,17 +720,7 @@ class SettingsMixin(RouterContext):
             if not is_supported_language(code):
                 self._ack(cb_id)
                 return
-            applied = self._tr.set_user_language(user_id, code) if user_id else code
-            if self._state is not None:
-                self._state.set("user_languages", self._tr.export_user_languages())
-            if is_admin:
-                # An admin's choice becomes the default for users without a choice and for the logs.
-                self._tr.set_language(applied)
-                if self._state is not None:
-                    self._state.set("language", applied)
-                    self._state.set("language_selected", True)
-            if self._on_language_change is not None:
-                self._run_bg(self._on_language_change)
+            applied = self._choose_language(user_id, code, is_admin)
             with self._tr.using(applied):
                 label = get_language_label(applied)
                 text = self._tr.t("lang_changed", label=escape_html(label))
