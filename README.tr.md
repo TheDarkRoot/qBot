@@ -1,5 +1,5 @@
 <p align="center"><a href="https://github.com/TheDarkRoot"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.46.0</b></h2>
+<h2 align="center"><b>qBot v2.47.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -26,6 +26,7 @@
 - Yalnızca **Python 3 standart kütüphanesiyle** yazıldı (hiç `pip` paketi yok): düşük RAM kullanımı, iş parçacığı güvenli arka plan görevleri, atomik kalıcılık, tek komutla özerk kurulum, canlı pano ve bot içi `/settings` — yani `config.json`'ı hiç elle düzenlemeniz gerekmez. **17 dilde** tamamen yerelleştirilmiştir (**dil başına 1.327 sohbet ve 1.602 Mini App metni**, dilin desteklediği yerlerde gerçek çoğul biçimleriyle).
 - Torrent'in ötesinde: **Windows PC'lerinizi uyandırabilir, kapatabilir, uyutabilir ve yeniden başlatabilir** (zamanlamayla da), yönlendiricide **PIN korumalı bir kabuk** açabilir, Telegram'dan veya (KeenDNS üzerinden) parola korumalı bir web sayfasından **dosyalara göz atıp yönetebilir**, diskinizi koruyup doluluğunu önceden tahmin edebilir, disklerinizin **S.M.A.R.T.** sağlığını okuyabilir, internet bağlantınızı izleyebilir, istediğinizde ya da zamanlanmış **hız testi** çalıştırabilir, **biten dosyaları size gönderebilir**, kayıtlı aramalarınızın **yeni sürümlerini takip edebilir**, kendi **Prowlarr / Jackett**'inizde arama yapabilir, **Jellyfin / Emby / Plex**'e yeniden tarama yaptırabilir, önemli uyarıları **ntfy / Gotify**'a kopyalayabilir ve size **haftalık şifreli yedekler** gönderebilir. Ayrıca harici bir **heartbeat (nabız) monitörüne** rapor verir, elektrik kesintileri ve çökmelerden sağ çıkar ve kendini GitHub'dan güvenle, otomatik geri alma ile günceller.
 - **v2.46 ile gelen yenilik: [Mini App](#mini-app).** Botun bütün yetenekleri Telegram'ın içinde bir uygulama olarak: canlı ana menü, torrentler, fotoğraf galerili dosyalar, disk sağlığı, terminal ve bütün ayarlar. Kendi cihazınızda çalışır ve siz açana kadar kapalıdır.
+- **v2.47 ile gelen yenilik: [Telegram'dan kurulum](#kurulum).** `/kurulum` yazın; bot qBittorrent'i kurar, parolasını belirler, başlatır ve bağlanır.
 - Bu yazılımın geliştiricisi: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Resmî sosyal medya hesapları: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
 
@@ -105,11 +106,12 @@ Nasıl açılır: [İsteğe Bağlı Özellikler](#istege-bagli-ozellikler) → *
 
 | Özellik | Ne yapar |
 |---|---|
+| **Telegram'dan kurulum** (`/kurulum`) | Sohbette ve Mini App'te adım adım liste. Entware'de bot **qBittorrent'i** kurar, ilk açılışından önce güçlü bir parola belirler, başlatır ve bağlanır. İndirme klasörü, Bilgisayarım için SSH paketleri ve koruma paketi birer dokunuştur. Parolası olan bir qBittorrent'e dokunulmaz. |
 | **İmzalı güncellemeler** (`/update`) | Sürüm etiketleri Ed25519 ile imzalanır ve **kurulu** sürümün güvendiği anahtara karşı doğrulanır. Güncelleme bir ön kontrol testi çalıştırır ve yeni sürüm başarısız olursa otomatik geri alır; sürüm düşürme engellidir. Panel bir sonraki sürümdeki **yenilikleri** gösterir ve bir **beta kanalı** test sürümlerini sunar. Eksik Entware paketleri güncelleme sırasında ya da açılış bildiriminden tek dokunuşla kurulur. |
 | **PIN ve denetim günlüğü** | 6–12 haneli bir PIN kritik işlemleri korur. Beş yanlış giriş kullanıcıyı 15 dakika kilitler, her seferinde ikiye katlanır (yeniden başlatmalar arasında korunur) ve diğer yöneticilere haber verilir. PIN'den sonra işlemin sonucu (ya da hatası) komut isteminin yerini alır, böylece istem ekranda kalmaz. Denetim günlüğü (`/audit`) her kritik işlemi kaydeder. Varsayılan olarak yalnızca özel sohbetler. |
 | **Elektrik kesintisi, çökme ve donmalardan sağ çıkar** | Entware'de bir süpervizör qBot'u çökme sonrası yeniden başlatır ve qBot yanıt vermeyi keserse kendini yeniden başlatır; bir sonraki açılış nedenini **tek mesajda** söyler (son günlük satırlarıyla) ya da yönlendiricinin yeniden başladığını (çekirdeğin boot id'siyle, böylece yanlış saat yanıltamaz). `config.json` ve `state.json` atomik olarak yazılır ve bir elektrik kesintisi onları bozarsa otomatik kullanılan bir `.bak` kopyası tutar. qBittorrent parolayı reddederse ya da kapalıysa, qBot yine de başlar; böylece Telegram'dan düzeltebilirsiniz. Çevrimdışıyken basılan butonlar ve gönderilen komutlar tekrar oynatılmaz. Yeniden başlatmadan sonra, daha önce bildirilen torrent'ler qBittorrent onları hâlâ yüklerken bile **asla yeniden bildirilmez**; yönlendiricinin saati henüz ayarlı değilse zamanlamalar ve günlük görevler bunu bekler. Elektrik kesintisiyle yarıda kalan bir güncelleme sonraki açılışta geri alınır ve durma saniyeler sürer (Telegram beklemesi kısa kesilir). |
 | **Duyarlı** | Sohbetler paralel işlenir (her sohbette sırayla), böylece yavaş bir işlem diğerlerini engellemez. Butonlar anında yanıt verir ve bildirici qBittorrent'in artımlı `sync/maindata`'sını okur. |
-| **Kalite kapısı** | Python 3.11 / 3.12 / 3.13 / 3.14 üzerinde 887 otomatik test. Bir tarayıcı her komutu 17 dilde gönderir, 4.000'den fazla butona basar ve her istemi yanıtlar, her mesajı Telegram'ın kurallarına karşı denetler. Bir kez çıplak botta, bir kez tüm arka plan servisleri ve isteğe bağlı özellikler açıkken ve bir kez operatör olarak çalışır. CI ayrıca bir kapsam kapısı, shellcheck, karmaşıklık tavanlı ruff ve mypy'yi, SHA ile sabitlenmiş eylemlerle zorunlu kılar. |
+| **Kalite kapısı** | Python 3.11 / 3.12 / 3.13 / 3.14 üzerinde 901 otomatik test. Bir tarayıcı her komutu 17 dilde gönderir, 4.000'den fazla butona basar ve her istemi yanıtlar, her mesajı Telegram'ın kurallarına karşı denetler. Bir kez çıplak botta, bir kez tüm arka plan servisleri ve isteğe bağlı özellikler açıkken ve bir kez operatör olarak çalışır. CI ayrıca bir kapsam kapısı, shellcheck, karmaşıklık tavanlı ruff ve mypy'yi, SHA ile sabitlenmiş eylemlerle zorunlu kılar. |
 
 <a id="komutlar"></a>
 # Komutlar
@@ -157,7 +159,7 @@ Nasıl açılır: [İsteğe Bağlı Özellikler](#istege-bagli-ozellikler) → *
 /profiles     — Çok sunuculu qBittorrent profilleri                          [/servers]
 /pins         — Ana menüye en fazla 6 kısayol sabitle
 /settings     — Bot içi yapılandırma merkezi                                 [/ayarlar]
-/setup        — İlk kurulum sihirbazı (rehberli kontrol listesi)            [/kurulum]
+/setup        — qBittorrent kurulumu ve bağlantısı, adım adım               [/kurulum]
 /requests     — Onay bekleyen torrent istekleri                             [/istekler]
 /lang         — Kendi dilinizi seçin (17 dil)                               [/language]
 /audit        — Kritik işlemlerin denetim günlüğü                           [/denetim]
@@ -169,7 +171,7 @@ Salt-okunur kullanıcılar görüntüleme komutlarını ve `/me`'yi alır. **Ope
 # Gereksinimler
 
 - **Python 3.11+** (3.11, 3.12, 3.13 ve 3.14'te test edildi). Entware'de kurulum `python3-light`'ı ve [`deploy/entware-packages.txt`](deploy/entware-packages.txt) içinde listelenen standart kütüphane paketlerini kurar; güncelleyici yeni sürümlerin ihtiyaç duyduğu paketleri ekler.
-- **WebUI'si açık** çalışan bir **qBittorrent** (v4.x veya v5.x).
+- **WebUI'si açık qBittorrent** (v4.x veya v5.x). Entware'de bot onu sizin için kurabilir (`/kurulum`).
 - [@BotFather](https://t.me/BotFather)'dan bir Telegram **bot token'ı**.
 - Tek dokunuşla `/update` için `git` (Entware/OpenWrt'de otomatik kurulur): güncellemeler yalnızca imzaları doğrulanabildiğinde kurulur ve bu git gerektirir; Bilgisayarım güç kontrolü için `openssh-client`; S.M.A.R.T. verisi için `smartmontools`.
 
@@ -183,9 +185,11 @@ Salt-okunur kullanıcılar görüntüleme komutlarını ve `/me`'yi alır. **Ope
 Kurulum ardından:
 1. kurulum dilini sorar (English / Türkçe — ya da `QBOT_LANG=en|tr` ayarlayın), Python'u, sertifikaları ve `git`'i kurar (böylece bot kendini `/update` ile güvenle güncelleyebilir) ve en son sürümü çeker;
 2. **bot token'ını** sorar (gizli giriş) ve bir `t.me/<botunuz>?start=…` bağlantısı gösterir — ona dokunup **Başlat**'a basın: yönetici ID'niz **ve diliniz** otomatik algılanır;
-3. qBittorrent'i kendi bulur (`qBittorrent.conf`: WebUI portu, kullanıcı adı, indirme klasörü, init betiği) ve WebUI parolasını yalnızca kaydedilmiş / varsayılan olan işe yaramazsa sorar;
+3. qBittorrent'i kendi bulur (`qBittorrent.conf`: WebUI portu, kullanıcı adı, indirme klasörü, init betiği) ve WebUI parolasını yalnızca kaydedilmiş / varsayılan olan işe yaramazsa sorar. qBittorrent kurulu değilse hiçbir şey sormaz, o işi bota bırakır;
 4. **tek** bir soru sorar: önerilen koruma paketi açılsın mı. İçinde Watchdog, Otomatik Kurtarma, Disk Koruması, bir RAM uyarısı ve günlük bir "yeni qBot sürümü" uyarısı vardır. İndirmeler ayrı bir diskteyse, o diski beklemek için qBittorrent init betiğini de yamalar (yedek `*.qbot.bak` olarak tutulur);
 5. servisi başlatır; bot sizi Telegram'da bir "qBot hazır" özetiyle karşılar.
+
+**qBittorrent henüz yok mu?** Bu mesajın altındaki **Kurulum** düğmesine dokunun ya da `/kurulum` yazın. Entware bulunan cihazlarda bot boş alanı ve belleği gösterir, indirme klasörünü seçtirir ve qBittorrent'i kurar. İlk açılıştan önce güçlü bir parola (ya da sizin yazdığınızı) belirler, çünkü qBittorrent servis olarak çalışınca kendi geçici parolasını hiçbir yerde göstermez. Parolayı not alın, beş dakika sonra mesajdan silinir. Aynı sayfa Mini App'te Ayarlar → **Kurulum** altındadır.
 
 > ***Tamamen gözetimsiz (hiç soru yok):***
 ```sh
@@ -255,7 +259,7 @@ Sayfa başka sunuculardan hiçbir şey yüklemez ve ek paket istemez. HEIC foto�
 <details>
 <summary><b>💻 Bilgisayarım — Wake-on-LAN, uzaktan kapatma / uyutma / yeniden başlatma ve zamanlamalar (Windows 11)</b></summary>
 
-1. Yönlendiricide: `opkg update && opkg install openssh-client openssh-keygen`
+1. `/kurulum` → **Bilgisayarım** SSH istemcisini kurar (ya da yönlendiricide: `opkg update && opkg install openssh-client openssh-keygen`)
 2. PC açık ve **kabloyla** bağlıyken: Bilgisayarım → Kurulum → **Cihazlardan Seç** ve PC'nizi seçin (MAC ve IP doldurulur). PC için yönlendiricide sabit bir IP ayırmanız önerilir.
 3. **SSH Anahtarı ve Betik**: botun gönderdiği `qbot_windows_setup.ps1` dosyasını indirip **Terminal (Yönetici)**'de bir kez çalıştırın. Betik:
    - OpenSSH Server'ı kurar;

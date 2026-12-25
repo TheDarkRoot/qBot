@@ -42,6 +42,7 @@ from api.qbittorrent import QBittorrentAuthError, QBittorrentClient, QBittorrent
 from core.config import DEFAULT_CONFIG, _deep_merge  # noqa: E402
 from core.fileio import atomic_write_text, refresh_backup  # noqa: E402
 from core.i18n import is_supported_language  # noqa: E402
+from core.qbt_setup import installed as qbt_installed  # noqa: E402
 from telegram.client import TelegramClient, TelegramError  # noqa: E402
 
 
@@ -58,6 +59,7 @@ VERSION = _app_version()
 _PLACEHOLDER_TOKENS = ("YOUR_TELEGRAM_BOT_TOKEN", "PUT_YOUR_BOT_TOKEN")
 _TOKEN_RE = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
 _QBT_CONF_CANDIDATES = (
+    Path("/opt/etc/qBittorrent_entware/config/qBittorrent.conf"),   # where Entware's own init script keeps it
     Path("/opt/etc/qbittorrent/config/qBittorrent.conf"),
     Path("/opt/etc/qbittorrent/qBittorrent.conf"),
     Path("/opt/etc/qBittorrent/config/qBittorrent.conf"),
@@ -112,6 +114,8 @@ _MSG: dict[str, tuple[str, str]] = {
     "ask_user": ("  User name", "  Kullanıcı adı"),
     "qbt_later": ("  [!] Could not sign in to qBittorrent; you can enter the details later in Telegram (Settings > Security).",
                   "  [!] qBittorrent'e giriş yapılamadı; bilgiler sonra Telegram'dan girilebilir (Ayarlar > Güvenlik)."),
+    "qbt_absent": ("  [i] qBittorrent is not installed. The bot can install and connect it: open /setup in Telegram.",
+                   "  [i] qBittorrent kurulu değil. Bot onu kurup bağlayabilir: Telegram'da /setup yazın."),
     "qbt_ok": ("  [OK] Connected to qBittorrent {ver}", "  [OK] qBittorrent {ver} bağlandı"),
     "qbt_temp_pw": ("  Found qBittorrent's temporary WebUI password in its log; trying it.",
                     "  qBittorrent'in günlüğünde geçici WebUI parolası bulundu; deneniyor."),
@@ -532,8 +536,10 @@ def step_qbittorrent(cfg: dict[str, Any]) -> dict[str, Any]:
     if temp_pw:
         print(_m("qbt_temp_pw"))
     status, pw, ver, save = try_qbt_login(url, user, candidates) if candidates else ("auth", None, "", "")
+    # Nothing to connect to yet: no questions here, the bot installs it from Telegram (/setup)
+    absent = status == "down" and not det["conf"] and find_qbt_init_script() is None and not qbt_installed()
     tries = 0
-    while status != "ok" and _interactive() and tries < 4:
+    while status != "ok" and not absent and _interactive() and tries < 4:
         tries += 1
         if status == "down":
             print(_m("qbt_down", url=url))
@@ -546,12 +552,12 @@ def step_qbittorrent(cfg: dict[str, Any]) -> dict[str, Any]:
             print(_m("qbt_auth"))
             user = _prompt(_m("ask_user"), default=user)
     if status != "ok" or pw is None:
-        print(_m("qbt_later"))
+        print(_m("qbt_absent" if absent else "qbt_later"))
         pw = str(q.get("password") or "")
     else:
         print(_m("qbt_ok", ver=ver))
     return {"url": url, "username": user, "password": pw, "save_path": save or det["save_path"],
-            "version": ver, "verify_ssl": not url.startswith("https://127.0.0.1")}
+            "version": ver, "missing": absent, "verify_ssl": not url.startswith("https://127.0.0.1")}
 
 
 def protection_pack(cfg: dict[str, Any], save_path: str, wd_cmd: str) -> list[str]:
@@ -668,7 +674,7 @@ def run_wizard(config_path: Path, token_arg: str = "", no_start: bool = False) -
     if wd_cmd and not cfg["watchdog"].get("restart_command"):
         cfg["watchdog"]["restart_command"] = wd_cmd
     save_json_atomic(config_path, cfg)
-    report = {"qbt_version": qbt["version"], "qbt_ok": bool(qbt["version"]),
+    report = {"qbt_version": qbt["version"], "qbt_ok": bool(qbt["version"]), "qbt_missing": bool(qbt.get("missing")),
               "save_path": save_path, "protection": enabled, "wait_mount": wait, "at": int(time.time())}
     write_state(config_path.parent / "state.json", lang, report)
     print("\n" + _m("saved", path=config_path))

@@ -61,7 +61,7 @@ class SecurityUIMixin(RouterContext):
     # The panel each critical action lives on, so cancelling the PIN returns there, not to the main menu.
     _PIN_ORIGIN = {
         "up": "up:ck", "bk": "bk:m", "sv": "sv:ls", "op": "op:ck", "om": "om:m", "us": "us:m",
-        "pf": "pf:m", "pc": "pc:m", "ab": "ab:m", "dk": "dk:m", "fm": "fm:rf", "cl": "cl:sc",
+        "pf": "pf:m", "pc": "pc:m", "ab": "ab:m", "dk": "dk:m", "fm": "fm:rf", "cl": "cl:sc", "su": "su:r",
     }
 
     def _pin_origin(self, parts: list[str] | None) -> str:

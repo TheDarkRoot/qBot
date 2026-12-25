@@ -2,6 +2,19 @@
 
 All notable changes to qBot are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.47.0] — 2026-12-25
+
+### Added
+- **Setup from Telegram** (`/setup`, and Settings → Setup in the Mini App). On Entware the bot installs qBittorrent, sets its password before the first start, starts it and connects. The download folder, the SSH packages for My Computer and the protection pack take one tap each.
+- The console installer no longer asks for a qBittorrent address when qBittorrent is not installed; the first message in Telegram has a Setup button instead.
+
+### Changed
+- About 190 chat texts that were still English are translated in 15 languages. A test keeps new texts from being left in English.
+- The console installer also finds the settings file of Entware's own qBittorrent package.
+
+### Fixed
+- Mini App: after entering the PIN from an open form, the action was sometimes not carried out.
+
 ## [2.46.0] — 2026-12-25
 
 ### Added

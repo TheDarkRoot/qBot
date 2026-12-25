@@ -28,7 +28,7 @@ Verify a release yourself:
 ```sh
 git clone https://github.com/TheDarkRoot/qBot.git && cd qBot
 git config gpg.ssh.allowedSignersFile deploy/allowed_signers
-git tag -v v2.46.0     # Good "git" signature for … with ED25519 key SHA256:L8+Z+pQ6hG5c6rY4693fS/x2u82YSJo2JnmovC2KLoQ
+git tag -v v2.47.0     # Good "git" signature for … with ED25519 key SHA256:L8+Z+pQ6hG5c6rY4693fS/x2u82YSJo2JnmovC2KLoQ
 awk '!/^#/ && NF {print $3" "$4}' deploy/allowed_signers | ssh-keygen -lf -     # fingerprints of the trusted keys
 ```
 
@@ -61,6 +61,7 @@ Every rotation must be signed by a key the installed version already trusts; `te
 - **Disk Guard cleanup offers** delete torrents with their files only after a tap that needs the PIN; each offer is single-use, expires after 24 hours and is written to the audit log.
 - **Indexer links:** search results from Prowlarr / Jackett without a magnet link are added through the indexer's download link, which contains the API key; it is never shown in the chat. Jackett accepts its key only as a URL parameter, so the key is part of the request address; it is masked in every log line and in `logs/crash.log`, and Prowlarr gets it in the `X-Api-Key` header.
 - **Second notification channel (ntfy / Gotify):** only the alert text is sent, as plain text, from a background thread. On the public ntfy server anyone who knows the topic can read it, so the panel asks for a long, unguessable topic (or an access token). The address and token are excluded from safe backups.
+- **Setup from Telegram (`/setup`):** only admins, and with the PIN when one is set. It installs `qbittorrent`, `openssh-client` and `openssh-keygen` and nothing else. The new qBittorrent password is written as a salted hash (PBKDF2, the form qBittorrent uses) before its first start, shown once to the admin who started it, removed from the message after five minutes and masked in the logs. A qBittorrent that already has a password is never changed.
 - **Installing packages from Telegram:** the *Install Now* button of the missing-package notice needs the PIN, is written to the audit log and runs only `opkg install` (and `opkg update` once if that fails) with package names checked against a strict pattern and passed as separate arguments, never through a shell.
 - **Updates are one at a time and survive power cuts:** the updater's lock holds its PID (a lock left by a killed updater is taken over, a running one is never disturbed), and `.update_journal` lets `S99qbot` return to the previous, already verified commit when the router lost power while files were being switched. Nothing unverified is ever checked out by that recovery: it only goes back to the commit that ran before.
 - **Automatic qBittorrent restart** (off by default) runs only the configured restart command, which passes the same allow-list as the watchdog button, at most once an hour; every automatic restart is reported to the admins.

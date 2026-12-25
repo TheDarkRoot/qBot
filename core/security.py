@@ -287,6 +287,7 @@ CRITICAL_CALLBACKS: tuple[tuple[str, ...], ...] = (
     ("cf", "in", "wd"),
     ("cf", "pin", "set"),
     ("cf", "pin", "rm"),
+    ("su", "go"),          # setup: install packages, set the qBittorrent password (v2.47)
     ("dk", "cd"),          # delete the torrents of a disk cleanup offer, with their files
 )
 

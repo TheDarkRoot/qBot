@@ -41,7 +41,7 @@ from telegram.client import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "2.46.0"
+APP_VERSION = "2.47.0"
 GITHUB_REPO = "TheDarkRoot/qBot"
 
 

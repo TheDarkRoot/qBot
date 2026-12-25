@@ -231,7 +231,11 @@ def check_opkg_updates() -> dict[str, Any]:
     }
 
 
-def install_opkg_packages(packages: list[str]) -> dict[str, Any]:
+def opkg_available() -> bool:
+    return _find_binary(_OPKG_CANDIDATES, "opkg") is not None
+
+
+def install_opkg_packages(packages: list[str], timeout: int = 300) -> dict[str, Any]:
     """'opkg install <packages>' (after 'opkg update' when the first try fails). Names are checked
     against a strict pattern, and they are passed as separate arguments (no shell)."""
     names = [p for p in packages if re.fullmatch(r"[a-z0-9][a-z0-9+._-]*", str(p))]
@@ -241,10 +245,10 @@ def install_opkg_packages(packages: list[str]) -> dict[str, Any]:
     if not opkg_bin:
         return {"ok": False, "error": "opkg binary not found"}
     try:
-        res = subprocess.run([opkg_bin, "install", *names], capture_output=True, text=True, timeout=300, check=False)
+        res = subprocess.run([opkg_bin, "install", *names], capture_output=True, text=True, timeout=timeout, check=False)
         if res.returncode != 0:
             subprocess.run([opkg_bin, "update"], capture_output=True, text=True, timeout=120, check=False)
-            res = subprocess.run([opkg_bin, "install", *names], capture_output=True, text=True, timeout=300, check=False)
+            res = subprocess.run([opkg_bin, "install", *names], capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"ok": False, "error": str(exc)[:200]}
     if res.returncode != 0:

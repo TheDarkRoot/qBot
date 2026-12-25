@@ -1,5 +1,5 @@
 <p align="center"><a href="https://github.com/TheDarkRoot"><img src="https://raw.githubusercontent.com/TheDarkRoot/FileStore/master/Images/TheDarkRoot/Banner.png" width="250"></a></p>
-<h2 align="center"><b>qBot v2.46.0</b></h2>
+<h2 align="center"><b>qBot v2.47.0</b></h2>
 <p align="center">
   <a href="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml"><img src="https://github.com/TheDarkRoot/qBot/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://github.com/TheDarkRoot/qBot/releases/latest"><img src="https://img.shields.io/github/v/release/TheDarkRoot/qBot?label=release" alt="release"></a>
@@ -25,6 +25,7 @@
 - Written with the **Python 3 standard library only** (no `pip` packages): low RAM use, thread-safe background workers, atomic persistence, an autonomous one-command installer, a live dashboard and in-bot `/settings`, so you never need to edit `config.json`. It is fully localized in **17 languages** (**1,327 chat texts and 1,602 Mini App texts per language**, with real plural forms where the language has them).
 - Beyond torrents it can **wake, shut down, sleep and restart your Windows PCs** (also on a schedule), open a **PIN-protected shell on the router**, **browse and manage files** from Telegram or a password-protected web page (through KeenDNS), guard and forecast your disk, read the **S.M.A.R.T.** health of your disks, watch your internet connection, run **speed tests** on demand or on a schedule, **send you finished files**, **watch for new releases** of your saved searches, search your own **Prowlarr / Jackett**, tell **Jellyfin / Emby / Plex** to rescan, copy important alerts to **ntfy / Gotify** and send you **weekly encrypted backups**. It also reports to an external **heartbeat monitor**, survives power cuts and crashes, and updates itself safely from GitHub, with automatic rollback.
 - **New in v2.46: the [Mini App](#mini-app).** Everything the bot can do, as an app inside Telegram: a live home page, torrents, files with a photo gallery, disk health, terminal and all settings. It is served by your own device and is off until you turn it on.
+- **New in v2.47: [setup from Telegram](#installation).** Send `/setup` and the bot installs qBittorrent, gives it a password, starts it and connects, step by step.
 - Developer of this software: **[@TheDarkRoot](https://github.com/TheDarkRoot)**
 - Official social media accounts: [@Telegram](https://t.me/TheDarkRoot) &bull; [@Instagram](https://instagram.com/TheDarkRoot) &bull; [@Twitter](https://twitter.com/TDarkRoot) &bull; [@Github](https://github.com/TheDarkRoot)
 
@@ -103,11 +104,12 @@ How to turn it on: [Optional Features](#optional-features) → **Mini App**.
 
 | Feature | What it does |
 |---|---|
+| **Setup from Telegram** (`/setup`) | A checklist in the chat and in the Mini App. On Entware the bot installs **qBittorrent**, sets a strong password before its first start, starts it and signs in. Download folder, SSH packages for My Computer and the protection pack take one tap each. A qBittorrent that already has a password is left alone. |
 | **Signed updates** (`/update`) | Release tags are Ed25519-signed and verified against the key trusted by the **installed** version. The update runs a pre-flight test and rolls back automatically if the new version fails; downgrades are blocked. The panel shows **what's new** in the next release, and a **beta channel** offers test releases. Missing Entware packages are installed during the update, or with one tap from the start-up notice. |
 | **PIN & audit log** | A 6–12 digit PIN guards critical actions. Five wrong entries lock the user out for 15 minutes, doubling each time (kept across restarts), and the other admins are told. After the PIN, the action's result (or its error) takes the prompt's place, so the prompt never stays on the screen. The audit log (`/audit`) records every critical action. Private chats only by default. |
 | **Survives power cuts, crashes and hangs** | On Entware a supervisor restarts qBot after a crash, and qBot restarts itself if it ever stops responding; the next start tells you why in **one message** (with the last log lines) or that the router rebooted (told by the kernel's boot id, so a wrong clock cannot fool it). `config.json` and `state.json` are written atomically and keep a `.bak` copy that is used automatically if a power cut damages them. If qBittorrent rejects the password or is down, qBot still starts so you can fix it from Telegram. Buttons pressed and commands sent while it was offline are not replayed. After a reboot, torrents that were already reported are **never reported again**, even while qBittorrent is still loading them; when the router's clock is not set yet, schedules and daily tasks wait for it. An update interrupted by a power cut is undone at the next start, and stopping takes seconds (the Telegram wait is cut short). |
 | **Responsive** | Chats are handled in parallel (in order within each chat), so a slow action never blocks the others. Buttons answer at once, and the notifier reads qBittorrent's incremental `sync/maindata`. |
-| **Quality gate** | 887 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses more than 4,000 buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
+| **Quality gate** | 901 automated tests on Python 3.11 / 3.12 / 3.13 / 3.14. A crawler sends every command in all 17 languages, presses more than 4,000 buttons and answers every prompt, checking every message against Telegram's rules. It runs once on a bare bot, once with every background service and optional feature on, and once as an operator. CI also enforces a coverage gate, shellcheck, ruff with a complexity ceiling and mypy, with SHA-pinned actions. |
 
 # Commands
 
@@ -154,7 +156,7 @@ Most features are reachable from the buttons of `/menu`; the commands below are 
 /profiles     — Multi-server qBittorrent profiles                           [/servers]
 /pins         — Pin up to 6 shortcuts to the main menu
 /settings     — In-bot configuration hub                                    [/ayarlar]
-/setup        — First-time setup wizard (guided checklist)                  [/kurulum]
+/setup        — Install and connect qBittorrent, step by step                [/kurulum]
 /requests     — Torrent requests waiting for approval                       [/istekler]
 /lang         — Choose your own language (17 languages)                     [/language]
 /audit        — Audit log of critical actions                               [/denetim]
@@ -165,7 +167,7 @@ Read-only users get the viewing commands and `/me`. **Operators** additionally g
 # Requirements
 
 - **Python 3.11+** (tested on 3.11, 3.12, 3.13 and 3.14). On Entware the installer installs `python3-light` and the standard-library packages listed in [`deploy/entware-packages.txt`](deploy/entware-packages.txt); the updater adds packages that new versions need.
-- A running **qBittorrent** (v4.x or v5.x) with **WebUI enabled**.
+- **qBittorrent** (v4.x or v5.x) with **WebUI enabled**. On Entware the bot can install it for you (`/setup`).
 - A Telegram **bot token** from [@BotFather](https://t.me/BotFather).
 - `git` (installed automatically on Entware/OpenWrt) for one-tap `/update`: updates are installed only when their signature can be checked, which needs git; `openssh-client` for My Computer power control; `smartmontools` for S.M.A.R.T. data.
 
@@ -178,9 +180,11 @@ Read-only users get the viewing commands and `/me`. **Operators** additionally g
 The installer then:
 1. asks for the installer language (English / Türkçe — or set `QBOT_LANG=en|tr`), installs Python, certificates and `git` (so the bot can update itself safely with `/update`) and checks out the latest release;
 2. asks for the **bot token** (hidden input) and shows a `t.me/<your_bot>?start=…` link — tap it and press **Start**: your admin ID **and language** are detected automatically;
-3. finds qBittorrent by itself (`qBittorrent.conf`: WebUI port, user name, download folder, init script) and asks for the WebUI password only if the saved / default one does not work;
+3. finds qBittorrent by itself (`qBittorrent.conf`: WebUI port, user name, download folder, init script) and asks for the WebUI password only if the saved / default one does not work. If qBittorrent is not installed, it asks nothing and leaves that to the bot;
 4. asks **one** question: whether to enable the recommended protection pack. It contains Watchdog, Auto Recovery, Disk Guard, a RAM alert and a daily "new qBot version" alert. If downloads live on a separate disk, it also patches the qBittorrent init script to wait for that disk (a backup is kept as `*.qbot.bak`);
 5. starts the service; the bot greets you in Telegram with a "qBot is ready" summary.
+
+**No qBittorrent yet?** Tap **Setup** under that message, or send `/setup`. On devices with Entware the bot shows the free space and memory, lets you choose the download folder and installs qBittorrent. It sets a strong password (or the one you type) before the first start, because qBittorrent's own temporary password is never shown when it runs as a service. Write the password down: it is removed from the message after five minutes. The same page is in the Mini App under Settings → **Setup**.
 
 > ***Fully unattended (no questions at all):***
 ```sh
@@ -247,7 +251,7 @@ The page loads nothing from other servers and needs no extra package. HEIC photo
 <details>
 <summary><b>💻 My Computer — Wake-on-LAN, remote shutdown / sleep / restart and schedules (Windows 11)</b></summary>
 
-1. On the router: `opkg update && opkg install openssh-client openssh-keygen`
+1. `/setup` → **My Computer** installs the SSH client (or on the router: `opkg update && opkg install openssh-client openssh-keygen`)
 2. With the PC switched on and connected **by cable**: My Computer → Setup → **Pick from Devices** and choose your PC (MAC and IP are filled in). Reserving a fixed IP for the PC in the router is recommended.
 3. **SSH Key & Script**: download the `qbot_windows_setup.ps1` file the bot sends and run it once in **Terminal (Admin)**. The script:
    - installs the OpenSSH Server;

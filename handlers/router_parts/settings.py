@@ -426,7 +426,7 @@ class SettingsMixin(RouterContext):
         return True
 
     # Fields whose answer is a secret: the user's message is deleted from the chat right away.
-    _SENSITIVE_FIELDS = frozenset({"pin", "pinset", "sh_pin", "pass", "user", "url", "wd", "pf:add", "bk:pw", "bk:dec", "ab:pw", "hk:url", "md:tok", "ix:key", "nt:url", "nt:tok"})
+    _SENSITIVE_FIELDS = frozenset({"pin", "pinset", "sh_pin", "pass", "user", "url", "wd", "pf:add", "bk:pw", "bk:dec", "ab:pw", "hk:url", "md:tok", "ix:key", "nt:url", "nt:tok", "su:pw"})
     # Settings-panel text inputs: field -> handler(chat_id, user_id, value) returning the banner (or None).
     _SETTINGS_INPUTS: dict[str, str] = {
         "pass": "_input_qbt_password",
@@ -670,7 +670,7 @@ class SettingsMixin(RouterContext):
         if report.get("qbt_ok"):
             lines.append(t("setup_qbt_ok", version=escape_html(str(report.get("qbt_version") or ""))))
         else:
-            lines.append(t("setup_qbt_fail"))
+            lines.append(t("setup_qbt_none" if report.get("qbt_missing") else "setup_qbt_fail"))
         if report.get("save_path"):
             lines.append(t("setup_save", path=escape_html(str(report["save_path"]))))
         prot = [t(f"setup_p_{p}") for p in report.get("protection") or [] if p in _SETUP_PROTECTIONS]
@@ -681,6 +681,7 @@ class SettingsMixin(RouterContext):
         lines.append("")
         lines.append(t("setup_next"))
         markup = {"inline_keyboard": [[
+            {"text": f"🚀 {t('btn_setup')}", "callback_data": "su:r"},
             {"text": f"🔐 {t('btn_pin')}", "callback_data": "cf:pin"},
             self._btn_home(),
         ]]}

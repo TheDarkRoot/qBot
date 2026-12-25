@@ -31,6 +31,7 @@ from handlers.miniapp.network import NetworkSection
 from handlers.miniapp.people import PeopleSection
 from handlers.miniapp.phone import PhoneSection
 from handlers.miniapp.prefs import PrefsSection
+from handlers.miniapp.setup import SetupSection
 from handlers.miniapp.speed import SpeedSection
 from handlers.miniapp.system import SystemSection
 from handlers.miniapp.terminal import TerminalSection
@@ -60,11 +61,11 @@ def load_words(code: str) -> Reply:
 
 
 _SECTIONS = (ComputerSection, TerminalSection, TorrentSection, FinderSection, PrefsSection, PeopleSection, PhoneSection, AccessSection, BackupSection, FeedSection, DownloadSection, SystemSection,
-             SpeedSection, NetworkSection, UpdateSection, FileSection)
+             SpeedSection, NetworkSection, UpdateSection, SetupSection, FileSection)
 
 
 class MiniApp(ComputerSection, TerminalSection, TorrentSection, FinderSection, PrefsSection, PeopleSection, PhoneSection, AccessSection, BackupSection, FeedSection, DownloadSection, SystemSection,
-              SpeedSection, NetworkSection, UpdateSection, FileSection):
+              SpeedSection, NetworkSection, UpdateSection, SetupSection, FileSection):
     MAX_BODY = {"login": 16 * 1024, "addfile": 10 * 1024 * 1024, "upchunk": UPLOAD_CHUNK, "filetext": 600 * 1024, "backupfile": BACKUP_MAX}
     RAW = {"addfile", "upchunk", "backupfile"}   # the body is the content itself; everything else is in the query
     DEFAULT_BODY = 64 * 1024

@@ -110,7 +110,7 @@ FEATURE_ROUTES = {
     "qp": (2, False),
     "sf": (3, False),
     "fm": (2, True),
-    "su": (1, False),
+    "su": (1, True),
 }
 
 # Feature panels that operators may use as well (torrent control); every other feature is admin-only.
