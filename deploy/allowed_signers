@@ -1,0 +1,11 @@
+# qBot surum imzalama anahtarlari (SSH, ssh-ed25519)
+#
+# Guncelleyici (/update), yeni surume gecmeden once etiketin bu dosyadaki bir anahtarla
+# imzalandigini KURULU surumun kopyasindan dogrular. Dosyada anahtar yoksa dogrulama kapali.
+#
+# Bicim (her satir bir anahtar):
+#   <e-posta> namespaces="git" ssh-ed25519 AAAA... <aciklama>
+#
+# Anahtar degisimi: yeni anahtari ekleyip eskisiyle imzali bir surum yayinlayin, sonraki
+# surumde eski anahtari silin.
+leejunfan43@gmail.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGnkuiTpYwkS1woUdO+OHtUi0eadVQlk6iB/x01BZWE+ qBot release signing

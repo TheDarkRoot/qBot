@@ -1,0 +1,44 @@
+{
+  "added_magnet": {
+    "one": "✅ Se añadió <b>{count}</b> enlace a qBittorrent."
+  },
+  "dg_resume_done": {
+    "one": "▶️ {count} torrent reanudado."
+  },
+  "rc_recovered_msg": {
+    "one": "🩺✅ <b>{count} torrent con error recuperado automáticamente</b>\n{names}"
+  },
+  "wl_alert": {
+    "one": "👁 <b>Lista de seguimiento: {count} resultado nuevo para «{q}»</b>"
+  },
+  "wl_checked": {
+    "one": "🔍 Comprobación terminada: <b>{count}</b> resultado nuevo."
+  },
+  "qp_applied": {
+    "one": "✅ {count} ajuste de qBittorrent cambiado. Puedes deshacerlo abajo."
+  },
+  "rq_too_many": {
+    "one": "⏳ Ya tienes {count} solicitud pendiente. Espera a que los admins la respondan."
+  },
+  "dg_cleanup_done": {
+    "one": "🧹 Se borró <b>{count}</b> torrent con sus archivos; se liberaron unos <b>{size}</b>."
+  },
+  "ix_test_ok": {
+    "one": "✅ La búsqueda de prueba encontró <b>{count}</b> resultado."
+  },
+  "batch_paused_done": {
+    "one": "Se pausó {count} torrent completado."
+  },
+  "btn_fl_asks": {
+    "one": "{count} pregunta pendiente"
+  },
+  "fl_w_trash": {
+    "one": "Vaciar lo antiguo de la papelera: {count} elemento de más de {days} días, {size}"
+  },
+  "fl_w_clean": {
+    "one": "Borrar {count} torrent terminado con sus archivos, se liberan {size}: {names}"
+  },
+  "fl_w_opkg": {
+    "one": "Actualizar {count} paquete de Entware: {names}"
+  }
+}

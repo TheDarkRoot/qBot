@@ -1,0 +1,25 @@
+name: android
+
+# Whether the Android app still compiles, with the SDK of the runner. The app people install is signed by hand.
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["android/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (pinned by SHA; Dependabot updates it)
+        with:
+          persist-credentials: false
+
+      - name: Build (unsigned)
+        run: sh android/build.sh

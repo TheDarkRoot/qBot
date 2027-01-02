@@ -1,0 +1,15 @@
+/* ---- WebUI torrent ayrıntısı: geniş ekranda sağda bölme, dar ekranda sayfa ---- */
+const sdShow=()=>{const e=$('#side'),on=SD.on&&pg=='list'&&wideS()&&!!S.Th;document.body.classList.toggle('sd',on);if(on&&e.hidden){e.innerHTML=`<div class="sdh"><b>${T('Ayrıntılar')}</b><button class="ib" data-act="sdm" aria-label="${T('İşlemler')}">${I('more')}</button><button class="ib" data-act="sdx" aria-label="${T('Kapat')}">${I('x')}</button></div><div class="sdb" id="tw"></div>`}else if(!on)e.innerHTML='';e.hidden=!on;if(on)tw($('#tw'))};
+ACT.sdx=()=>{SD.on=false;sdShow();paint()};ACT.sdm=(x,b)=>cmB(b,torM(S.Th));
+const tLoad=P.tor[1],sdLoad=async()=>{try{await tLoad()}catch(e){if(e.message!='gone')throw e;SD.on=false;sdShow()}if(SD.on)tw($('#tw'))};
+const tw=el=>{if(!el)return;const t=S.T;if(!t){el._t='';return void setH(el,spin)}
+if(el._t!=S.Th){el._t=S.Th;el._h='';el.innerHTML=`<div class="twh"><div class="rg"></div><div style="min-width:0"><h2></h2><p></p></div></div><div class="spd"></div><div class="ac"></div><div class="tbs"></div><div class="bd"></div>`}
+const k=K[t.k],q=s=>el.querySelector(s),go=moves(t)||rest(t),p=Math.floor(t.p*1000)/10,v=rest(t)?0:stepV(t.k=='down'?t.d:t.u),kc=t.k=='pause'&&t.p>=1?'seed':t.k,w=q('.wtr');
+if(!w||w._s!=UI.ring||UI.ring!='water'&&w._p!=p||w._c!=kc){inT=w?1:0;q('.rg').innerHTML=wring(p,kc,v,go);Object.assign(q('.wtr'),{_s:UI.ring,_p:p,_c:kc})}else{w.style.setProperty('--p',p);w.classList.toggle('go',go);w.dataset.v=v;setT(w.querySelector('b'),T('%{0}',Math.floor(p)))}
+setT(q('h2'),t.n);const s=q('.twh p');setT(s,lbl(t)+(t.forced&&t.k!='pause'?', '+T('zorunlu'):''));s.style.color=k[2];
+setH(q('.spd'),`<div><b style="color:var(--dn)">${SP(t.d)}</b><small>${T('İndirme')}</small></div><div><b style="color:var(--up)">${SP(t.u)}</b><small>${T('Yükleme')}</small></div><div><b>${t.k=='down'&&t.d?eta(t.e):T('Yok')}</b><small>${T('Kalan süre')}</small></div>`);
+const b=(a,i,l,c='')=>`<button ${a} class="${c}">${I(i)}${l}</button>`,ps=t.k=='pause';setH(q('.ac'),me.control?`<div class="q4" style="margin-bottom:12px">${ps||t.k=='err'?b('data-ta="resume"','play',T('Başlat')):b('data-ta="pause"','pause',T('Duraklat'))}${b('data-act="tforce"','zap',t.forced?T('Normal'):T('Zorla'),t.forced?'on':'')}${b('data-ta="reannounce"','megaphone',T('Duyur'))}${b('data-act="tdel"','trash',T('Sil'))}</div>`:'');
+setH(q('.tbs'),`<div class="sg gen dar">${Object.entries(TB).filter(x=>x[0]!='peers'||me.control).map(x=>`<button data-tab="${x[0]}" aria-pressed="${S.tab==x[0]}">${x[1]}</button>`).join('')}</div>`);
+const bd=q('.bd'),rdy=S.tab=='info'||(S.tab=='files'?S.Tf:S.tab=='trk'?S.Tt:S.Te);bd.classList.toggle('old',!rdy&&!!bd._tab);if(rdy||!bd._tab){setH(bd,S.tab=='info'?tInfo(t):S.tab=='files'?tFiles():S.tab=='trk'?tTrk():tPeers());if(bd._tab!=S.tab){bd._tab=S.tab;bd.scrollTop=0}}};
+P.tor[0]=()=>sub(T('Torrent'))+'<div class="sdb" id="tw" style="padding:0"></div>';P.tor[3]=()=>tw($('#tw'));
+ON.unshift(x=>{if(!x.tab)return;S.tab=x.tab;S.Tf=S.Tt=S.Te=null;tw($('#tw'));load();return true});

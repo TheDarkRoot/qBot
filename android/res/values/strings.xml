@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">qBot</string>
+    <string name="lan_hint" translatable="false">http://192.168.1.1:7268</string>
+    <string name="wan_hint" translatable="false">https://qbot.yourname.keenetic.pro</string>
+    <string name="setup_title">Connect your qBot</string>
+    <string name="setup_text">Enter the address of the qBot on your router. At home it can be found by itself.</string>
+    <string name="settings">App settings</string>
+    <string name="addresses">Addresses</string>
+    <string name="lan">Home address</string>
+    <string name="lan_note">Used on your home Wi-Fi, faster.</string>
+    <string name="wan">Outside address</string>
+    <string name="wan_note">Used when you are not at home.</string>
+    <string name="find">Look for it at home</string>
+    <string name="finding">Looking…</string>
+    <string name="not_found">No qBot was found in this network. Enter the address yourself.</string>
+    <string name="found">Found: %s</string>
+    <string name="save">Try and save</string>
+    <string name="testing">Trying…</string>
+    <string name="need_one">Enter at least one address.</string>
+    <string name="need_https">The outside address must start with https://.</string>
+    <string name="need_home">The home address must be one of your home network.</string>
+    <string name="no_answer">%s did not answer.</string>
+    <string name="not_qbot">There is no qBot at %s.</string>
+    <string name="notifications">Notifications</string>
+    <string name="n_off">Off</string>
+    <string name="n_15">Look every 15 minutes</string>
+    <string name="n_15_note">Uses the least battery. A notification can come a little late.</string>
+    <string name="n_live">Tell me at once</string>
+    <string name="n_live_note">Stays connected. A small icon stays in the status bar.</string>
+    <string name="battery">Lift the battery restriction</string>
+    <string name="battery_note">Needed so that notifications also come at once while the phone sleeps. On the page that opens, choose Battery, then Unrestricted.</string>
+    <string name="n_test">Trial notification</string>
+    <string name="n_test_text">This is what notifications will look like.</string>
+    <string name="n_system">Sound and vibration</string>
+    <string name="n_denied">This phone does not allow qBot to show notifications.</string>
+    <string name="n_allow">Allow notifications</string>
+    <string name="lock">App lock</string>
+    <string name="lock_note">Ask for fingerprint, face or screen lock when opening</string>
+    <string name="lock_none">Set a screen lock on your phone first.</string>
+    <string name="lock_title">qBot is locked</string>
+    <string name="unlock">Unlock</string>
+    <string name="clear">Clear the cache</string>
+    <string name="cleared">Cleared</string>
+    <string name="crash">Share the last error</string>
+    <string name="version">App %s</string>
+    <string name="ch_crit">Important alerts</string>
+    <string name="ch_tor">Torrents</string>
+    <string name="ch_sys">System and reports</string>
+    <string name="ch_quiet">During quiet hours</string>
+    <string name="ch_live">Standing connection</string>
+    <string name="live_text">Connected for notifications</string>
+    <string name="again">Sign in again</string>
+    <string name="again_text">Your qBot session has ended. Open the app and sign in to get notifications again.</string>
+    <string name="off_title">qBot cannot be reached</string>
+    <string name="off_text">Check your internet connection and the addresses.</string>
+    <string name="cert">The security certificate of %s is not valid, so it was not opened.</string>
+    <string name="retry">Try again</string>
+    <string name="saved">Saved in Downloads</string>
+    <string name="downloading">Downloading: %s</string>
+    <string name="no_app">No app on this phone can open this.</string>
+    <string name="no_read">The file could not be read.</string>
+    <string name="sc_add">Add torrent</string>
+    <string name="sc_files">Files</string>
+    <string name="sc_term">Terminal</string>
+    <string name="sc_pc">Computer</string>
+</resources>

@@ -1,0 +1,6 @@
+The two art.bin files hold masks for drawing: frames, dials, rings, the wolf of TDRainmeter and letters.
+The wolf was drawn for TDRainmeter by TheDarkRoot, the author of both projects. The digits of the clock were drawn for qBot.
+The letters were drawn from a free font:
+
+Bruno Ace — Copyright 2023 The Bruno Ace Project Authors (https://github.com/googlefonts/Bruno-ace)
+licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org

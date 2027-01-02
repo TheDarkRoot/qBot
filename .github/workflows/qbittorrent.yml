@@ -1,0 +1,57 @@
+name: qbittorrent
+
+# Asks a real qBittorrent everything the bot asks: the newest release and the version Entware has. Once a week, because
+# a new qBittorrent can change its WebAPI without anything changing here.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    branches: [main]
+    paths: ["api/**", "tests/live_qbt.py", ".github/workflows/qbittorrent.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qbittorrent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: qBittorrent ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["latest", "4.6.7-1"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (pinned by SHA; Dependabot updates it)
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (pinned by SHA; Dependabot updates it)
+        with:
+          python-version: "3.13"
+
+      - name: Start qBittorrent (its own image)
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          docker run -d --name qbt -e QBT_LEGAL_NOTICE=confirm -e QBT_EULA=accept -e QBT_WEBUI_PORT=8080 \
+            -p 127.0.0.1:8080:8080 --tmpfs /config --tmpfs /downloads "qbittorrentofficial/qbittorrent-nox:${VERSION}"
+          for _ in $(seq 60); do
+            password=$(docker logs qbt 2>&1 | sed -n 's/.*provided for this session: *//p' | tail -n 1 | tr -d '\r')
+            [ -n "$password" ] && break
+            sleep 1
+          done
+          if [ -z "$password" ]; then docker logs qbt; exit 1; fi
+          echo "QBT_PASSWORD=$password" >> "$GITHUB_ENV"
+
+      - name: Everything the bot asks for
+        run: python -m tests.live_qbt http://127.0.0.1:8080 admin "$QBT_PASSWORD"
+
+      - name: What qBittorrent said
+        if: failure()
+        run: docker logs qbt 2>&1 | tail -n 60 | grep -v "provided for this session"

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add" android:enabled="true" android:icon="@drawable/s_add" android:shortcutShortLabel="@string/sc_add">
+        <intent android:action="qbot.short.add" android:targetPackage="io.github.thedarkroot.qbot" android:targetClass="io.github.thedarkroot.qbot.MainActivity">
+            <extra android:name="go" android:value="add" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="files" android:enabled="true" android:icon="@drawable/s_folder" android:shortcutShortLabel="@string/sc_files">
+        <intent android:action="qbot.short.files" android:targetPackage="io.github.thedarkroot.qbot" android:targetClass="io.github.thedarkroot.qbot.MainActivity">
+            <extra android:name="go" android:value="files" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="term" android:enabled="true" android:icon="@drawable/s_term" android:shortcutShortLabel="@string/sc_term">
+        <intent android:action="qbot.short.term" android:targetPackage="io.github.thedarkroot.qbot" android:targetClass="io.github.thedarkroot.qbot.MainActivity">
+            <extra android:name="go" android:value="term" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="pc" android:enabled="true" android:icon="@drawable/s_pc" android:shortcutShortLabel="@string/sc_pc">
+        <intent android:action="qbot.short.pc" android:targetPackage="io.github.thedarkroot.qbot" android:targetClass="io.github.thedarkroot.qbot.MainActivity">
+            <extra android:name="go" android:value="pc" />
+        </intent>
+    </shortcut>
+</shortcuts>
